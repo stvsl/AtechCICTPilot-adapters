@@ -29,6 +29,20 @@
     "Permissions": {},
     "CallingRuntime": [],
     "SelfExaminationAbility": true,
+    "Outputs": {
+        "Publications": [
+            {
+                "id": "REPORT_URI",
+                "nameCN": "测试报告",
+                "nameEN": "Test report",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "one",
+                "required": true
+            }
+        ]
+    },
     "RequirementProperty": [
         {
             "id": "CANOE_PROJECT",

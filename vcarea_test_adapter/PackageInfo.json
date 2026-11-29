@@ -42,6 +42,45 @@
         "MQTT"
     ],
     "SelfExaminationAbility": true,
+    "Outputs": {
+        "Publications": [
+            {
+                "id": "MQTT_CONFIG",
+                "nameCN": "MQTT 连接配置",
+                "nameEN": "MQTT connection config",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "one",
+                "required": false
+            },
+            {
+                "id": "VCAREA_REPORT",
+                "nameCN": "VCarEA 测试报告",
+                "nameEN": "VCarEA test report",
+                "mediaTypes": [
+                    "application/zip",
+                    "application/pdf",
+                    "text/html",
+                    "application/xml",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "application/octet-stream"
+                ],
+                "cardinality": "many",
+                "required": false
+            },
+            {
+                "id": "VCAREA_EXECUTION_RESULT",
+                "nameCN": "执行结果",
+                "nameEN": "Execution result",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "one",
+                "required": true
+            }
+        ]
+    },
     "RequirementProperty": [
         {
             "id": "VCAR_EA_PROJECT",

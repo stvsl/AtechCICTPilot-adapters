@@ -17,6 +17,30 @@
     "Permissions": {},
     "CallingRuntime": [],
     "SelfExaminationAbility": false,
+    "Outputs": {
+        "Publications": [
+            {
+                "id": "EXCEL_MODIFIED",
+                "nameCN": "修改后的工作簿",
+                "nameEN": "Modified workbook",
+                "mediaTypes": [
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                ],
+                "cardinality": "one",
+                "required": true
+            },
+            {
+                "id": "EXCEL_MODIFY_RESULT",
+                "nameCN": "修改记录",
+                "nameEN": "Modification record",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "one",
+                "required": true
+            }
+        ]
+    },
     "RequirementProperty": [],
     "OnDeviceProperty": []
 }

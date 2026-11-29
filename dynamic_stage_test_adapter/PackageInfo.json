@@ -17,6 +17,32 @@
     "Permissions": {},
     "CallingRuntime": [],
     "SelfExaminationAbility": false,
+    "Outputs": {
+        "Publications": [
+            {
+                "id": "DYNAMIC_STAGE_REPORT",
+                "nameCN": "动态流程测试报告",
+                "nameEN": "Dynamic stage test report",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "one",
+                "required": true
+            },
+            {
+                "id": "DYNAMIC_STAGE_ARTIFACT",
+                "nameCN": "动态阶段产物",
+                "nameEN": "Dynamic stage artifact",
+                "mediaTypes": [
+                    "application/json",
+                    "text/plain"
+                ],
+                "scope": "stage",
+                "cardinality": "many",
+                "required": false
+            }
+        ]
+    },
     "RequirementProperty": [
         {
             "id": "STAGE_COUNT",

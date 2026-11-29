@@ -81,7 +81,7 @@ export class NativeTools {
         }))}, 120000);
     }
 
-    pack(target) {
+    pack(target, targetNumber) {
         const outputUri = `artifact://packing/${target.name}`;
         fs.mkdir(outputUri);
         let result;
@@ -90,10 +90,16 @@ export class NativeTools {
                 output: fs.nativePath(outputUri)}, 360000);
         } finally {
             // CMD 非零退出、漏产物、取消时均保留已经写下的日志。
+            // 实例由目标序号与文件序号组成，避免目标名或文件名中的非 ASCII
+            // 字符、空格进入产物标识。
+            let fileNumber = 0;
             for (const entry of fs.list(outputUri)) {
                 if (entry.type === "file") {
-                    task.publish(`packing-${target.name}-${entry.name}`, entry.uri,
-                        `${target.name} ${entry.name}`, "text/plain", `VCarDAS/${target.name}/打包`);
+                    ++fileNumber;
+                    task.publish("packing", entry.uri,
+                        `${target.name} ${entry.name}`, "text/plain",
+                        `VCarDAS/${target.name}/打包`,
+                        `t${targetNumber}-f${fileNumber}`);
                 }
             }
         }
@@ -126,16 +132,21 @@ export class NativeTools {
         }
     }
 
-    collect(target, reportPath) {
+    collect(target, reportPath, targetNumber) {
         const outputUri = `artifact://reports/${target.name}`;
         fs.mkdir(outputUri);
         this.request("collect", {source: reportPath, output: fs.nativePath(outputUri)}, 60000);
+        // 报告实例同样使用目标序号与文件序号，保证槽位内唯一且只含 ASCII。
+        let fileNumber = 0;
         for (const entry of fs.list(outputUri, true)) {
             if (entry.type === "file") {
+                ++fileNumber;
                 const relative = entry.uri.substring(outputUri.length + 1);
-                task.publish(`report-${target.name}-${relative}`, entry.uri,
+                task.publish("report", entry.uri,
                     `${target.name} ${relative}`, /\.html?$/i.test(entry.name)
-                        ? "text/html" : "application/octet-stream", `VCarDAS/${target.name}/报告`);
+                        ? "text/html" : "application/octet-stream",
+                    `VCarDAS/${target.name}/报告`,
+                    `t${targetNumber}-f${fileNumber}`);
             }
         }
     }

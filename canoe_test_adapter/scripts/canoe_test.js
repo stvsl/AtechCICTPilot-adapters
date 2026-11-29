@@ -1694,12 +1694,16 @@ export function reportMediaType(type) {
     return "application/octet-stream";
 }
 
-export function reportPublicationId(type, count) {
-    return count === 1
-        ? `CANOE_REPORT:${type}` : `CANOE_REPORT:${type}:${count}`;
+// 报告类型与同类型序号组成 ASCII 实例名，宿主再拼成 CANOE_REPORT.<实例>。
+export function reportPublicationInstance(type, count) {
+    return count === 1 ? type : `${type}-${count}`;
 }
 
-function publishArtifact(source, relative, publicationId, mediaType, group) {
+/*
+ * 以 CANOE_REPORT 槽位发布报告。instance 只含报告类型与序号，
+ * 由宿主派生产物标识；不再在脚本里拼接带冒号的 ID。
+ */
+function publishArtifact(source, relative, slot, instance, mediaType, group) {
     const destination = `artifact://canoe-test/${relative}`;
     if (publishedArtifactUris.includes(destination)) {
         if (activeProject !== null
@@ -1709,8 +1713,8 @@ function publishArtifact(source, relative, publicationId, mediaType, group) {
         return false;
     }
     fs.copy(source, destination, true);
-    task.publish(publicationId, destination, baseName(relative), mediaType,
-                 group);
+    task.publish(slot, destination, baseName(relative), mediaType, group,
+                 instance);
     publishedArtifactUris.push(destination);
     if (activeProject !== null) {
         activeProject.Artifacts.push(destination);
@@ -1729,10 +1733,10 @@ function publishSelectedReports() {
             // 保留工程内相对目录，避免不同模块的同名报告互相覆盖。
             const relative = `reports/${currentReportPrefix}/${sourceRelative}`;
             const count = (publicationTypeCounts[report.type] || 0) + 1;
-            const publicationId = reportPublicationId(report.type, count);
+            const instance = reportPublicationInstance(report.type, count);
             // 分组路径固定为「工程/报告类型」，界面据此逐级归类产物。
             const group = `${currentReportPrefix}/${String(report.type).toLowerCase()}`;
-            if (publishArtifact(report.uri, relative, publicationId,
+            if (publishArtifact(report.uri, relative, "CANOE_REPORT", instance,
                                 reportMediaType(report.type), group)) {
                 publicationTypeCounts[report.type] = count;
             }

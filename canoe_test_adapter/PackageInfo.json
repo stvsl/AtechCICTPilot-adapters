@@ -82,6 +82,34 @@
         "CLI"
     ],
     "SelfExaminationAbility": true,
+    "Outputs": {
+        "Publications": [
+            {
+                "id": "CANOE_REPORT",
+                "nameCN": "CANoe 报告",
+                "nameEN": "CANoe report",
+                "mediaTypes": [
+                    "application/pdf",
+                    "application/xml",
+                    "text/html",
+                    "application/octet-stream"
+                ],
+                "group": "报告",
+                "cardinality": "many",
+                "required": false
+            },
+            {
+                "id": "CANOE_EXECUTION_RESULT",
+                "nameCN": "执行汇总",
+                "nameEN": "Execution summary",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "one",
+                "required": true
+            }
+        ]
+    },
     "RequirementProperty": [
         {
             "id": "CANOE_PROJECT",

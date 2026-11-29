@@ -15,9 +15,9 @@ let activeTarget = null;
 const results = new Map();
 const packedOutputs = new Map();
 
-function publishJson(id, uri, value, name, group = "VCarDAS") {
+function publishJson(slot, uri, value, name, group = "VCarDAS", instance = "") {
     fs.writeText(uri, JSON.stringify(value, null, 2));
-    task.publish(id, uri, name, "application/json", group);
+    task.publish(slot, uri, name, "application/json", group, instance);
 }
 
 function reportResults() {
@@ -90,7 +90,7 @@ export function preparePacking() {
 export function packTarget(index) {
     const target = plan.targets[index];
     task.info(`执行工程随附的打包脚本：${target.commandUri}`);
-    const result = native.pack(target);
+    const result = native.pack(target, index + 1);
     packedOutputs.set(target.name, result.outputs);
     task.info(`${target.name} 本轮 HEX、镜像、签名、profile 和分片检查通过`);
 }
@@ -114,12 +114,14 @@ export function openTool() {
 }
 
 export function configureModules() {
-    session.prepareModules(plan.targets.map((target) => ({...target,
+    session.prepareModules(plan.targets.map((target, index) => ({...target,
         // CAPL 和 DLL 使用工作副本；CAPL 内容不变，数据仍从固定目录读取。
         scriptPath: fs.nativePath(target.scriptUri), dllPath: fs.nativePath(target.dllUri),
-        onCompile: (compiled) => publishJson(`compile-${target.name}`,
+        // 编译诊断共用 vcardas-compile 槽位，实例使用稳定的目标序号。
+        onCompile: (compiled) => publishJson("vcardas-compile",
             `artifact://compile-${target.name}.json`, compiled,
-            `${target.name} 编译诊断`, `VCarDAS/${target.name}/编译`)
+            `${target.name} 编译诊断`, `VCarDAS/${target.name}/编译`,
+            `t${index + 1}`)
     })));
     for (let index = 0; index < plan.targets.length; ++index) {
         task.addStage({stageId: `configure_${index + 1}`, name: `配置与编译 ${plan.targets[index].name}`,
@@ -154,7 +156,7 @@ export function runTarget(index) {
         session.run(target, (snapshot) => {
             saveSnapshot(target.name, snapshot, startedAt);
             task.progress(100 * snapshot.Executed / Math.max(1, snapshot.Total));
-        });
+        }, index + 1);
         activeTarget = null;
     } catch (error) {
         const current = results.get(target.name);
@@ -196,7 +198,9 @@ export function cleanup() {
                 // 保持原失败原因，另外保存收尾查询得到的本轮快照和可用报告。
                 if (current) { current.cleanupSnapshot = snapshot; }
                 if (snapshot.ReportState === "Ready" && snapshot.ReportPath) {
-                    native.collect(plan.targets.find((target) => target.name === name), snapshot.ReportPath);
+                    const target = plan.targets.find((target) => target.name === name);
+                    native.collect(target, snapshot.ReportPath,
+                        plan.targets.indexOf(target) + 1);
                 }
             });
         }

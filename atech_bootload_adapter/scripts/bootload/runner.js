@@ -65,17 +65,19 @@ export async function executeCommand(executable, arguments_, id, timeoutMs,
                 JSON.stringify(diagnostic, null, 2));
             for (const stream of ["stdout", "stderr", "diagnostic"]) {
                 const extension = stream === "diagnostic" ? "json" : "log";
-                task.publish(`BOOTLOAD_${id}_${stream}`,
+                // 刷写日志共用 BOOTLOAD_LOG 槽位；实例只含 ASCII，同类输出按
+                // 命令标识与流名称区分，避免同槽位互相覆盖。
+                task.publish("BOOTLOAD_LOG",
                     `artifact://bootload/${id}-${stream}.${extension}`,
                     `${id} ${stream}`, stream === "diagnostic"
                         ? "application/json" : "text/plain; charset=utf-8",
-                    `${id}/${stream}`);
+                    `${id}/${stream}`, `${id}_${stream}`);
             }
             for (const stream of ["stdout", "stderr"]) {
-                task.publish(`BOOTLOAD_${id}_${stream}_raw`,
+                task.publish("BOOTLOAD_LOG",
                     `artifact://bootload/${id}-${stream}.raw`,
                     `${id} ${stream} 原始字节`, "application/octet-stream",
-                    `${id}/${stream}`);
+                    `${id}/${stream}`, `${id}_${stream}_raw`);
             }
         } finally {
             if (activeProcess !== null) {

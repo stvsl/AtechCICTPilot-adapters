@@ -563,7 +563,7 @@ export async function collectArtifacts() {
             artifactPaths.push(relativeReport);
         }
     }
-    for (const path of artifactPaths) {
+    for (const [index, path] of artifactPaths.entries()) {
         const relativePath = requireSafeRelativePath(path, "Artifacts entry");
         const source = `${projectRootUri}/${relativePath}`;
         if (!fs.exists(source)) {
@@ -572,12 +572,17 @@ export async function collectArtifacts() {
         }
         const destination = `artifact://canoe/${relativePath}`;
         fs.copy(source, destination, true);
-        task.publish(source === finalReportUri ? "REPORT_URI" : `ARTIFACT:${relativePath}`,
-                     destination,
-                     baseName(relativePath),
-                     relativePath.toLowerCase().endsWith(".json")
-                         ? "application/json" : "application/octet-stream",
-                     "");
+        const mediaType = relativePath.toLowerCase().endsWith(".json")
+            ? "application/json" : "application/octet-stream";
+        // 最终报告使用单实例槽位；其余附加产物按清单顺序生成 ASCII 实例名，
+        // 避免工程相对路径中的非 ASCII 字符或冒号进入产物标识。
+        if (source === finalReportUri) {
+            task.publish("REPORT_URI", destination, baseName(relativePath),
+                         mediaType, "");
+        } else {
+            task.publish("ARTIFACT", destination, baseName(relativePath),
+                         mediaType, "", `a${index}`);
+        }
     }
     task.progress(100);
 }

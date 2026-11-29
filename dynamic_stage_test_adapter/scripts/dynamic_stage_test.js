@@ -46,6 +46,29 @@ function createStage(index) {
     task.info("已动态创建阶段 dynamic_" + index);
 }
 
+/*
+ * 每个动态阶段各自发布结果和日志。stage 作用域的槽位由宿主把当前阶段 ID
+ * 编入产物身份，因此同一槽位可以在不同阶段重复发布而不会互相覆盖。
+ */
+function publishStageArtifacts(index) {
+    const group = "动态阶段/" + index;
+    const resultUri = "artifact://dynamic-stage/" + index + "-result.json";
+    const logUri = "artifact://dynamic-stage/" + index + "-log.txt";
+    const result = {
+        index: index,
+        completed: true,
+        completedCount: state.completed.length,
+        stageCount: state.config.stageCount
+    };
+    fs.writeText(resultUri, JSON.stringify(result, null, 2) + "\n", true);
+    fs.writeText(logUri, "动态阶段 " + index + " 执行完成（已完成 "
+        + state.completed.length + "/" + state.config.stageCount + "）\n", true);
+    task.publish("DYNAMIC_STAGE_ARTIFACT", resultUri, "动态阶段结果",
+        "application/json", group, "result-" + index);
+    task.publish("DYNAMIC_STAGE_ARTIFACT", logUri, "动态阶段日志",
+        "text/plain", group, "log-" + index);
+}
+
 export function seedStages() {
     state.config = {
         stageCount: integerInput("STAGE_COUNT", 3, 1, 100),
@@ -56,6 +79,8 @@ export function seedStages() {
         throw new Error("FAIL_AT_STAGE 不能超过 STAGE_COUNT");
     }
     fs.writeText("workspace://dynamic-stage-state.json", "{}\n", true);
+    // 动态阶段共用同一个产物目录，目录只创建一次。
+    fs.mkdir("artifact://dynamic-stage");
     // 引导阶段只创建一个节点，后面的节点只能由已执行的动态阶段创建。
     createStage(1);
     return state.config;
@@ -74,6 +99,7 @@ export function executeDynamicStage(index, context) {
         throw new Error("按测试配置注入失败：dynamic_" + index);
     }
     state.completed.push(index);
+    publishStageArtifacts(index);
     // 根据当前阶段的结果决定是否创建下一阶段，静态验证阶段始终排在最后。
     if (index < state.config.stageCount) {
         createStage(index + 1);

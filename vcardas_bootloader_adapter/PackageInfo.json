@@ -37,6 +37,92 @@
         "WebSocket"
     ],
     "SelfExaminationAbility": true,
+    "Outputs": {
+        "Publications": [
+            {
+                "id": "vcardas-execution-plan",
+                "nameCN": "刷写目标清单",
+                "nameEN": "Execution plan",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "one",
+                "required": true
+            },
+            {
+                "id": "vcardas-results",
+                "nameCN": "各目标执行结果",
+                "nameEN": "Target results",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "one",
+                "required": true
+            },
+            {
+                "id": "vcardas-loaded",
+                "nameCN": "固定目录加载记录",
+                "nameEN": "Fixed directory load record",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "one",
+                "required": false
+            },
+            {
+                "id": "packing",
+                "nameCN": "工程打包产物",
+                "nameEN": "Packing artifact",
+                "mediaTypes": [
+                    "text/plain",
+                    "application/octet-stream"
+                ],
+                "cardinality": "many",
+                "required": false
+            },
+            {
+                "id": "report",
+                "nameCN": "目标报告",
+                "nameEN": "Target report",
+                "mediaTypes": [
+                    "text/html",
+                    "application/octet-stream"
+                ],
+                "cardinality": "many",
+                "required": false
+            },
+            {
+                "id": "vcardas-session",
+                "nameCN": "工具进程身份",
+                "nameEN": "Tool process identity",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "one",
+                "required": false
+            },
+            {
+                "id": "vcardas-compile",
+                "nameCN": "编译诊断",
+                "nameEN": "Compile diagnostics",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "many",
+                "required": false
+            },
+            {
+                "id": "vcardas-cleanup",
+                "nameCN": "停止测量与软件退出记录",
+                "nameEN": "Stop and shutdown record",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "one",
+                "required": false
+            }
+        ]
+    },
     "RequirementProperty": [
         {
             "id": "CONFIG_PACKAGE",

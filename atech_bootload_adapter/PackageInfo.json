@@ -36,6 +36,43 @@
         "CLI"
     ],
     "SelfExaminationAbility": true,
+    "Outputs": {
+        "Publications": [
+            {
+                "id": "BOOTLOAD_CONFIG",
+                "nameCN": "实际刷写配置",
+                "nameEN": "Resolved flash configuration",
+                "mediaTypes": [
+                    "application/yaml"
+                ],
+                "cardinality": "one",
+                "required": true
+            },
+            {
+                "id": "BOOTLOAD_LOG",
+                "nameCN": "刷写日志",
+                "nameEN": "Flash logs",
+                "mediaTypes": [
+                    "text/plain",
+                    "application/json",
+                    "application/octet-stream"
+                ],
+                "group": "日志",
+                "cardinality": "many",
+                "required": false
+            },
+            {
+                "id": "BOOTLOAD_ERROR",
+                "nameCN": "刷写错误",
+                "nameEN": "Flash error",
+                "mediaTypes": [
+                    "application/json"
+                ],
+                "cardinality": "one",
+                "required": false
+            }
+        ]
+    },
     "RequirementProperty": [
         {
             "id": "CONFIG_PACKAGE",

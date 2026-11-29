@@ -149,6 +149,8 @@ MQTT 业务订阅就绪，因此连接阶段会重复发送接入请求并等待
 ## 产物
 
 - `MQTT_CONFIG`：旧版流程保留的 Connector MQTT 连接配置 JSON。
-- `VCAREA_REPORT:zip:<序号>`：每个成功下载的 VCarEA ZIP 报告（SHA-256 校验结果记录在执行摘要中）。
-- `VCAREA_REPORT:html|pdf|xlsx:<序号>`：任务选择旧版格式时，从 ZIP 中提取的对应文件（仅在 ZIP 内存在该格式时发布）。
+- `VCAREA_REPORT`：每个成功下载的 VCarEA ZIP 报告发布为实例 `zip-<序号>`
+  （产物 ID 为 `VCAREA_REPORT.zip-<序号>`，SHA-256 校验结果记录在执行摘要中）。
+- `VCAREA_REPORT`：任务选择旧版格式时，从 ZIP 中提取的对应文件发布为实例
+  `<格式>-<序号>`（例如 `VCAREA_REPORT.html-1`；仅在 ZIP 内存在该格式时发布）。
 - `VCAREA_EXECUTION_RESULT`：包含工程、Plan 状态、Plan 内 Case 清单、接口应答、报告事件、下载结果和采集错误的 JSON 摘要。

@@ -317,7 +317,7 @@ export class VcardasSession {
         return snapshot;
     }
 
-    run(target, onSnapshot) {
+    run(target, onSnapshot, targetNumber) {
         const module = this.modules.find((value) => value.name === target.name);
         if (!module || !this.measurementRequested) { throw new Error(`${target.name} 尚未配置或测量未启动`); }
         const previous = this.call("TestModuleProgress", [module.name]);
@@ -360,7 +360,7 @@ export class VcardasSession {
             if (typeof snapshot.ReportPath !== "string" || !snapshot.ReportPath) {
                 throw new Error(`${module.name} 本轮报告路径无效`);
             }
-            this.native.collect(target, snapshot.ReportPath);
+            this.native.collect(target, snapshot.ReportPath, targetNumber);
         } else { this.task.warning(`${module.name} 本轮报告不可用：${snapshot.ReportState}`); }
         this.inFlight = null;
         if (snapshot.Result !== "Passed" || snapshot.EndReason !== "Completed"

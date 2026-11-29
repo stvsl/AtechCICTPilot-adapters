@@ -58,6 +58,28 @@
         "CLI"
     ],
     "SelfExaminationAbility": true,
+    "Outputs": {
+        "Publications": [
+            {
+                "id": "REPORT_URI",
+                "nameCN": "最终报告",
+                "nameEN": "Final report",
+                "mediaTypes": [
+                    "application/json",
+                    "application/octet-stream"
+                ],
+                "cardinality": "one",
+                "required": false
+            },
+            {
+                "id": "ARTIFACT",
+                "nameCN": "工程产物",
+                "nameEN": "Engineering artifact",
+                "cardinality": "many",
+                "required": false
+            }
+        ]
+    },
     "RequirementProperty": [
         {
             "id": "CANOE_PROJECT",

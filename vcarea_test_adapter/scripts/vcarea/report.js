@@ -165,11 +165,12 @@ function extractLegacyFormats(zipUri, index, requestedTypes) {
             const artifactUri = `artifact://vcarea-test/${entry.name}`;
             fs.writeBytes(artifactUri, fs.readBytes(entry.uri));
             task.publish(
-                `VCAREA_REPORT:${format}:${index}`,
+                "VCAREA_REPORT",
                 artifactUri,
                 `VCarEA 测试报告 ${index}（${format}）`,
                 REPORT_MEDIA_TYPES[format] || "application/octet-stream",
-                `报告 ${index}/${format}`);
+                `报告 ${index}/${format}`,
+                `${format}-${index}`);
             extracted.push({
                 Type: format,
                 ArtifactUri: artifactUri,
@@ -280,11 +281,12 @@ export function downloadReport(reportPath, reportIndex, requestedTypes = []) {
         }
         fs.writeBytes(artifactUri, report);
         task.publish(
-            `VCAREA_REPORT:zip:${index}`,
+            "VCAREA_REPORT",
             artifactUri,
             `VCarEA 测试报告 ${index}`,
             "application/zip",
-            `报告 ${index}/zip`);
+            `报告 ${index}/zip`,
+            `zip-${index}`);
         task.info(`已下载 VCarEA ZIP 报告（${report.length} 字节）`);
         const extracted = extractLegacyFormats(
             artifactUri, index, requestedTypes);
