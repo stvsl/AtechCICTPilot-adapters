@@ -676,6 +676,18 @@
       "base_version": "1.0.0",
       "build_number": 14,
       "content_sha256": "dedf5112fb3ab27a8a2a389727abc2870e64c12018a2929d2a9049c856c903eb"
+    },
+    {
+      "package_id": "hello_world_adapter",
+      "base_version": "1.0.0",
+      "build_number": 15,
+      "content_sha256": "237de6a70cd121ed470e50c5819a92fed4ceb7b9cec14b149f0c8a88ad60fce1"
+    },
+    {
+      "package_id": "hello_world_adapter",
+      "base_version": "1.0.0",
+      "build_number": 16,
+      "content_sha256": "2a09ad54a4583a2de5132616044e87610e1d2cfdbc9d316fc6294233b2cacbc1"
     }
   ]
 }

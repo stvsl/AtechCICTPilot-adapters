@@ -5,7 +5,7 @@ import {
     cleanupMarkerUri,
     workspaceContextUri,
     workspaceDirectoryUri,
-    workspaceReportUri
+    workspaceSummaryUri
 } from "./constants.js";
 import { resetExecutionState } from "./state.js";
 
@@ -46,7 +46,7 @@ export async function cleanup() {
     fs.mkdir(workspaceDirectoryUri);
     fs.writeText(cleanupMarkerUri, JSON.stringify({
         taskId: task.id(),
-        reportCreated: fs.exists(workspaceReportUri),
+        executionRecorded: fs.exists(workspaceSummaryUri),
         status: "cleaned"
     }, null, 2));
     task.info("Hello World test cleanup completed");

@@ -3,7 +3,6 @@
  * -> verifyResult -> publishReport -> cleanup。prepareWorkspace 每次都会重置，
  * 避免复用上一次执行结果。
  */
-let waitDurationSeconds = null;
 let testCaseDurationMs = null;
 // 本次实际执行的工程用例位置（配置/单元/用例），来自工程包与平台选择。
 let executionCases = [];
@@ -19,7 +18,6 @@ let testCaseSummary = {
 };
 
 export function resetExecutionState() {
-    waitDurationSeconds = null;
     testCaseDurationMs = null;
     executionCases = [];
     projectSummary = null;
@@ -35,7 +33,6 @@ export function resetExecutionState() {
 
 // 参数校验阶段确认输入后保存全部执行参数，执行阶段再从这里读取。
 export function setTestParameters(parameters) {
-    waitDurationSeconds = parameters.waitDurationSeconds;
     testCaseDurationMs = parameters.testCaseDurationMs;
     executionCases = parameters.executionCases.map((item) => ({ ...item }));
     projectSummary = { ...parameters.projectSummary };
@@ -54,8 +51,7 @@ export function executionState() {
             total: testCaseSummary.total,
             passed: testCaseSummary.passed,
             failed: testCaseSummary.failed
-        },
-        waitDurationSeconds
+        }
     };
 }
 

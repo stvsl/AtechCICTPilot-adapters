@@ -4,18 +4,17 @@
 
 | 输入 | 必填 | 规则 |
 | --- | --- | --- |
-| CANOE_PROJECT | 是 | .zip；CANoe 风格工程包，解析 canoe.json、TEST_CASES 与 JSON .cfg |
+| CANOE_PROJECT | 是 | .zip；CANoe 风格工程包，解析 canoe.json、配置引用的测试环境（.tse/.vxt）与 JSON .cfg |
 | TEST_CASE_IDS | 否 | case_selection；平台用例列表 JSON；留空时执行工程内全部可枚举用例 |
-| WAIT_DURATION_SECONDS | 是 | 整数秒，0～600 |
-| TEST_CASE_DURATION_MS | 是 | 整数毫秒，0～60000 |
-| TEST_REPORT_TYPE | 是 | 多选报告类型（json / xml），当前只写入报告标记 |
+| TEST_CASE_DURATION_MS | 是 | 整数毫秒，0～60000；每条用例的模拟执行时长 |
 
 无设备属性。CANOE_VERSION 不写入清单：如果宿主或测试通过设备上下文提供该值，
 工程解析会按它选择 canoe.json 版本组；否则选择最高版本组。
 
 该插件是模拟工作负载，不会启动 CANoe、不会调用 COM；工程包只作为配置与用例
-来源。真实 CANoe .cfg 的测试用例名必须通过 CANoe COM 枚举，本插件不解析二进制
-.cfg，详见下文。
+来源。真实 CANoe 工程通过配置引用的测试环境解析用例（.cfg → .tse → .vxt），
+不解析 .cfg 内的二进制内联定义；只登记在 .cfg 内联结构里、未出现在 .vxt 中的
+用例无法枚举，详见下文。
 
 ## 工程包解析（模仿 CANoe 测试插件）
 
@@ -45,40 +44,27 @@ CANOE_PROJECT 是 ZIP，解析顺序如下。
   版本组；没有兼容组时明确报错；
 - 版本组内 Configuration 顺序就是执行顺序，重复配置按大小写不敏感去重。
 
-### 3. 用例文件（CANoe 风格 TEST_CASES）
+### 3. 配置引用的 CANoe 测试环境（.tse/.vxt）
 
-在 canoe.json 所在目录（没有 canoe.json 时在 ZIP 根目录）按以下优先级查找，
-且只允许出现一个：
+真实 CANoe 工程把用例清单放在测试环境 XML（.vxt）里，配置只引用测试设置：
 
-1. TEST_CASES.json / TEST_CASES.txt
-2. test_cases.json / test_cases.txt
-3. test-cases.json / test-cases.txt
-4. cases.json / cases.txt
-
-JSON 格式与 CANoe 相同：
-
-~~~
-[
-  {"Configuration": "project/flash1.cfg", "TestCaseNames": ["C01", "C02"]},
-  {"Configuration": "project/flash2.cfg", "TestCaseNames": ["C03"]}
-]
+~~~text
+E22H_Test.cfg  <VFileName V9 QL> 1 "..\test_Environment\Test Environment.tse"
+Test Environment.tse  <VFileName V9 QL> 1 "Communication_Test.vxt"
+Communication_Test.vxt  <testgroup ident="TG0"><capltestcase name="TG0_TC1_SC01">
 ~~~
 
-文本格式每行一个配置：
+- .cfg/.tse 是 CANoe 对象转储文本，可能是本地代码页而非 UTF-8；解析按字节读取后
+  解码（BOM 优先，其次合法 UTF-8，最后按 latin-1 保底），只依赖 ASCII 结构；
+- 引用中的绝对路径（`D:\...`）指向开发机工程目录，一律忽略；只有工程包内存在的
+  .tse/.vxt 才会被采用；
+- .vxt 的 testgroup 成为测试组、capltestcase 成为用例；多个 .vxt 时组名前加文件名；
+- 配置链不到任何 .vxt 时退回工程内全部 .vxt（报告来源记为 project-vxt），便于工程
+  包结构不完整时仍可用例可选。
 
-~~~
-project/flash1.cfg:C01,C02
-project/flash2.cfg:C03
-~~~
+### 4. 没有测试环境时解析 JSON .cfg
 
-- Configuration 相对于用例文件所在目录，必须匹配已选版本组中的 .cfg；
-- 同一配置重复出现时合并用例名并保持首次顺序；
-- 用例名 trim 后非空且不超过 4096 字符；
-- 用例文件是最明确的用例来源；找到后不再从 .cfg 解析单元/用例。
-
-### 4. 没有用例文件时解析 JSON .cfg
-
-逐个读取已选配置的 .cfg。仅当内容是 UTF-8 JSON 时解析：
+逐个读取已选配置的 .cfg。仅当内容是 JSON 时解析：
 
 ~~~
 {
@@ -100,19 +86,19 @@ TestUnits[].TestCases / TestCaseNames 的每一项可以是字符串或 {"Name":
 
 真实 CANoe 二进制 .cfg 不是 JSON，本插件不会猜测其内容，该配置视为没有可枚举
 用例。若全部配置都无可枚举用例，provider 返回空用例树，执行阶段明确报错并要求
-提供 TEST_CASES 或 JSON .cfg。这是模拟插件的已知限制，不是 CANoe 对等实现。
+提供配置引用的测试环境（.tse/.vxt）或 JSON .cfg。这是模拟插件的已知限制，不是 CANoe 对等实现。
 
 ### 5. 没有 canoe.json
 
 递归发现全部 .cfg，按 ZIP 相对路径（大小写不敏感、原始字符串次级排序）作为配置；
-用例文件在 ZIP 根目录查找。
+用例仍按上述链路（配置引用的 .tse/.vxt 或 JSON .cfg）解析。
 
 ### 6. 限制与错误
 
 - 配置最多 64 个，用例名唯一数最多 4096，用例出现次数最多 10000；
 - .cfg 路径最长 512 字符，用例名最长 4096 字符；
-- 未知配置、缺失 .cfg、非法路径、空用例名、多个 canoe.json、多个用例文件都
-  直接失败，不静默丢弃。
+- 未知配置、缺失 .cfg、非法路径、空用例名、多个 canoe.json、重复用例名都
+  直接失败或在树中按首次出现合并，不静默丢弃。
 
 ## 选择树与选择语义
 
@@ -165,25 +151,40 @@ input:// 后传给 provideCases。provider 先解析工程包，再用上面的�
 fs.readText 后 JSON.parse；只接受这一种结构。留空或空数组表示执行工程内全部
 可枚举用例；选中名称不存在时任务在校验阶段明确失败，不回退全量。
 
+## 产物（模拟测试报告）
+
+本插件的产物直接使用随包发布的 CANoe 报告文件，不生成自造报告：
+
+| 槽位 | 文件（包内 reports/） | 媒体类型 |
+| --- | --- | --- |
+| REPORT_HTML | Platform_CAN(FD)_Genral(18)-report.html | text/html |
+| REPORT_PDF | Platform_CAN(FD)_Genral(18)-report.pdf | application/pdf |
+| REPORT_XML | Platform_CAN(FD)_Genral(18)-report.xml | application/xml |
+
+三个槽位都是必产单值；发布阶段把包内文件按原名复制到 artifact:// 后逐一登记，
+产物内容与包内文件逐字节一致。
+
 ## 执行阶段
 
 | 阶段导出 | 行为 |
 | --- | --- |
 | prepareWorkspace | 创建 workspace://hello-world，重置状态并写入 context.json |
-| validateInput | 校验等待/单条时长，解析 CANOE_PROJECT 与 TEST_CASE_IDS，发布待执行用例树 |
-| helloWorld | 等待指定秒数，按工程配置/单元/用例逐条模拟；输出开始/结束日志与批量进度 |
-| verifyResult | 校验执行位置数、统计与报告结构，生成并回读 report.json |
-| publishReport | 发布 REPORT_URI，对应 artifact://hello-world-report.json |
+| validateInput | 校验单条执行时长，解析 CANOE_PROJECT 与 TEST_CASE_IDS，发布待执行用例树 |
+| helloWorld | 按工程配置/单元/用例逐条模拟；输出开始/结束日志与批量进度 |
+| verifyResult | 校验执行位置数、统计与三份随包报告可读，生成并回读工作区执行摘要 |
+| publishReport | 把三份随包报告复制到 artifact:// 并发布 REPORT_HTML/REPORT_PDF/REPORT_XML |
 | cleanup | post.always 写入 cleanup.json，保留报告和工作区供诊断 |
 
 用例树按配置发布：configId 为 CONFIG_01 起的稳定编号，显示名为 .cfg 相对路径；
-有 TestUnit 时发布单元分组，否则一个“测试用例”分组。内部 caseId 由
-configId + 单元序号 + 用例序号组成，保证同名用例在不同配置下可独立更新状态。
-报告中的 testCaseSummary.total 是实际执行的“位置”数；同名用例在两个配置出现时
-计 2 条。逐用例明细最多上报 5000 条。
+有 TestUnit 时发布单元分组，否则一个“测试用例”分组。内部 caseId 为
+`CONFIG_01_U02_C003`（configId + 单元序号 + 用例序号），保证同名用例在不同配置或
+测试组下都有独立状态。
+执行统计的 total 是实际执行的“位置”数；同名用例在两个配置出现时计 2 条。
+逐用例明细最多上报 5000 条。
 
-报告 JSON 包含工程摘要：version、source、configurationCount、configurations、
-项目用例总数、本次执行位置数，以及等待/单条时长、统计与真实耗时。
+工作区执行摘要（workspace://hello-world/execution.json）包含工程摘要：version、
+source、configurationCount、configurations、项目用例总数、本次执行位置数、
+单条时长、统计与真实耗时；它只用于诊断，不作为产物发布。
 
 ## 测试用例树（@atech/task/case）
 

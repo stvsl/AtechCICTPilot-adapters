@@ -10,7 +10,6 @@ import {
 } from "./project_cases.js";
 import {
     maximumTestCaseDurationMs,
-    maximumWaitDurationSeconds,
     message,
     projectExtractionUriPrefix,
     reportedTestCaseDetailLimit,
@@ -147,16 +146,11 @@ async function simulateTestCases(executionCases, testCaseDurationMs) {
 }
 
 /*
- * 工作流第二阶段：校验等待时长与单条执行时长，解析 CANOE_PROJECT 工程包，
- * 校验可选的平台用例选择，并发布待执行用例树。
+ * 工作流第二阶段：校验单条执行时长，解析 CANOE_PROJECT 工程包，校验可选的
+ * 平台用例选择，并发布待执行用例树。
  */
-export async function validateInput(waitDurationUri, testCaseDurationUri) {
+export async function validateInput(testCaseDurationUri) {
     requirePreparedWorkspace();
-    const waitDurationSeconds = readIntegerParameter(
-        waitDurationUri,
-        "WAIT_DURATION_SECONDS",
-        0,
-        maximumWaitDurationSeconds);
     const testCaseDurationMs = readIntegerParameter(
         testCaseDurationUri,
         "TEST_CASE_DURATION_MS",
@@ -172,8 +166,8 @@ export async function validateInput(waitDurationUri, testCaseDurationUri) {
         extractionRoot: projectExtractionUriPrefix + "-" + Date.now()
     });
     if (project.configurations.length === 0 || project.caseNames.length === 0) {
-        throw new Error("工程包没有可枚举的测试用例：请提供 CANoe 风格 "
-                        + "TEST_CASES.json/.txt 或 JSON .cfg（TestUnits/TestCases）");
+        throw new Error("工程包没有可枚举的测试用例：请提供配置引用的测试环境 "
+                        + "（.tse/.vxt）或 JSON .cfg（TestUnits/TestCases）");
     }
 
     const selection = parseCaseSelectionText(optionalRequirementText("TEST_CASE_IDS"));
@@ -192,7 +186,6 @@ export async function validateInput(waitDurationUri, testCaseDurationUri) {
     };
 
     setTestParameters({
-        waitDurationSeconds,
         testCaseDurationMs,
         executionCases: execution.cases,
         projectSummary
@@ -206,36 +199,25 @@ export async function validateInput(waitDurationUri, testCaseDurationUri) {
 }
 
 /*
- * 工作流第三阶段先模拟等待，再按工程用例位置逐条执行。
- * 0 秒等待是合法输入；同一用例名出现在多个配置/单元时会执行多个位置。
+ * 工作流第三阶段按工程用例位置逐条模拟执行。
+ * 同一用例名出现在多个配置/单元时会执行多个位置。
  */
 export async function helloWorld() {
     requirePreparedWorkspace();
     const {
         executionCases,
         projectSummary,
-        testCaseDurationMs,
-        waitDurationSeconds
+        testCaseDurationMs
     } = executionState();
-    if (waitDurationSeconds === null || testCaseDurationMs === null
+    if (testCaseDurationMs === null
             || !Array.isArray(executionCases) || executionCases.length === 0
             || projectSummary === null) {
         throw new Error("Hello World test parameters have not been validated");
     }
 
     startWorkload();
-    task.info("Simulating a " + waitDurationSeconds + "-second workload and "
-              + executionCases.length + " project test case(s) of "
-              + testCaseDurationMs + " ms");
-    task.progress(20);
-
-    for (let elapsedSeconds = 0; elapsedSeconds < waitDurationSeconds;
-         ++elapsedSeconds) {
-        await task.delay(1000);
-        task.progress(20 + Math.floor(
-            (elapsedSeconds + 1) * 25 / waitDurationSeconds));
-    }
-
+    task.info("Simulating " + executionCases.length
+              + " project test case(s) of " + testCaseDurationMs + " ms");
     task.progress(45);
     const testCaseSummary = await simulateTestCases(
         executionCases, testCaseDurationMs);
@@ -256,7 +238,6 @@ export async function helloWorld() {
             failed: testCaseSummary.failed
         },
         projectSummary,
-        waitDurationSeconds,
         testCaseDurationMs
     };
 }

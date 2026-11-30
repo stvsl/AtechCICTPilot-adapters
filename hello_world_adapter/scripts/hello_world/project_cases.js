@@ -5,24 +5,25 @@
  * 1. 解压 CANOE_PROJECT。
  * 2. 查找唯一 canoe.json，选择版本组（给了 CANOE_VERSION 时取 <= 该值的最高组，
  *    否则取最高版本组）；没有 canoe.json 时递归发现全部 .cfg 并按相对路径排序。
- * 3. 在同一目录按优先级查找 CANoe 风格用例文件 TEST_CASES.json/.txt 等；
- *    找到时按 Configuration + TestCaseNames 生成用例。
- * 4. 没有用例文件时，只解析 UTF-8 JSON 形式的 .cfg（TestUnits/TestCases）；
- *    真实 CANoe 二进制 .cfg 的用例名只能通过 COM 枚举，本模拟插件不解析。
+ * 3. 逐个读取选中的 .cfg：JSON 形式的 .cfg 按其中的 TestUnits/TestCases 解析；
+ *    真实 CANoe 工程把用例放在测试环境 .vxt 里，配置（.cfg）先引用测试设置
+ *    （.tse），测试设置再引用 .vxt，因此按这条链路读取测试组与用例。
+ *    配置链不到任何 .vxt 时退回工程内全部 .vxt，并记录来源便于排查。
+ * 4. CANoe 的 .cfg/.tse 是本地代码页的对象转储，可能不是 UTF-8；这些文件按
+ *    字节读取后解码（BOM 优先，其次合法 UTF-8，最后按 latin-1 保底），
+ *    只依赖其中的 ASCII 结构与路径，绝不猜测二进制内容。
  *
  * 本模块只做工程包解析与纯结构投影，不写工作区、不产生任务事件。
  */
 import * as fs from "@atech/fs";
 
+import {
+    fileNameReferences,
+    parseTestEnvironment,
+    resolveProjectReference
+} from "./canoe_test_environment.js";
+
 const CANOE_MANIFEST_NAME = "canoe.json";
-const CASE_FILE_NAMES = [
-    "test_cases.json",
-    "test_cases.txt",
-    "test-cases.json",
-    "test-cases.txt",
-    "cases.json",
-    "cases.txt"
-];
 const MAX_CONFIGURATIONS = 64;
 const MAX_CASE_OCCURRENCES = 10000;
 const MAX_UNIQUE_CASES = 4096;
@@ -123,6 +124,154 @@ function readProjectText(file) {
     return content;
 }
 
+/*
+ * 按字节读取工程文件；读取失败或运行时不支持时返回 null。
+ *
+ * 两个宿主运行时的 fs.readText 行为不同：一个对非 UTF-8 直接报错，另一个
+ * 静默替换非法字节。CANoe 对象转储常见于本地代码页，因此结构解析统一走字节。
+ */
+function readProjectBytes(file) {
+    try {
+        const bytes = fs.readBytes(file.uri);
+        if (bytes !== null && bytes !== undefined
+                && typeof bytes.length === "number") {
+            if (bytes.length > MAX_TEXT_BYTES * 2) {
+                fail("工程文件过大: " + file.relative);
+            }
+            return bytes;
+        }
+    } catch (error) {
+        return null;
+    }
+    return null;
+}
+
+function decodeUtf8(bytes, offset) {
+    const pieces = [];
+    let codes = [];
+    const flush = () => {
+        if (codes.length > 0) {
+            pieces.push(String.fromCharCode.apply(null, codes));
+            codes = [];
+        }
+    };
+    let index = offset;
+    while (index < bytes.length) {
+        const first = bytes[index] & 0xFF;
+        if (first < 0x80) {
+            codes.push(first);
+            index += 1;
+            if (codes.length >= 4096) {
+                flush();
+            }
+            continue;
+        }
+        let count;
+        let code;
+        if (first >= 0xC2 && first <= 0xDF) {
+            count = 1;
+            code = first & 0x1F;
+        } else if (first >= 0xE0 && first <= 0xEF) {
+            count = 2;
+            code = first & 0x0F;
+        } else if (first >= 0xF0 && first <= 0xF4) {
+            count = 3;
+            code = first & 0x07;
+        } else {
+            return null;
+        }
+        if (index + count >= bytes.length) {
+            return null;
+        }
+        for (let step = 1; step <= count; ++step) {
+            const next = bytes[index + step] & 0xFF;
+            if (next < 0x80 || next > 0xBF) {
+                return null;
+            }
+            code = (code << 6) | (next & 0x3F);
+        }
+        // 拒绝过长编码、UTF-16 代理区与超过 U+10FFFF 的码点。
+        if ((count === 2 && code < 0x800) || (count === 3 && code < 0x10000)
+                || (code >= 0xD800 && code <= 0xDFFF) || code > 0x10FFFF) {
+            return null;
+        }
+        if (code > 0xFFFF) {
+            const value = code - 0x10000;
+            codes.push(0xD800 + (value >> 10), 0xDC00 + (value & 0x3FF));
+        } else {
+            codes.push(code);
+        }
+        index += count + 1;
+    }
+    flush();
+    return pieces.join("");
+}
+
+function decodeUtf16(bytes, offset, littleEndian) {
+    const units = [];
+    for (let index = offset; index + 1 < bytes.length; index += 2) {
+        units.push(littleEndian
+            ? (bytes[index] & 0xFF) | ((bytes[index + 1] & 0xFF) << 8)
+            : ((bytes[index] & 0xFF) << 8) | (bytes[index + 1] & 0xFF));
+    }
+    let out = "";
+    for (let index = 0; index < units.length; index += 4096) {
+        out += String.fromCharCode.apply(null, units.slice(index, index + 4096));
+    }
+    return out;
+}
+
+function decodeLatin1(bytes, offset) {
+    let out = "";
+    const chunk = [];
+    for (let index = offset; index < bytes.length; ++index) {
+        chunk.push(bytes[index] & 0xFF);
+        if (chunk.length >= 4096) {
+            out += String.fromCharCode.apply(null, chunk);
+            chunk.length = 0;
+        }
+    }
+    if (chunk.length > 0) {
+        out += String.fromCharCode.apply(null, chunk);
+    }
+    return out;
+}
+
+/*
+ * 解码 CANoe 对象转储文本：BOM 优先，其次合法的 UTF-8，最后按 latin-1 保底。
+ * latin-1 保底让 ASCII 的标记与路径保持原样，非 ASCII 内容不会参与路径判定。
+ */
+function decodeProjectBytes(bytes) {
+    if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
+        return decodeUtf16(bytes, 2, true);
+    }
+    if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) {
+        return decodeUtf16(bytes, 2, false);
+    }
+    if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB
+            && bytes[2] === 0xBF) {
+        const utf8 = decodeUtf8(bytes, 3);
+        return utf8 === null ? decodeLatin1(bytes, 0) : utf8;
+    }
+    const utf8 = decodeUtf8(bytes, 0);
+    return utf8 === null ? decodeLatin1(bytes, 0) : utf8;
+}
+
+/**
+ * 读取工程结构文本（.cfg/.tse/.vxt）：解码失败返回 null，由调用方决定兜底。
+ */
+function readProjectStructureText(file) {
+    const bytes = readProjectBytes(file);
+    if (bytes === null) {
+        return null;
+    }
+    const content = decodeProjectBytes(bytes);
+    if (content.length > MAX_TEXT_BYTES) {
+        fail("工程文件过大: " + file.relative);
+    }
+    return content;
+}
+
 function findCanoeManifest(files) {
     const matches = files.filter((file) =>
         file.name.toLowerCase() === CANOE_MANIFEST_NAME);
@@ -132,22 +281,6 @@ function findCanoeManifest(files) {
     return matches.length === 1 ? matches[0] : null;
 }
 
-function findCaseFile(files, directory) {
-    const matches = [];
-    for (const name of CASE_FILE_NAMES) {
-        const expected = joinRelative(directory, name).toLowerCase();
-        for (const file of files) {
-            if (file.relative.toLowerCase() === expected) {
-                matches.push(file);
-            }
-        }
-    }
-    if (matches.length > 1) {
-        fail("工程包包含多个用例配置文件，无法确定用例来源: "
-             + matches.map((file) => file.relative).join(", "));
-    }
-    return matches.length === 1 ? matches[0] : null;
-}
 
 function parseCanoeManifest(content, field) {
     let entries;
@@ -238,102 +371,12 @@ function chooseManifestConfigurations(groups, baseDirectory, deviceVersion) {
     return { version: String(selectedVersion), configurations: chosen };
 }
 
-function appendCaseNames(plans, byPath, configuration, names, field) {
-    const key = configuration.toLowerCase();
-    let plan = byPath.get(key);
-    if (plan === undefined) {
-        plan = { configuration, testCaseNames: [] };
-        byPath.set(key, plan);
-        plans.push(plan);
-    }
-    const seen = new Set(plan.testCaseNames);
-    for (const rawName of names) {
-        if (typeof rawName !== "string" || text(rawName) === "") {
-            fail(field + " 的用例名必须是非空字符串");
-        }
-        const name = text(rawName);
-        if (name.length > MAX_CASE_NAME_LENGTH) {
-            fail(field + " 的用例名过长: " + name);
-        }
-        if (!seen.has(name)) {
-            seen.add(name);
-            plan.testCaseNames.push(name);
-        }
-    }
-}
 
-function parseJsonCaseFile(content, field, baseDirectory) {
-    let entries;
-    try {
-        entries = JSON.parse(content);
-    } catch (error) {
-        fail(field + " 不是有效 JSON: " + error.message);
-    }
-    if (!Array.isArray(entries) || entries.length === 0) {
-        fail(field + " 必须是非空 JSON 数组");
-    }
-    const plans = [];
-    const byPath = new Map();
-    entries.forEach((entry, index) => {
-        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-            fail(field + "[" + index + "] 必须是对象");
-        }
-        const path = safeRelativeConfigurationPath(entry.Configuration,
-            field + "[" + index + "].Configuration");
-        if (!Array.isArray(entry.TestCaseNames) || entry.TestCaseNames.length === 0) {
-            fail(field + "[" + index + "].TestCaseNames 必须是非空数组");
-        }
-        appendCaseNames(plans, byPath,
-            joinRelative(baseDirectory, path), entry.TestCaseNames,
-            field + "[" + index + "].TestCaseNames");
-    });
-    return plans;
-}
 
-function parseTextCaseFile(content, field, baseDirectory) {
-    const plans = [];
-    const byPath = new Map();
-    content.split(/\r?\n/).forEach((rawLine, index) => {
-        const line = rawLine.trim();
-        if (line === "") {
-            return;
-        }
-        const separator = line.indexOf(":");
-        if (separator <= 0) {
-            fail(field + " 第 " + (index + 1)
-                 + " 行必须使用 <相对 .cfg 路径>:<用例>[,<用例>...] 格式");
-        }
-        const path = safeRelativeConfigurationPath(
-            line.substring(0, separator).trim(),
-            field + " 第 " + (index + 1) + " 行配置");
-        const namesText = line.substring(separator + 1).trim();
-        if (namesText === "") {
-            fail(field + " 第 " + (index + 1) + " 行必须列出至少一个用例名");
-        }
-        appendCaseNames(plans, byPath,
-            joinRelative(baseDirectory, path), namesText.split(","),
-            field + " 第 " + (index + 1) + " 行用例");
-    });
-    if (plans.length === 0) {
-        fail(field + " 未包含任何配置与用例");
-    }
-    return plans;
-}
 
-function parseCaseFile(file, content) {
-    const field = "工程包用例文件 " + file.relative;
-    const source = file.relative.toLowerCase();
-    const body = content.replace(/^\uFEFF/, "");
-    if (body.trim() === "") {
-        fail(field + " 为空");
-    }
-    const isJson = source.endsWith(".json")
-        || (!source.endsWith(".txt") && body.trim().startsWith("["));
-    return isJson
-        ? parseJsonCaseFile(body, field, directoryOf(file.relative))
-        : parseTextCaseFile(body, field, directoryOf(file.relative));
-}
 
+
+/* 用例项可以是字符串或 {Name}；两者之外的形状明确失败。 */
 function caseNameOf(value, field) {
     if (typeof value === "string") {
         return text(value);
@@ -413,51 +456,129 @@ function dedupeNames(names) {
     return result;
 }
 
-function normalizeConfigurations(plans, chosen, available) {
-    const chosenKeys = new Set(chosen.map((path) => path.toLowerCase()));
-    const configurations = [];
+
+/*
+ * 按小写相对路径去重，保持首次出现顺序。
+ */
+function dedupeFiles(files) {
     const seen = new Set();
-    for (const plan of plans) {
-        const normalized = plan.configuration;
-        const key = normalized.toLowerCase();
-        if (!available.has(key)) {
-            fail("用例配置引用了工程包中不存在的 .cfg: " + normalized);
+    const result = [];
+    for (const file of files) {
+        const key = file.relative.toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            result.push(file);
         }
-        if (!chosenKeys.has(key)) {
-            fail("用例配置不在选中版本的工程计划中: " + normalized);
-        }
-        if (seen.has(key)) {
-            continue;
-        }
-        seen.add(key);
-        configurations.push({
-            path: available.get(key),
-            cases: plan.testCaseNames.map((name) => ({ name, unit: "" }))
-        });
     }
-    return configurations;
+    return result;
 }
 
+/*
+ * 从工程配置引用的测试环境读取用例。
+ *
+ * CANoe 把用例清单放在测试环境 .vxt 里：配置（.cfg）先引用测试设置（.tse），
+ * 测试设置再引用 .vxt。引用里的绝对路径属于开发机工程目录，一律忽略；配置链
+ * 不到任何 .vxt 时退回工程内全部 .vxt，并在来源里标注，便于排查。
+ */
+function testEnvironmentUnits(configurationFile, content, files) {
+    const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
+    const resolve = (fromRelative, reference) => {
+        const relative = resolveProjectReference(fromRelative, reference);
+        if (relative === null) {
+            return null;
+        }
+        const file = byPath.get(relative.toLowerCase());
+        return file === undefined ? null : file;
+    };
+    const picked = [];
+    for (const reference of fileNameReferences(content)) {
+        const file = resolve(configurationFile.relative, reference);
+        if (file === null) {
+            continue;
+        }
+        const lower = file.relative.toLowerCase();
+        if (lower.endsWith(".vxt")) {
+            picked.push(file);
+            continue;
+        }
+        if (!lower.endsWith(".tse")) {
+            continue;
+        }
+        const settings = readProjectStructureText(file);
+        if (settings === null) {
+            fail("无法读取测试设置 " + file.relative);
+        }
+        for (const nested of fileNameReferences(settings)) {
+            const environment = resolve(file.relative, nested);
+            if (environment !== null
+                    && environment.relative.toLowerCase().endsWith(".vxt")) {
+                picked.push(environment);
+            }
+        }
+    }
+    let environments = dedupeFiles(picked);
+    let source = "test-environment";
+    if (environments.length === 0) {
+        environments = files.filter((file) =>
+            file.relative.toLowerCase().endsWith(".vxt"));
+        source = "project-vxt";
+    }
+    const units = [];
+    for (const file of environments) {
+        const environment = readProjectStructureText(file);
+        if (environment === null) {
+            fail("无法读取测试环境 " + file.relative);
+        }
+        const parsed = parseTestEnvironment(environment);
+        // 一个配置引用多个测试环境时用文件名区分同名测试组。
+        const prefix = environments.length > 1
+            ? baseName(file.relative) + " / " : "";
+        for (const group of parsed.groups) {
+            const cases = dedupeNames(
+                group.cases.filter((name) => name !== ""));
+            if (cases.length === 0) {
+                continue;
+            }
+            units.push({ name: prefix + group.name, cases });
+        }
+    }
+    return { units, source };
+}
+
+/*
+ * 从 .cfg 生成每个配置的用例：优先 JSON .cfg，其次配置引用的测试环境。
+ *
+ * 返回 { configurations, source }；source 记录实际生效的来源，供报告与排查使用。
+ */
 function configurationsFromCfgFiles(chosen, files) {
     const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
     const configurations = [];
+    const sources = [];
     for (const path of chosen) {
         const file = byPath.get(path.toLowerCase());
         if (file === undefined) {
             fail("工程包缺少 .cfg 文件: " + path);
         }
-        const units = parseCfgCases(readProjectText(file), file);
+        const content = readProjectStructureText(file);
+        let units = content === null ? null : parseCfgCases(content, file);
+        if (units === null) {
+            const environment = testEnvironmentUnits(file, content, files);
+            units = environment.units;
+            if (!sources.includes(environment.source)) {
+                sources.push(environment.source);
+            }
+        } else if (!sources.includes("cfg-json")) {
+            sources.push("cfg-json");
+        }
         const cases = [];
-        if (units !== null) {
-            for (const unit of units) {
-                for (const name of unit.cases) {
-                    cases.push({ name, unit: unit.name });
-                }
+        for (const unit of units) {
+            for (const name of unit.cases) {
+                cases.push({ name, unit: unit.name });
             }
         }
         configurations.push({ path: file.relative, cases });
     }
-    return configurations;
+    return { configurations, source: sources.join("+") };
 }
 
 function limitProject(configurations) {
@@ -540,24 +661,10 @@ export function loadProjectCases(projectUri, options) {
             fail("工程计划引用了不存在的 .cfg: " + path);
         }
     }
-    const caseFile = findCaseFile(files, baseDirectory);
-    let configurations;
-    let source;
-    if (caseFile !== null) {
-        const content = readProjectText(caseFile);
-        if (content === null) {
-            fail("无法读取用例文件 " + caseFile.relative);
-        }
-        configurations = normalizeConfigurations(
-            parseCaseFile(caseFile, content),
-            chosen.map((path) => manifestFile === null
-                ? path : joinRelative("", path)),
-            available);
-        source = caseFile.relative;
-    } else {
-        configurations = configurationsFromCfgFiles(chosen, files);
-        source = "cfg-json";
-    }
+    // 用例来源只有两个：JSON .cfg 的 TestUnits/TestCases，或配置引用的测试环境 .vxt。
+    const fromCfg = configurationsFromCfgFiles(chosen, files);
+    let configurations = fromCfg.configurations;
+    const source = fromCfg.source;
     // 用例文件路径已经相对于工程根；统一成 available 中的真实大小写路径。
     configurations = configurations.map((configuration) => {
         const actual = available.get(configuration.path.toLowerCase());
@@ -645,6 +752,7 @@ export function buildExecutionCases(project, selectedNames) {
         const configId = "CONFIG_" + String(configurationIndex + 1).padStart(2, "0");
         const units = [];
         const byUnit = new Map();
+        const unitNumbers = new Map();
         for (const item of configuration.cases) {
             if (selected.size > 0 && !selected.has(item.name)) {
                 continue;
@@ -654,8 +762,12 @@ export function buildExecutionCases(project, selectedNames) {
                 unit = { name: item.unit, cases: [] };
                 byUnit.set(item.unit, unit);
                 units.push(unit);
+                unitNumbers.set(item.unit, units.length);
             }
-            const caseId = configId + "_C" + String(unit.cases.length + 1).padStart(3, "0");
+            // caseId 必须包含单元序号：不同测试组下同名用例的身份不能互相覆盖。
+            const caseId = configId
+                + "_U" + String(unitNumbers.get(item.unit)).padStart(2, "0")
+                + "_C" + String(unit.cases.length + 1).padStart(3, "0");
             unit.cases.push({ caseId, name: item.name });
             executionCases.push({
                 caseId,

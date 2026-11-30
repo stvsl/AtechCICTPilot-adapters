@@ -36,11 +36,31 @@
     "Outputs": {
         "Publications": [
             {
-                "id": "REPORT_URI",
-                "nameCN": "测试报告",
-                "nameEN": "Test report",
+                "id": "REPORT_HTML",
+                "nameCN": "测试报告（HTML）",
+                "nameEN": "Test report (HTML)",
                 "mediaTypes": [
-                    "application/json"
+                    "text/html"
+                ],
+                "cardinality": "one",
+                "required": true
+            },
+            {
+                "id": "REPORT_PDF",
+                "nameCN": "测试报告（PDF）",
+                "nameEN": "Test report (PDF)",
+                "mediaTypes": [
+                    "application/pdf"
+                ],
+                "cardinality": "one",
+                "required": true
+            },
+            {
+                "id": "REPORT_XML",
+                "nameCN": "测试报告（XML）",
+                "nameEN": "Test report (XML)",
+                "mediaTypes": [
+                    "application/xml"
                 ],
                 "cardinality": "one",
                 "required": true
@@ -75,44 +95,10 @@
             }
         },
         {
-            "id": "WAIT_DURATION_SECONDS",
-            "nameCN": "等待测试时长（秒，0-600）",
-            "nameEN": "Test Wait Duration (seconds, 0-600)",
-            "type": "integer",
-            "required": true,
-            "platform": {
-                "type": "Original",
-                "tags": []
-            }
-        },
-        {
             "id": "TEST_CASE_DURATION_MS",
             "nameCN": "每条测试用例的模拟执行时长（毫秒，0-60000）",
             "nameEN": "Simulated Execution Duration per Test Case (milliseconds, 0-60000)",
             "type": "integer",
-            "required": true,
-            "platform": {
-                "type": "Original",
-                "tags": []
-            }
-        },
-        {
-            "id": "TEST_REPORT_TYPE",
-            "nameCN": "测试报告类型",
-            "nameEN": "Test Report Type",
-            "type": "enum_multi",
-            "values": [
-                {
-                    "id": "json",
-                    "nameCN": "JSON",
-                    "nameEN": "JSON"
-                },
-                {
-                    "id": "xml",
-                    "nameCN": "XML",
-                    "nameEN": "XML"
-                }
-            ],
             "required": true,
             "platform": {
                 "type": "Original",

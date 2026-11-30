@@ -1,0 +1,58 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<testmodule starttime="2026-10-23 17:30:19" timestamp="0.390693" verdicts="2_basic" reportrunstate="TestComplete" abortmode="None" reportuniqueid="24c000d1-ad69-4680-afd2-63166ba4ffa4" measurementid="01d18a6e-fd35-44f8-b06f-86ee91da7fa1">
+  <testgroup>
+    <testcase starttime="2026-10-23 17:30:19" timestamp="0.390693" tcnumber="1">
+      <verdict time="2026-10-23 17:30:19" timestamp="0.390693" endtime="2026-10-23 17:30:21" endtimestamp="2.490693" result="pass" />
+      <title>SetBuslode</title>
+    </testcase>
+    <testcase starttime="2026-10-23 17:30:21" timestamp="2.490693" tcnumber="2">
+      <verdict time="2026-10-23 17:30:21" timestamp="2.490693" endtime="2026-10-23 17:30:23" endtimestamp="4.590693" result="pass" />
+      <title>Send1101</title>
+    </testcase>
+    <title>TG0_TC01</title>
+    <ident>TG0_TC01</ident>
+  </testgroup>
+  <verdict time="2026-10-23 17:30:19" timestamp="0.390693" endtime="2026-10-23 17:30:23" endtimestamp="4.590693" result="pass" />
+  <title>Item Testcase</title>
+  <description>in order to test xml test module</description>
+  <engineer>
+    <xinfo>
+      <name>Login Name</name>
+      <description>kangl</description>
+    </xinfo>
+  </engineer>
+  <testsetup>
+    <xinfo>
+      <name>Version</name>
+      <description>CANoe.ISO11783.CAN.LIN.FlexRay.Ethernet.BasicEthernet.Car2x.SmartCharging.ForEtherCAT.DDS.Connectivity 20.2.89 (SP2) /pro</description>
+    </xinfo>
+    <xinfo>
+      <name>Configuration</name>
+      <description>C:\Users\kangl\AppData\Local\DotrusTech\AtechCICTPilot\workspaces\offline_261023092856_b112bb9b\work\canoe-test\project\TestDemo_Dev\01_ProjectCfg\Platform_CAN(FD)_Genral(18).cfg</description>
+    </xinfo>
+    <xinfo>
+      <name>Test Module Name</name>
+      <description>GeneralTest</description>
+    </xinfo>
+    <xinfo>
+      <name>Test Module File</name>
+      <description>C:\Users\kangl\AppData\Local\DotrusTech\AtechCICTPilot\workspaces\offline_261023092856_b112bb9b\work\canoe-test\project\TestDemo_Dev\04_TestNodes\XML\TestEditor.vxt</description>
+    </xinfo>
+    <xinfo>
+      <name>Last modification of Test Module File</name>
+      <description>2026-10-23, 17:29:01</description>
+    </xinfo>
+    <xinfo>
+      <name>Test Module Library (CAPL)</name>
+      <description>C:\Users\kangl\AppData\Local\DotrusTech\AtechCICTPilot\workspaces\offline_261023092856_b112bb9b\work\canoe-test\project\TestDemo_Dev\04_TestNodes\TestEnvironment\TestEnvironment.canencr</description>
+    </xinfo>
+    <xinfo>
+      <name>Variant</name>
+      <description>FBL</description>
+    </xinfo>
+    <xinfo>
+      <name>Computer Name</name>
+      <description>KANGLI</description>
+    </xinfo>
+  </testsetup>
+</testmodule>
