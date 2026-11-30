@@ -4,8 +4,8 @@
     "PackageNameCN": "Hello World 测试适配器",
     "PackageNameEN": "Hello World Test Adapter",
     "PackageVersion": "1.0.0",
-    "DescriptionCN": "用于验证多阶段执行、日志、进度、输出、产物、清理和长时任务表现的测试适配器",
-    "DescriptionEN": "Test adapter for validating multi-stage execution, logs, progress, outputs, artifacts, cleanup, and long-running tasks",
+    "DescriptionCN": "用于验证多阶段执行、日志、进度、输出、产物、清理和长时任务表现的测试适配器；从 CANoe 风格工程包解析配置与用例",
+    "DescriptionEN": "Test adapter for multi-stage execution, logs, progress, outputs, artifacts, cleanup, and long-running tasks; parses CANoe-style project configurations and test cases",
     "Author": "DOTRUST",
     "NodeType": "Test",
     "CapabilityNameCN": "Hello World",
@@ -13,6 +13,10 @@
     "Runtime": {
         "ApiVersion": "1.0",
         "Language": "javascript"
+    },
+    "OfflineCaseProvider": {
+        "Script": "scripts/offline_cases.js",
+        "Function": "provideCases"
     },
     "PlatformEngineeringInfo": [
         {
@@ -62,9 +66,8 @@
         {
             "id": "TEST_CASE_IDS",
             "nameCN": "测试用例",
-            "nameEN": "Test Case",
-            "type": "text_file",
-            "fileExtension": ".json|.txt",
+            "nameEN": "Test Cases",
+            "type": "case_selection",
             "required": false,
             "platform": {
                 "type": "CaseSelection",
@@ -83,31 +86,9 @@
             }
         },
         {
-            "id": "TEST_CASE_COUNT",
-            "nameCN": "模拟测试用例条数（1-100000）",
-            "nameEN": "Simulated Test Case Count (1-100000)",
-            "type": "integer",
-            "required": true,
-            "platform": {
-                "type": "Original",
-                "tags": []
-            }
-        },
-        {
             "id": "TEST_CASE_DURATION_MS",
             "nameCN": "每条测试用例的模拟执行时长（毫秒，0-60000）",
             "nameEN": "Simulated Execution Duration per Test Case (milliseconds, 0-60000)",
-            "type": "integer",
-            "required": true,
-            "platform": {
-                "type": "Original",
-                "tags": []
-            }
-        },
-        {
-            "id": "TEST_CONFIG_COUNT",
-            "nameCN": "模拟工程配置数量（1-8，用于验证多 config 用例树）",
-            "nameEN": "Simulated Configuration Count (1-8, for multi-config case trees)",
             "type": "integer",
             "required": true,
             "platform": {

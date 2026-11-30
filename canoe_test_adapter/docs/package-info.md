@@ -138,7 +138,7 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 | `id` | 显示名称 | `type` | 必填 | `fileExtension` / 可选值 | `platform.type` | `platform.tags` |
 | --- | --- | --- | --- | --- | --- | --- |
 | `CANOE_PROJECT` | CANoe 工程文件 | `file` | 是 | `.zip` | `EngineeringPackage` | 两个工程包 ID，见第 3 节 |
-| `TEST_CASES` | 测试用例名称配置 | `file` | 否 | `.json|.txt` | `CaseSelection` | 空数组 |
+| `TEST_CASES` | 测试用例名称配置 | `file` | 否 | `.json|.txt` | `Original` | 空数组 |
 | `CANOE_REPORT_TYPE` | CANoe 测试报告类型 | `enum_multi` | 是 | `vtestreport`、`XML`、`HTML`、`PDF` | `Original` | 空数组 |
 
 ### 6.1 CANOE_PROJECT
@@ -158,6 +158,13 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 未提供时执行工程中现有的启用项；提供时优先采用该文件指定的工程和用例，
 同一工程的重复条目合并后执行一次。文件内容格式见
 [指定测试用例](project-package.md#指定测试用例)。
+
+**该字段是插件自有的用例配置文件，不是平台用例选择。** 清单把它声明为普通
+`file`，`platform.type = Original`，因此平台任务不能把它当作 `CaseSelection`
+下发，离线表单也不会为它弹出平台用例选择器。CANoe 测试用例名称只能通过 COM
+枚举工程内实际的测试单元/用例，离线阶段没有可靠的枚举来源；在实现真实枚举
+之前，本插件不声明 `OfflineCaseProvider`，也不伪造平台用例树。需要平台用例
+选择时，应由具备真实用例枚举来源的适配器声明 `case_selection`。
 
 ### 6.3 CANOE_REPORT_TYPE
 
@@ -247,7 +254,7 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 | 属性 | 示例值 |
 | --- | --- |
 | `CANOE_PROJECT` | `canoe-project.zip` 文件 |
-| `TEST_CASES` | 可选 `cases.json` 或 `cases.txt` 文件 |
+| `TEST_CASES` | 可选 `cases.json` 或 `cases.txt` 插件自有用例配置文件（不是平台用例选择） |
 | `CANOE_REPORT_TYPE` | 同时选择 `vtestreport` 和 `HTML` |
 
 这组配置表示：在 CANoe 19 环境中新建实例，依工程计划执行任务，并逐工程发布

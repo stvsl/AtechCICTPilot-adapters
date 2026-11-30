@@ -17,10 +17,13 @@ cmake --build --preset=dev-fast --target plugin_vcarea_test_adapter
 
 在 GUI 或 TUI 中导入并启用生成的包，按需设置 `VCAR_EA_SOFTWARE_PATH`。
 任务输入为工程 ZIP `VCAR_EA_PROJECT`、至少一种 `VCAR_EA_REPORT_TYPE`；
-`TEST_PLAN_IDS` 可选。工程解压后需有唯一 `.hlt` 和至少一个 `.plan`。
+`TEST_PLAN_IDS` 是可选的平台用例选择（`case_selection`）：点击「选择用例」
+从工程内的 `.plan` 树中勾选，留空时执行全部可执行 Plan。工程解压后需有唯一
+`.hlt` 和至少一个 `.plan`。旧 `.json`/`.txt` 用例文件格式不再支持。
 
 ## 文档与维护
 
+- [清单输入与工位属性](docs/package-info.md)。
 - [依赖、执行、输入、选项与报告](docs/execution.md)。
 - [EA 外部调用接口](docs/EA外部调用接口.md)：厂商 MQTT 协议参考。
 - [排障辅助脚本](docs/main.py)与 [SDK 加载器](docs/sdk_loader.py)：使用前阅读执行说明中的 pythonnet 依赖。

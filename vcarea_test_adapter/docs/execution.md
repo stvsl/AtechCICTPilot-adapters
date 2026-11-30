@@ -23,7 +23,7 @@ Connector 接入使用 `scripts/vcarea/connector_sdk` 中由 DLL 工作台生成
 
 | 阶段 | 导出函数 | 说明 |
 | --- | --- | --- |
-| 准备 VCarEA 测试工程 | `prepare` | 解压工程 ZIP，定位唯一的 `.hlt` 和至少一个 `.plan` 文件，解析 Plan 筛选条件和报告格式 |
+| 准备 VCarEA 测试工程 | `prepare` | 解压工程 ZIP，定位唯一的 `.hlt` 和至少一个 `.plan` 文件，解析平台用例选择和报告格式 |
 | 启动 VCarEA | `launch` | 默认启动 `VCarEA.exe` 并等待指定 Connector key 就绪；仅在 `AttachExisting=true` 时复用已有实例 |
 | 获取 MQTT 连接配置 | `readMqttConfig` | 调用 `TryGetConnectionInfo`，发布旧版 `MQTT_CONFIG` 产物，并把实际连接参数交给 MQTT 阶段 |
 | 连接 EA MQTT 服务 | `connect` | 使用 Connector 返回的 broker 参数连接，重试接入握手直至 VCarEA 返回登记成功 |
@@ -46,8 +46,49 @@ EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结�
 | 输入 | 说明 |
 | --- | --- |
 | `VCAR_EA_PROJECT` | 必填的 VCarEA 工程 ZIP；解压后必须且只能包含一个 `.hlt` 文件 |
-| `TEST_PLAN_IDS` | 可选的 `.json`/`.txt` 文件；按 Plan 相对路径、绝对路径、文件名或无扩展名名称筛选，留空时执行 Plans 接口返回的全部 Plan |
+| `TEST_PLAN_IDS` | 可选的平台用例选择（`case_selection`）；`caseName` 为工程内 `.plan` 相对路径，留空时执行 Plans 接口返回的全部 Plan |
 | `VCAR_EA_REPORT_TYPE` | 必填；保留旧版 `html`、`pdf`、`xlsx`，并提供原生 `zip`。接口固定推送 ZIP（实测内含 html/pdf/xlsx/sqlite），旧版格式从 ZIP 中提取，ZIP 本体一并保留 |
+
+## 离线用例选择（`case_selection`）
+
+清单声明了顶层 `OfflineCaseProvider`：
+
+```json
+"OfflineCaseProvider": {
+    "Script": "scripts/offline_cases.js",
+    "Function": "provideCases"
+}
+```
+
+离线向导请求用例树时，宿主把工程包复制为只读 `input://` 文件，并以
+`files.VCAR_EA_PROJECT` 传入。提供器在 `temp://` 解压工程包，递归枚举 `.plan`
+文件后按目录分组：
+
+```json
+{
+  "version": 1,
+  "cases": [
+    { "name": "plans/通信", "children": [
+      { "caseName": "plans/通信/基本通信.plan", "variant": null }
+    ] }
+  ]
+}
+```
+
+- 叶子 `caseName` 是工程内 `.plan` 相对路径（`/` 分隔），`variant` 固定为
+  `null`；同一目录内的计划按相对路径稳定排序。
+- 根目录下的计划直接作为顶层叶子返回；目录名超过平台分组名上限（256 字符）
+  时也退化为顶层叶子。
+- 未提供 `VCAR_EA_PROJECT` 或工程内没有 `.plan` 时返回空 `cases`，对话框显示
+  暂无可选用例；工程包读取或解压失败才以错误结束。
+- 弹窗确认后，`TEST_PLAN_IDS` 的值是平台用例列表 JSON，例如
+  `[{"caseName":"plans/通信/基本通信.plan","variant":null}]`。`prepare` 通过
+  `task.requirement("TEST_PLAN_IDS")` 读取输入文件并 `JSON.parse`，把每个
+  `caseName` 当作 Plan 选择器。
+- 选择非空时按列表顺序筛选 Plan，仍要求唯一命中；未匹配或多个匹配都明确失败。
+  留空或空数组表示未选择，保持执行 Plans 接口返回的全部 Plan 的默认行为。
+- 旧的 `.json`/`.txt` 用例文件、`ids`/`testPlanIds`/`TestPlanIds`/`plans` 字段和
+  逐行文本格式不再兼容。
 
 ## 工位属性
 

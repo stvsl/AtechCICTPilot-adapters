@@ -1,0 +1,62 @@
+# VCarEA 测试适配器 PackageInfo 说明
+
+本文说明 [PackageInfo.json](../PackageInfo.json) 的任务输入、用例提供器声明与工位属性，
+对应当前源码清单：`ManifestVersion = 2`、`PackageId = vcarea_test_adapter`、
+`PackageVersion = 1.0.0`。清单只描述插件提供什么能力、需要什么输入和允许调用什么；
+具体执行阶段与协议细节见[执行说明](execution.md)。
+
+## 基本信息
+
+| 字段 | 当前值 | 说明 |
+| --- | --- | --- |
+| `ManifestVersion` | `2` | 插件清单格式版本，不是插件发布版本 |
+| `PackageId` | `vcarea_test_adapter` | 插件唯一标识 |
+| `NodeType` | `Test` | 测试节点，允许声明 `OfflineCaseProvider` |
+| `Runtime.Language` | `javascript` | 脚本语言；`OfflineCaseProvider.Script` 必须是包内 `.js`/`.mjs` |
+| `CallingRuntime` | `["CLI", "MQTT"]` | 启动 VCarEA 与访问 EA MQTT 接口 |
+
+`Permissions` 声明 `CLI`（默认路径 `C:\KunyiSoftwares\VCarEA\VCarEA.exe`，可由
+`VCAR_EA_SOFTWARE_PATH` 覆盖）与 `MQTT 3.1.1`；`AllowTerminal = false`，不启用
+终端能力。
+
+## 任务输入 RequirementProperty
+
+| `id` | 显示名称 | `type` | 必填 | `platform.type` | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| `VCAR_EA_PROJECT` | VCarEA 工程 | `file` | 是 | `EngineeringPackage` | `.zip` 工程包；解压后必须且只能包含一个 `.hlt`，并至少包含一个 `.plan` |
+| `TEST_PLAN_IDS` | 测试计划（可选） | `case_selection` | 否 | `CaseSelection` | 平台用例列表；`caseName` 为工程内 `.plan` 相对路径，留空执行全部可执行 Plan |
+| `VCAR_EA_REPORT_TYPE` | VCarEA 测试报告类型 | `enum_multi` | 是 | `Original` | `html`、`pdf`、`xlsx`、`zip` 至少选择一种 |
+
+`TEST_PLAN_IDS` 不再声明 `fileExtension`，也不再接受 `.json`/`.txt` 用例文件。
+离线表单把它的值写成平台用例列表 JSON，任务运行时插件通过
+`task.requirement("TEST_PLAN_IDS")` 读取该输入文件并 `JSON.parse`。
+
+## OfflineCaseProvider
+
+```json
+"OfflineCaseProvider": {
+    "Script": "scripts/offline_cases.js",
+    "Function": "provideCases"
+}
+```
+
+提供器只使用基础 `fs` 能力：读取只读 `input://` 工程包，解压到 `temp://`，递归
+枚举 `.plan` 并按目录分组返回用例树。未提供工程包或工程内没有 `.plan` 时返回
+空 `cases`；不访问 CLI、COM 或网络。选择树结构与执行筛选规则见
+[离线用例选择](execution.md#离线用例选择case_selection)。
+
+## 工位属性 OnDeviceProperty
+
+| `id` | 显示名称 | `type` | 必填 | 说明 |
+| --- | --- | --- | --- | --- |
+| `VCAR_EA_SOFTWARE_PATH` | VCarEA 软件路径 | `file` | 否 | `.exe` 路径；为空时使用默认安装目录 |
+| `VCAR_EA_WORK_DIR` | VCarEA 工作目录 | `directory` | 否 | 旧版字段，当前只记录到执行摘要 |
+| `VCAR_EA_DEVICE_CONFIG_PATH` | VCarEA 设备配置路径 | `file` | 否 | 旧版字段，当前只记录到执行摘要 |
+
+EA 接口没有加载工作目录或设备配置 ZIP 的入口，后两项不会被擅自发送给 VCarEA。
+
+## 修改与校验
+
+修改属性 ID 时同步检查工作流、入口脚本、`scripts/vcarea/selection.js` 与本文；
+修改选择树结构时同步维护 `scripts/offline_cases.js` 和执行阶段的 Plan 选择规则。
+清单结构约束由宿主 `ManifestVersion = 2` 校验，不要为适配清单修改根仓库 Schema。

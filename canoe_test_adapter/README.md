@@ -24,7 +24,9 @@ cmake --build --preset=dev-fast --target plugin_canoe_test_adapter
 在 GUI 或 TUI 中导入并启用生成的插件，配置 `CANOE_VERSION` 和
 `NEW_CANOE_WHEN_START`。任务需提供 `CANOE_PROJECT` ZIP，并在 `CANOE_REPORT_TYPE`
 中至少选择一种报告格式。需要筛选用例时加载 `TEST_CASES` 测试用例名称配置文件
-（`.json` 或 `.txt`）。
+（`.json` 或 `.txt`）。该字段是插件自有配置文件（`platform.type = Original`），
+不是平台用例选择：CANoe 用例名只能通过 COM 枚举，当前离线阶段不提供
+`OfflineCaseProvider`，平台任务也不能把它当作 `CaseSelection` 下发。
 
 清单字段、任务输入、设备配置与运行时权限见
 [PackageInfo.json 说明](docs/package-info.md)。

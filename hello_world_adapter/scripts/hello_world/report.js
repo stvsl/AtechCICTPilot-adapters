@@ -14,26 +14,23 @@ import { requirePreparedWorkspace } from "./workspace.js";
  * 工作区中的报告只是中间结果；只有 publishReport 发布的产物才会被宿主收集。
  */
 
-/*
- * 工作流第四阶段：确认工作负载已完成，再生成并回读报告。
- * 回读用于验证写入的报告没有被截断或写入到错误位置。
- */
 export async function verifyResult() {
     requirePreparedWorkspace();
     const {
         completedAt,
+        executionCases,
         helloWorldCompleted,
+        projectSummary,
         startedAt,
-        testCaseCount,
         testCaseDurationMs,
         testCaseSummary,
         waitDurationSeconds
     } = executionState();
-    // 开始与完成时间也能防止异常状态被误认为成功；用例条数必须与校验阶段
-    // 保存的配置一致，避免执行阶段使用错误的条数。
     if (!helloWorldCompleted || completedAt < startedAt
-            || testCaseCount === null || testCaseDurationMs === null
-            || testCaseSummary.total !== testCaseCount
+            || waitDurationSeconds === null || testCaseDurationMs === null
+            || !Array.isArray(executionCases) || executionCases.length === 0
+            || projectSummary === null
+            || testCaseSummary.total !== executionCases.length
             || testCaseSummary.passed + testCaseSummary.failed
                 !== testCaseSummary.total) {
         throw new Error("Hello World workload did not complete successfully");
@@ -44,8 +41,9 @@ export async function verifyResult() {
         status: "succeeded",
         message,
         waitDurationSeconds,
-        testCaseCount,
         testCaseDurationMs,
+        executionCaseCount: executionCases.length,
+        projectSummary,
         testCaseSummary,
         durationMs: completedAt - startedAt
     };
@@ -53,11 +51,13 @@ export async function verifyResult() {
     const persistedReport = JSON.parse(fs.readText(workspaceReportUri));
     if (persistedReport.status !== "succeeded"
             || persistedReport.message !== message
+            || persistedReport.executionCaseCount !== executionCases.length
+            || !persistedReport.projectSummary
             || !persistedReport.testCaseSummary
-            || persistedReport.testCaseSummary.total !== testCaseCount
+            || persistedReport.testCaseSummary.total !== executionCases.length
             || persistedReport.testCaseSummary.passed
                 + persistedReport.testCaseSummary.failed
-                    !== testCaseCount) {
+                    !== executionCases.length) {
         throw new Error("Hello World test report verification failed");
     }
 
@@ -66,10 +66,6 @@ export async function verifyResult() {
     await task.delay(100);
 }
 
-/*
- * 工作流第五阶段：将经过验证的工作区报告复制到产物区，并登记给宿主。
- * publication ID、显示名称和 MIME 类型是任务结果对外的稳定契约。
- */
 export async function publishReport() {
     if (!fs.exists(workspaceReportUri)) {
         throw new Error("Hello World test report is missing");

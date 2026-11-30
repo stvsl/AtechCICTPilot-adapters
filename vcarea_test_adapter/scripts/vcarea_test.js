@@ -29,6 +29,7 @@ import {
     waitForPlanStop,
 } from "./vcarea/protocol.js";
 import { downloadReport } from "./vcarea/report.js";
+import { parseSelectedPlanNames } from "./vcarea/selection.js";
 
 // 导出名称与阶段切分保持和 CANoe 测试适配器一致：prepare、launch、
 // readMqttConfig、connect、configure、startMeasurement、execute、
@@ -178,35 +179,17 @@ function uniqueStrings(values) {
     return result;
 }
 
+/*
+ * 解析平台用例列表（case_selection 写回的 JSON 文本），返回 caseName 形式的
+ * Plan 选择器。空文本或空数组表示未选择，保留“执行工程内全部可执行 Plan”的
+ * 默认行为；旧 .json/.txt 自定义格式不再兼容。
+ */
 function parseRequestedPlans() {
     const text = optionalRequirementText("TEST_PLAN_IDS").trim();
     if (text === "") {
         return [];
     }
-    if (text.startsWith("[") || text.startsWith("{")) {
-        let value;
-        try {
-            value = JSON.parse(text);
-        } catch (error) {
-            throw new Error(`TEST_PLAN_IDS 不是有效 JSON：${error.message}`);
-        }
-        if (Array.isArray(value)) {
-            return uniqueStrings(value.map((item) => String(item).trim())
-                .filter((item) => item !== ""));
-        }
-        if (value !== null && typeof value === "object") {
-            for (const key of ["ids", "testPlanIds", "TestPlanIds", "plans"]) {
-                if (Array.isArray(value[key])) {
-                    return uniqueStrings(value[key]
-                        .map((item) => String(item).trim())
-                        .filter((item) => item !== ""));
-                }
-            }
-        }
-        throw new Error("TEST_PLAN_IDS JSON 必须是数组或包含计划数组的对象");
-    }
-    return uniqueStrings(text.split(/[\r\n,;]+/)
-        .map((item) => item.trim()).filter((item) => item !== ""));
+    return parseSelectedPlanNames(text);
 }
 
 function parseReportTypes() {
@@ -447,6 +430,7 @@ function inventoryPaths(entries, extension) {
             Path: path,
             Uri: candidate.entry.uri,
             NativePath: candidate.nativePath,
+            RelativePath: projectRelativePath(candidate.entry.uri),
             Name: baseName(path),
         });
     }
@@ -483,14 +467,16 @@ function chooseConfiguration(entries, extension, description) {
 }
 
 function matchesPlanSelector(candidate, selector) {
-    // TODO: 文档的 Plan 执行接口只接受路径，没有定义可用于筛选的 Plan ID；
-    // 暂按相对路径、绝对路径、文件名或无扩展名文件名匹配任务输入。
+    // 平台用例列表的 caseName 是工程内 .plan 相对路径；这里保留绝对路径、
+    // 文件名和无扩展名文件名作为兼容匹配，最终仍要求唯一命中。
     const normalizedSelector = normalizedMatchPath(selector);
     const relative = normalizedMatchPath(candidate.Path);
     const native = normalizedMatchPath(candidate.NativePath);
+    const projectRelative = normalizedMatchPath(candidate.RelativePath);
     const name = normalizedMatchPath(candidate.Name);
     const stem = normalizedMatchPath(fileStem(candidate.Name));
     return normalizedSelector === relative || normalizedSelector === native
+        || normalizedSelector === projectRelative
         || normalizedSelector === name || normalizedSelector === stem;
 }
 

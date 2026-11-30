@@ -134,7 +134,7 @@
             "fileExtension": ".json|.txt",
             "required": false,
             "platform": {
-                "type": "CaseSelection",
+                "type": "Original",
                 "tags": []
             }
         },

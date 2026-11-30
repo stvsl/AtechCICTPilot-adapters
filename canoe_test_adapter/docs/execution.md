@@ -118,7 +118,7 @@
 | 输入 | 要求 |
 | --- | --- |
 | `CANOE_PROJECT` | 必填 `.zip`，含一个或多个 `.cfg`，可含 `canoe.json` |
-| `TEST_CASES` | 可选 `.json` 或 `.txt`，列出配置路径和测试用例名称 |
+| `TEST_CASES` | 可选 `.json` 或 `.txt` 插件自有用例配置文件，列出配置路径和测试用例名称；不是平台用例选择 |
 | `CANOE_REPORT_TYPE` | 必填多选：`vtestreport`、`XML`、`HTML`、`PDF` |
 | `CANOE_VERSION` | 必填 CANoe 主版本 15、16、17、18、19 或 20 |
 | `NEW_CANOE_WHEN_START` | 必填布尔值：启动新实例或附加当前实例 |

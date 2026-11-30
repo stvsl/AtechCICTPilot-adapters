@@ -49,8 +49,14 @@ canoe-project.zip
 
 ## 指定测试用例
 
-用例文件支持 UTF-8 JSON 和纯文本两种格式；平台任务通过 `CaseSelection` 类型为
-`TEST_CASES` 提供该文件，GUI 和 TUI 的文件输入同时接受 `.json` 与 `.txt`。
+`TEST_CASES` 是插件自有的用例配置文件，支持 UTF-8 JSON 和纯文本两种格式，
+GUI 和 TUI 的文件输入同时接受 `.json` 与 `.txt`。
+
+**它不是平台用例选择。** 清单把 `TEST_CASES` 声明为普通 `file`，
+`platform.type = Original`，平台任务不能把它当作 `CaseSelection` 下发；本插件
+也不声明 `OfflineCaseProvider`。CANoe 用例名只能通过 COM 枚举工程内真实的
+测试单元/用例，离线阶段尚未实现该枚举来源，因此不生成、也不伪造离线用例树。
+需要平台用例选择时，应使用具备真实用例枚举来源的适配器。
 
 ### 文本格式
 

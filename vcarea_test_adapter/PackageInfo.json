@@ -21,6 +21,10 @@
         "ApiVersion": "1.0",
         "Language": "javascript"
     },
+    "OfflineCaseProvider": {
+        "Script": "scripts/offline_cases.js",
+        "Function": "provideCases"
+    },
     "Permissions": {
         "CLI": {
             "Executables": [
@@ -98,13 +102,12 @@
         },
         {
             "id": "TEST_PLAN_IDS",
-            "nameCN": "测试计划 ID（文本或 JSON 文件，可选）",
-            "nameEN": "Test Plan IDs (text or JSON file, optional)",
-            "type": "text_file",
-            "fileExtension": ".json|.txt",
+            "nameCN": "测试计划（可选）",
+            "nameEN": "Test Plans (optional)",
+            "type": "case_selection",
             "required": false,
             "platform": {
-                "type": "Original",
+                "type": "CaseSelection",
                 "tags": []
             }
         },
