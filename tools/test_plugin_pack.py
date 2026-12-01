@@ -309,5 +309,109 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual((output / "plugins").stat().st_mtime_ns, before)
 
 
+class IconMetadataTest(unittest.TestCase):
+    """PackageIcon 与节点默认值在打包期的校验。"""
+
+    def setUp(self):
+        self.temporary = tempfile.mkdtemp(prefix="plugin-pack-icon-")
+        self.root = Path(self.temporary)
+
+    def tearDown(self):
+        shutil.rmtree(self.temporary, ignore_errors=True)
+
+    def write_manifest(self, source, **extra):
+        manifest = {
+            "ManifestVersion": 2,
+            "PackageId": "demo",
+            "PackageVersion": "1.0.0",
+            "Runtime": {"ApiVersion": "1.0", "Language": "javascript"},
+            "Permissions": {},
+        }
+        manifest.update(extra)
+        (source / "PackageInfo.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=4) + "\n",
+            encoding="utf-8")
+
+    def make_plugin(self, **extra):
+        source = self.root / "demo"
+        (source / "scripts").mkdir(parents=True)
+        (source / "scripts" / "main.js").write_text(
+            "export function run() {}\n", encoding="utf-8")
+        (source / "StepConfig.groovy").write_text(
+            'stages { stage("执行") { timeout(1000) steps { runjs("scripts/main.js", "run") } } }\n',
+            encoding="utf-8")
+        (source / "CHANGELOG.md").write_text(
+            "# 变更记录\n\n## 1.0.0 - 2026-12-01\n\n### 变更\n- 初始版本。\n",
+            encoding="utf-8")
+        self.write_manifest(source, **extra)
+        return source
+
+    def ledger(self):
+        path = self.root / "plugin_version_status.md"
+        pack.save_ledger(path, {"schema_version": 1, "builds": []})
+        return path
+
+    def write_icon(self, source, data, relative="icons/icon.svg"):
+        path = source / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return relative
+
+    @staticmethod
+    def png(width, height):
+        return (pack.PNG_SIGNATURE + (13).to_bytes(4, "big") + b"IHDR"
+                + width.to_bytes(4, "big") + height.to_bytes(4, "big")
+                + bytes([8, 6, 0, 0, 0]))
+
+    def test_valid_icon_and_defaults_are_packed(self):
+        source = self.make_plugin(
+            PackageIcon="icons/icon.svg", DefaultTimeOut=900000,
+            DefaultFailAction="continue")
+        relative = self.write_icon(
+            source,
+            b'<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"></svg>')
+        result = pack.build(source, self.root / "build", self.ledger())
+        with zipfile.ZipFile(result["archive"]) as archive:
+            self.assertIn(relative, archive.namelist())
+            manifest = json.loads(archive.read("PackageInfo.json"))
+        self.assertEqual(manifest["PackageIcon"], relative)
+        self.assertEqual(manifest["DefaultTimeOut"], 900000)
+        self.assertEqual(manifest["DefaultFailAction"], "continue")
+
+    def test_missing_icon_file_is_rejected(self):
+        source = self.make_plugin(PackageIcon="icons/missing.svg")
+        with self.assertRaises(pack.PackError) as caught:
+            pack.build(source, self.root / "build", self.ledger())
+        self.assertIn("not a package file", caught.exception.message)
+
+    def test_oversized_png_icon_is_rejected(self):
+        source = self.make_plugin(PackageIcon="icons/icon.png")
+        self.write_icon(source, self.png(513, 1), "icons/icon.png")
+        with self.assertRaises(pack.PackError) as caught:
+            pack.build(source, self.root / "build", self.ledger())
+        self.assertIn("exceeds 512x512", caught.exception.message)
+
+    def test_oversized_svg_icon_is_rejected(self):
+        source = self.make_plugin(PackageIcon="icons/icon.svg")
+        self.write_icon(
+            source, b'<svg width="513" height="32"></svg>', "icons/icon.svg")
+        with self.assertRaises(pack.PackError) as caught:
+            pack.build(source, self.root / "build", self.ledger())
+        self.assertIn("exceeds 512x512", caught.exception.message)
+
+    def test_invalid_node_defaults_are_rejected(self):
+        source = self.make_plugin(PackageIcon="icons/icon.svg", DefaultTimeOut=999,
+                                  DefaultFailAction="stop")
+        self.write_icon(source, b'<svg width="64" height="64"></svg>')
+        with self.assertRaises(pack.PackError) as caught:
+            pack.build(source, self.root / "build", self.ledger())
+        self.assertIn("DefaultTimeOut", caught.exception.message)
+        self.write_manifest(source, PackageIcon="icons/icon.svg",
+                            DefaultFailAction="retry")
+        with self.assertRaises(pack.PackError) as caught:
+            pack.build(source, self.root / "build", self.ledger())
+        self.assertIn("DefaultFailAction", caught.exception.message)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

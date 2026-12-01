@@ -58,6 +58,14 @@ GENERATED_ONLY = {".cict-debug.json", "debug-map.json", WORKFLOW_ENTRY}
 
 SAFE_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 BASE_VERSION = re.compile(r"^[0-9]+[.][0-9]+[.][0-9]+(?:-[0-9A-Za-z.-]+)?$")
+# 图标契约：与清单 schema、平台和 Rust 客户端保持同一口径。
+MAX_ICON_BYTES = 512 * 1024
+MAX_ICON_EDGE = 512
+ICON_EXTENSIONS = ("svg", "png", "ico")
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+DEFAULT_FAIL_ACTIONS = ("stop", "continue", "pause")
+DEFAULT_TIMEOUT_MIN = 1000
+DEFAULT_TIMEOUT_MAX = 86_400_000
 
 
 def checksum(data: bytes) -> str:
@@ -438,6 +446,152 @@ def parse_manifest(raw: bytes) -> dict:
         raise contract("Permissions must be an object")
     return manifest
 
+
+def _icon_svg_length(value):
+    """SVG 长度只接受无单位或 px；百分比等无法确定像素尺寸时返回 None。"""
+    text = value.strip()
+    if text.lower().endswith("px"):
+        text = text[:-2].strip()
+    try:
+        parsed = float(text)
+    except ValueError:
+        return None
+    if parsed <= 0 or parsed != parsed or parsed == float("inf"):
+        return None
+    return parsed
+
+
+def _icon_svg_attribute(root, name):
+    match = re.search(
+        r"(?:^|\s)" + re.escape(name)
+        + r"\s*=\s*(?:\"([^\"]*)\"|\'([^\']*)\'|([^\s>]+))",
+        root)
+    if match is None:
+        return None
+    return next(group for group in match.groups() if group is not None)
+
+
+def _icon_svg_dimensions(name, data):
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise contract(f"PackageIcon SVG is not valid UTF-8: {name}") from error
+    lower = text.lower()
+    start = lower.find("<svg")
+    if start < 0:
+        raise contract(f"PackageIcon is not a valid SVG: {name}")
+    end = lower.find(">", start)
+    if end < 0:
+        raise contract(f"PackageIcon SVG root is not closed: {name}")
+    root = lower[start:end]
+    view_box = None
+    view_box_text = _icon_svg_attribute(root, "viewbox")
+    if view_box_text is not None:
+        parts = [part for part in re.split(r"[,\s]+", view_box_text.strip()) if part]
+        if len(parts) != 4:
+            raise contract(f"PackageIcon SVG viewBox is invalid: {name}")
+        try:
+            view_width = float(parts[2])
+            view_height = float(parts[3])
+        except ValueError as error:
+            raise contract(f"PackageIcon SVG viewBox is invalid: {name}") from error
+        if view_width <= 0 or view_height <= 0:
+            raise contract(f"PackageIcon SVG viewBox is invalid: {name}")
+        view_box = (view_width, view_height)
+    width_text = _icon_svg_attribute(root, "width")
+    height_text = _icon_svg_attribute(root, "height")
+    width = _icon_svg_length(width_text) if width_text is not None else None
+    height = _icon_svg_length(height_text) if height_text is not None else None
+    if width is not None and height is not None:
+        return width, height
+    if width is None and height is None and view_box is not None:
+        return view_box
+    if (width is not None or height is not None) and view_box is not None:
+        declared = width if width is not None else height
+        ratio = (view_box[1] / view_box[0]) if width is not None else (view_box[0] / view_box[1])
+        other = declared * ratio
+        return (declared, other) if width is not None else (other, declared)
+    raise contract(
+        f"PackageIcon SVG declares no width/height or viewBox: {name}")
+
+
+def _icon_png_dimensions(name, data):
+    if len(data) < 24 or data[:8] != PNG_SIGNATURE or data[12:16] != b"IHDR":
+        raise contract(f"PackageIcon is not a valid PNG: {name}")
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    if width <= 0 or height <= 0:
+        raise contract(f"PackageIcon PNG has invalid dimensions: {name}")
+    return width, height
+
+
+def _icon_ico_dimensions(name, data):
+    if len(data) < 6:
+        raise contract(f"PackageIcon ICO is truncated: {name}")
+    reserved = int.from_bytes(data[0:2], "little")
+    image_type = int.from_bytes(data[2:4], "little")
+    count = int.from_bytes(data[4:6], "little")
+    if reserved != 0 or image_type != 1 or count == 0:
+        raise contract(f"PackageIcon is not a valid ICO: {name}")
+    if len(data) < 6 + 16 * count:
+        raise contract(f"PackageIcon ICO directory is truncated: {name}")
+    width = 0
+    height = 0
+    for index in range(count):
+        entry = 6 + 16 * index
+        entry_width = data[entry] or 256
+        entry_height = data[entry + 1] or 256
+        width = max(width, entry_width)
+        height = max(height, entry_height)
+    return width, height
+
+
+def validate_package_icon(files: dict[str, bytes], manifest: dict) -> None:
+    """校验清单 PackageIcon 指向的图标文件；未声明时跳过。"""
+    relative = manifest.get("PackageIcon")
+    if relative is None:
+        return
+    if not isinstance(relative, str) or not relative:
+        raise contract("PackageIcon must be a non-empty string")
+    if not is_safe_path(relative):
+        raise contract("PackageIcon must be a safe package path")
+    suffix = relative.rsplit(".", 1)[-1].lower() if "." in relative else ""
+    if suffix not in ICON_EXTENSIONS:
+        raise contract("PackageIcon only supports svg, png or ico files")
+    data = files.get(relative)
+    if data is None:
+        raise contract(f"PackageIcon is not a package file: {relative}")
+    if len(data) > MAX_ICON_BYTES:
+        raise contract(f"PackageIcon file is larger than {MAX_ICON_BYTES} bytes: {relative}")
+    if suffix == "png":
+        width, height = _icon_png_dimensions(relative, data)
+    elif suffix == "ico":
+        width, height = _icon_ico_dimensions(relative, data)
+    else:
+        width, height = _icon_svg_dimensions(relative, data)
+    if width > MAX_ICON_EDGE or height > MAX_ICON_EDGE:
+        raise contract(
+            f"PackageIcon size {width:g}x{height:g} exceeds {MAX_ICON_EDGE}x{MAX_ICON_EDGE}: {relative}")
+
+
+def validate_node_defaults(manifest: dict) -> None:
+    """校验节点默认超时与默认失败行为；未声明时由宿主回落到内置默认。"""
+    timeout = manifest.get("DefaultTimeOut")
+    if timeout is not None:
+        if (not isinstance(timeout, int) or isinstance(timeout, bool)
+                or not DEFAULT_TIMEOUT_MIN <= timeout <= DEFAULT_TIMEOUT_MAX):
+            raise contract("DefaultTimeOut must be 1000-86400000 milliseconds")
+    action = manifest.get("DefaultFailAction")
+    if action is not None and action not in DEFAULT_FAIL_ACTIONS:
+        raise contract("DefaultFailAction must be stop, continue or pause")
+
+
+def validate_manifest_metadata(files: dict[str, bytes], manifest: dict) -> None:
+    """打包前统一复核图标与节点默认值，避免产出宿主会拒绝的包。"""
+    validate_node_defaults(manifest)
+    validate_package_icon(files, manifest)
+
+
 def distributed(name: str) -> bool:
     """判断条目是否进入分发包；生成物与调试专用文件只在源目录保留。"""
     parts = name.split("/")
@@ -663,6 +817,7 @@ def resolve_version(source: Path, ledger: dict, policy: str, expected: str | Non
     if manifest_raw is None:
         raise contract(f"plugin source is missing {MANIFEST_ENTRY}")
     manifest = parse_manifest(manifest_raw)
+    validate_manifest_metadata(files, manifest)
     package_id = manifest["PackageId"]
     base_version = manifest["PackageVersion"]
     fingerprint = content_fingerprint(files)
