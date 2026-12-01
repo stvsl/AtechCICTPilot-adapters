@@ -240,6 +240,63 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(files, ["plugins/demo-1.0.0_0002.cictplugin"])
         self.assertFalse(Path(first["archive"]).exists())
 
+    def test_ledger_keeps_one_record_per_plugin(self):
+        source = self.make_plugin()
+        ledger = self.bootstrap()
+        output = self.root / "build"
+        first = pack.build(source, output, ledger)
+        self.assertEqual(first["package_version"], "1.0.0_0001")
+        (source / "scripts" / "main.js").write_text("export function run() { return 2; }\n",
+                                                  encoding="utf-8")
+        second = pack.build(source, output, ledger)
+        self.assertEqual(second["package_version"], "1.0.0_0002")
+        records = pack.load_ledger(ledger)["builds"]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["build_number"], 2)
+
+    def test_legacy_ledger_compacts_to_latest_record(self):
+        source = self.make_plugin()
+        ledger = self.bootstrap()
+        digest = "a" * 64
+        pack.save_ledger(ledger, {"schema_version": 1, "builds": [
+            {"package_id": "demo", "base_version": "1.0.0", "build_number": 1,
+             "content_sha256": digest},
+            {"package_id": "demo", "base_version": "1.0.0", "build_number": 2,
+             "content_sha256": "b" * 64},
+            {"package_id": "other", "base_version": "1.0.0", "build_number": 7,
+             "content_sha256": "c" * 64},
+        ]})
+        # 载入即压缩：内存里只剩每个插件最后一条，且不会因此报错。
+        records = pack.load_ledger(ledger)["builds"]
+        self.assertEqual([(r["package_id"], r["build_number"]) for r in records],
+                         [("demo", 2), ("other", 7)])
+        (source / "scripts" / "main.js").write_text("export function run() { return 3; }\n",
+                                                  encoding="utf-8")
+        result = pack.build(source, self.root / "build", ledger)
+        # demo 的最后一条是第 2 轮，因此这次内容变化推进到第 3 轮。
+        self.assertEqual(result["package_version"], "1.0.0_0003")
+        on_disk = pack.load_ledger(ledger)["builds"]
+        self.assertEqual(len(on_disk), 2)
+
+    def test_base_version_change_restarts_at_0001(self):
+        source = self.make_plugin()
+        ledger = self.bootstrap()
+        output = self.root / "build"
+        pack.build(source, output, ledger)
+        manifest = json.loads((source / "PackageInfo.json").read_text(encoding="utf-8"))
+        manifest["PackageVersion"] = "2.0.0"
+        (source / "PackageInfo.json").write_text(json.dumps(manifest, indent=4) + "\n",
+                                              encoding="utf-8")
+        changelog = source / "CHANGELOG.md"
+        changelog.write_text(changelog.read_text(encoding="utf-8")
+                             + "\n## 2.0.0 - 2026-12-01\n\n- 主版本升级。\n",
+                             encoding="utf-8")
+        result = pack.build(source, output, ledger)
+        self.assertEqual(result["package_version"], "2.0.0_0001")
+        records = pack.load_ledger(ledger)["builds"]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["base_version"], "2.0.0")
+
     def test_if_needed_skips_when_archive_matches(self):
         source = self.make_plugin()
         ledger = self.bootstrap()

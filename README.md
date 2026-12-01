@@ -51,9 +51,10 @@ JavaScript / Python 脚本、随包依赖与插件文档。主程序把本仓库
 `excel_modify_test_adapter` 对应 `plugin_ExcelModifyTest`。主程序只会发现同时存在
 `PackageInfo.json` 与 `StepConfig.groovy` 的目录，不完整的实验目录会被跳过。
 
-`plugin_version_status.md` 是插件构建轮次的唯一账本：按 `PackageId + 基础版本` 记录每次
-轮次的 `content_sha256`。完整版本是 `基础版本_四位轮次`，例如 `1.0.0_0017`；只有内容变化才
-消耗新轮次。账本只回答「这份内容是否已经打过包」。
+`plugin_version_status.md` 是插件构建轮次的唯一账本：**每个 `PackageId` 只保留一条最新
+记录**，写明当前的 `基础版本`、四位轮次与 `content_sha256`，不保存历史轮次。完整版本是
+`基础版本_四位轮次`，例如 `1.0.0_0017`；只有内容变化才消耗新轮次，换基础版本时该条从
+`0001` 重新计数。账本只回答「这份内容是否已经打过包」。
 
 每个插件目录都必须有 `CHANGELOG.md`，记录对外可见的变更；打包器会强制校验它存在、
 非空且包含当前 `PackageVersion`。

@@ -566,9 +566,9 @@ def status_lock(path: Path, timeout: float = 60.0):
 LEDGER_PREFIX = """# 插件构建版本状态
 
 本文件是插件构建轮次的唯一持久状态，请与插件源码一起审查和保存。
-完整版本为 `基础版本_四位轮次`；每个 PackageId + 基础版本从 0001 独立递增，
-最大 9999。仅成功打包后更新状态；无变化构建保持版本及本文件字节不变。
-不要删除历史或手工重置轮次；损坏状态会使构建明确失败。
+完整版本为 `基础版本_四位轮次`；每个 PackageId 从 0001 独立递增，最大 9999。
+只保留每个插件的最新一条记录，不保存历史轮次；换基础版本时该条从 0001 重新计数。
+仅成功打包后更新状态；无变化构建保持版本及本文件字节不变。
 以下 JSON 由 `tools/plugin_pack.py` 在跨进程锁内原子更新。
 
 ```json
@@ -613,8 +613,8 @@ def load_ledger(path: Path) -> dict:
         raise PackError("version", "version ledger requires schema_version=1")
     if set(data) != {"schema_version", "builds"} or not isinstance(data["builds"], list):
         raise PackError("version", "version ledger requires schema_version=1 and builds array")
-    latest: dict[tuple[str, str], tuple[int, str]] = {}
     fields = {"package_id", "base_version", "build_number", "content_sha256"}
+    latest: dict[str, dict] = {}
     for record in data["builds"]:
         if not isinstance(record, dict) or set(record) != fields:
             raise PackError("version", "invalid build record fields in version ledger")
@@ -630,14 +630,10 @@ def load_ledger(path: Path) -> dict:
         digest = record["content_sha256"]
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise PackError("version", "content_sha256 must be 64 lowercase hex characters")
-        key = (package_id, base_version)
-        previous = latest.get(key)
-        expected = 1 if previous is None else previous[0] + 1
-        if number != expected:
-            raise PackError("version", "build numbers must be consecutive from 0001")
-        if previous is not None and previous[1] == digest:
-            raise PackError("version", "unchanged content must not consume a build number")
-        latest[key] = (number, digest)
+        # 旧账本会保留全部历史轮次；这里只保留每个插件的最后一条，
+        # 下一次成功构建按新形状重写文件，之后文件里就只有一条。
+        latest[package_id] = record
+    data["builds"] = list(latest.values())
     return data
 
 
@@ -649,9 +645,12 @@ def save_ledger(path: Path, data: dict) -> None:
     temporary.replace(path)
 
 
-def ledger_records(data: dict, package_id: str, base_version: str) -> list[dict]:
-    return [record for record in data["builds"]
-            if record["package_id"] == package_id and record["base_version"] == base_version]
+def ledger_record(data: dict, package_id: str) -> dict | None:
+    """账本只保留每个插件的最新一条记录；没有条目时返回 None。"""
+    for record in data["builds"]:
+        if record["package_id"] == package_id:
+            return record
+    return None
 
 
 def resolve_version(source: Path, ledger: dict, policy: str, expected: str | None) -> dict:
@@ -667,8 +666,10 @@ def resolve_version(source: Path, ledger: dict, policy: str, expected: str | Non
     package_id = manifest["PackageId"]
     base_version = manifest["PackageVersion"]
     fingerprint = content_fingerprint(files)
-    records = ledger_records(ledger, package_id, base_version)
-    previous = records[-1] if records else None
+    previous = ledger_record(ledger, package_id)
+    # 基础版本变了就从 0001 重新计数；内容摘要变了才消费新轮次。
+    if previous is not None and previous["base_version"] != base_version:
+        previous = None
     changed = previous is None or previous["content_sha256"] != fingerprint
     prior = 0 if previous is None else previous["build_number"]
     if not changed or policy == "keep":
@@ -807,16 +808,15 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
                   "build_number": current["build_number"],
                   "content_sha256": current["content_sha256"]}
         previous = current["previous"]
+        # 账本每个插件只留一条：本轮次变化直接替换该条，不保留任何旧轮次。
         if previous is None:
             ledger["builds"].append(record)
-        elif policy == "keep" or not current["changed"]:
+        else:
+            ledger["builds"][ledger["builds"].index(previous)] = record
             if current["changed"]:
-                ledger["builds"][ledger["builds"].index(previous)] = record
                 operation = "modified"
             else:
                 operation = "unchanged" if not force else "forced"
-        else:
-            ledger["builds"].append(record)
         if operation in ("added", "modified", "forced"):
             save_ledger(ledger_path, ledger)
         # 账本提交后再清理旧归档：配置或打包失败时保留上一可用包。
@@ -890,9 +890,8 @@ def verify(repo: Path, output_root: Path, ledger_path: Path) -> dict:
         current = resolve_version(source, ledger, "advance", None)
         package_id = current["package_id"]
         base_version = current["base_version"]
-        records = ledger_records(ledger, package_id, base_version)
-        previous = records[-1] if records else None
-        committed = (format_version(base_version, previous["build_number"])
+        previous = ledger_record(ledger, package_id)
+        committed = (format_version(previous["base_version"], previous["build_number"])
                      if previous is not None else current["package_version"])
         archive = output_root / "plugins" / f"{package_id}-{committed}.cictplugin"
         problems = []
