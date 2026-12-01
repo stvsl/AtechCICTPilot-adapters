@@ -733,9 +733,19 @@ def outputs_current(report: dict, files: dict[str, bytes], payload: dict[str, by
     if not archive.is_file() or checksum(archive.read_bytes()) != checksum(data):
         return False
     expanded = archive.parent / report["package_id"] / MANIFEST_ENTRY
-    if not expanded.is_file():
+    if not expanded.is_file() or expanded.read_bytes() != payload[MANIFEST_ENTRY]:
         return False
-    return expanded.read_bytes() == payload[MANIFEST_ENTRY]
+    # 回执缺失或指向别处时按同轮次重建：安装步骤只认当前成功构建的回执。
+    receipt = Path(report["archive_receipt"])
+    if not receipt.is_file():
+        return False
+    try:
+        recorded = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (recorded.get("package_id") == report["package_id"]
+            and recorded.get("package_version") == report["package_version"]
+            and Path(str(recorded.get("archive"))) == archive.resolve())
 
 
 def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool = False,
@@ -789,6 +799,7 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
         if if_needed and not current["changed"] and outputs_current(report, files, payload, data):
             report["skipped"] = True
             return report
+        # 产物缺失或损坏、回执缺失时按原轮次重建，不消耗新轮次。
         plugins.mkdir(parents=True, exist_ok=True)
         generated.mkdir(parents=True, exist_ok=True)
         # 先全部写进临时目录，再逐项替换，失败不会留下半包。
