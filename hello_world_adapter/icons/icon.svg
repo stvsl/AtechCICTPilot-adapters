@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="base" x1="14" y1="0" x2="109" y2="128" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1379F2"/>
+      <stop offset="1" stop-color="#083EAB"/>
+    </linearGradient>
+    <radialGradient id="light" cx="36" cy="0" r="97" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="porcelain" x1="0" y1="30" x2="0" y2="105" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DFEFFF"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="53" x2="0" y2="111" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#80F4CF"/>
+      <stop offset="1" stop-color="#3DDC97"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#base)"/>
+  <rect width="128" height="128" rx="28" fill="url(#light)"/>
+  <mask id="globe" maskUnits="userSpaceOnUse" x="0" y="0" width="128" height="128">
+    <rect width="128" height="128" fill="#FFFFFF"/>
+    <circle cx="96" cy="36" r="18" fill="#000000"/>
+  </mask>
+  <g fill="none" stroke="url(#porcelain)" mask="url(#globe)">
+    <circle cx="58" cy="67" r="35" stroke-width="9"/>
+    <ellipse cx="58" cy="67" rx="14.5" ry="35" stroke-width="8"/>
+    <path d="M23 67h70" stroke-width="8.5"/>
+  </g>
+  <circle cx="96" cy="36" r="13" fill="url(#accent)"/>
+</svg>

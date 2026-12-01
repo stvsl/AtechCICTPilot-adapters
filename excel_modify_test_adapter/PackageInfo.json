@@ -1,5 +1,8 @@
 {
     "ManifestVersion": 2,
+    "PackageIcon": "icons/icon.svg",
+    "DefaultTimeOut": 600000,
+    "DefaultFailAction": "continue",
     "PackageId": "ExcelModifyTest",
     "PackageNameCN": "ExcelModifyTest Excel 修改测试",
     "PackageNameEN": "ExcelModifyTest",

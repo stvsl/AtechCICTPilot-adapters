@@ -1,5 +1,8 @@
 {
     "ManifestVersion": 2,
+    "PackageIcon": "icons/icon.svg",
+    "DefaultTimeOut": 3600000,
+    "DefaultFailAction": "stop",
     "PackageId": "vcarea_test_adapter",
     "PackageNameCN": "VCarEA 测试适配器",
     "PackageNameEN": "VCarEA Test Adapter",

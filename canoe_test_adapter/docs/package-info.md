@@ -20,6 +20,7 @@
 | `Permissions` | 声明 COM 对象、可执行文件和提权许可 |
 | `CallingRuntime` | 列出清单声明使用的外部调用能力 |
 | `SelfExaminationAbility` | 声明是否具备设备自检能力 |
+| `PackageIcon` / `DefaultTimeOut` / `DefaultFailAction` | 图标与 CT 工作流节点默认超时、默认失败行为 |
 | `RequirementProperty` | 定义每次任务提供的输入 |
 | `OnDeviceProperty` | 定义测试设备侧配置 |
 
@@ -41,6 +42,9 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 | `NodeType` | 字符串 | `Test` | 节点类型，本插件为测试节点 |
 | `CapabilityNameCN` | 字符串 | `CANoe 测试` | 中文能力名称 |
 | `CapabilityNameEN` | 字符串 | `CANoe Test` | 英文能力名称 |
+| `PackageIcon` | 字符串 | `icons/icon.svg` | 包内图标路径，仅支持 svg/png/ico，尺寸不超过 512×512 |
+| `DefaultTimeOut` | 整数 | `3600000` | CT 工作流节点默认超时时间（毫秒），范围 1000–86400000 |
+| `DefaultFailAction` | 字符串 | `stop` | CT 工作流节点失败时默认行为：`stop` / `continue` / `pause` |
 
 `PackageVersion`、`Runtime.ApiVersion`、`CANOE_VERSION` 是三个独立概念：分别是
 插件基础版本、宿主脚本 API 版本、设备安装的 CANoe 主版本。

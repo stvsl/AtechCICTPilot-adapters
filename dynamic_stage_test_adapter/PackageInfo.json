@@ -1,5 +1,8 @@
 {
     "ManifestVersion": 2,
+    "PackageIcon": "icons/icon.svg",
+    "DefaultTimeOut": 900000,
+    "DefaultFailAction": "continue",
     "PackageId": "dynamic_stage_test_plugin",
     "PackageNameCN": "动态阶段测试插件",
     "PackageNameEN": "Dynamic Stage Test Plugin",

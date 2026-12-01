@@ -1,5 +1,8 @@
 {
     "ManifestVersion": 2,
+    "PackageIcon": "icons/icon.svg",
+    "DefaultTimeOut": 1800000,
+    "DefaultFailAction": "stop",
     "PackageId": "atech_bootload_adapter",
     "PackageNameCN": "埃泰克BootLoader刷写工具适配器",
     "PackageNameEN": "ATECH Bootloader Flash Tool Adapter",

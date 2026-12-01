@@ -1,5 +1,8 @@
 {
     "ManifestVersion": 2,
+    "PackageIcon": "icons/icon.svg",
+    "DefaultTimeOut": 1800000,
+    "DefaultFailAction": "stop",
     "PackageId": "vcardas_bootloader_adapter",
     "PackageNameCN": "VCarDAS Boot刷写适配器",
     "PackageNameEN": "VCarDAS BootLoader Flash Tool Adapter",

@@ -1,5 +1,8 @@
 {
     "ManifestVersion": 2,
+    "PackageIcon": "icons/icon.svg",
+    "DefaultTimeOut": 900000,
+    "DefaultFailAction": "stop",
     "PackageId": "hello_world_adapter",
     "PackageNameCN": "Hello World 测试适配器",
     "PackageNameEN": "Hello World Test Adapter",

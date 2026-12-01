@@ -12,6 +12,9 @@
 | `ManifestVersion` | `2` | 插件清单格式版本，不是插件发布版本 |
 | `PackageId` | `vcarea_test_adapter` | 插件唯一标识 |
 | `NodeType` | `Test` | 测试节点，允许声明 `OfflineCaseProvider` |
+| `PackageIcon` | `icons/icon.svg` | 包内图标，仅支持 svg/png/ico 且尺寸不超过 512×512 |
+| `DefaultTimeOut` | `3600000` | CT 工作流节点默认超时时间（毫秒） |
+| `DefaultFailAction` | `stop` | CT 工作流节点失败时默认行为 |
 | `Runtime.Language` | `javascript` | 脚本语言；`OfflineCaseProvider.Script` 必须是包内 `.js`/`.mjs` |
 | `CallingRuntime` | `["CLI", "MQTT"]` | 启动 VCarEA 与访问 EA MQTT 接口 |
 

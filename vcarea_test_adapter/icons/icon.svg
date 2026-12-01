@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="base" x1="14" y1="0" x2="109" y2="128" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F67724"/>
+      <stop offset="1" stop-color="#BE3F0B"/>
+    </linearGradient>
+    <radialGradient id="light" cx="36" cy="0" r="97" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="porcelain" x1="0" y1="30" x2="0" y2="105" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#FFF0D7"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="53" x2="0" y2="111" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFE0A9"/>
+      <stop offset="1" stop-color="#FFC071"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#base)"/>
+  <rect width="128" height="128" rx="28" fill="url(#light)"/>
+  <path d="M24 34q0-2 2-2h33q2 0 2 2v8H35v8h22v10H35v8h26v8q0 2-2 2H26q-2 0-2-2Z" fill="url(#porcelain)"/>
+  <path d="M67 78 80 34q.7-2 3-2h9q2.3 0 3 2l12 44H96l-2.5-10h-13L78 78Zm16-19h8l-4-16Z" fill="url(#porcelain)" fill-rule="evenodd"/>
+  <path d="M55 89q0-3 2.8-1.5l18.7 10.8a1.9 1.9 0 0 1 0 3.4l-18.7 10.8Q55 114 55 111Z" fill="url(#accent)"/>
+</svg>
