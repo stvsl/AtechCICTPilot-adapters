@@ -789,6 +789,18 @@
       "base_version": "1.0.0",
       "build_number": 15,
       "content_sha256": "ca8860a3b66f92001ddd5d8fca05806309207248c836301b2cb262cdc239d5e7"
+    },
+    {
+      "package_id": "hello_world_adapter",
+      "base_version": "1.0.0",
+      "build_number": 19,
+      "content_sha256": "715e03c450bbe48be238cf3f3fcf6d4d0c9c24fa3647a6ff985786609a2103fe"
+    },
+    {
+      "package_id": "vcarea_test_adapter",
+      "base_version": "1.0.0",
+      "build_number": 16,
+      "content_sha256": "cb0ca4821399521469af8a57e1e560feabf485f1b15f699df0bfedab48e6a1f1"
     }
   ]
 }

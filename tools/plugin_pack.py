@@ -587,6 +587,9 @@ def load_ledger(path: Path) -> dict:
     if not path.is_file():
         raise PackError("version", f"version ledger is missing: {path}")
     text = path.read_text(encoding="utf-8")
+    if not text.strip():
+        # 与 Qt 版一致：空账本按空历史开始，首次构建写第 0001 轮。
+        return {"schema_version": 1, "builds": []}
     if text.count("```") != 2:
         raise PackError("version", "version ledger requires exactly one fenced JSON block")
     start = text.find("```json\n")
