@@ -800,6 +800,10 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
             report["skipped"] = True
             return report
         # 产物缺失或损坏、回执缺失时按原轮次重建，不消耗新轮次。
+        # 归档字节相同则保留原文件（不改 mtime），与旧版"无变化不动产物"一致。
+        archive_path = Path(report["archive"])
+        archive_current = (archive_path.is_file()
+                           and checksum(archive_path.read_bytes()) == checksum(data))
         plugins.mkdir(parents=True, exist_ok=True)
         generated.mkdir(parents=True, exist_ok=True)
         # 先全部写进临时目录，再逐项替换，失败不会留下半包。
@@ -819,8 +823,13 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
             if expanded.exists():
                 shutil.rmtree(expanded)
             shutil.copytree(staged_package, expanded)
-            shutil.copyfile(staged_workflow, generated / WORKFLOW_ENTRY)
-            shutil.copyfile(staged_archive, Path(report["archive"]))
+            if (generated / WORKFLOW_ENTRY).is_file():
+                if (generated / WORKFLOW_ENTRY).read_bytes() != payload[WORKFLOW_ENTRY]:
+                    shutil.copyfile(staged_workflow, generated / WORKFLOW_ENTRY)
+            else:
+                shutil.copyfile(staged_workflow, generated / WORKFLOW_ENTRY)
+            if not archive_current:
+                shutil.copyfile(staged_archive, archive_path)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
         operation = "added" if current["previous"] is None else "modified"
@@ -850,8 +859,13 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
         if operation == "modified" and policy == "keep":
             report["warnings"].append(
                 f"{package_id}: 保持轮次 {package_version}，已改写该轮次的内容摘要")
-        write_receipt(Path(report["archive_receipt"]),
-                      receipt_document(package_id, package_version, Path(report["archive"])))
+        receipt_path = Path(report["archive_receipt"])
+        document = receipt_document(package_id, package_version, archive_path)
+        # 回执内容未变时不重写：安装步骤依赖回执 mtime 判断"确实构建过"。
+        if not (receipt_path.is_file()
+                and receipt_path.read_text(encoding="utf-8").strip()
+                == (json.dumps(document, ensure_ascii=False, indent=2)).strip()):
+            write_receipt(receipt_path, document)
         report.update({"operation": operation, "archive_sha256": checksum(data),
                        "archive_bytes": len(data)})
         return report
