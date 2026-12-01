@@ -708,8 +708,10 @@ def receipt_document(package_id: str, package_version: str, archive: Path) -> di
 
 
 
+
+
 def prune_stale_outputs(output_root: Path, package_id: str, keep_version: str) -> None:
-    """删除同插件旧识别码的压缩包；展开目录由本次打包直接替换。"""
+    """删除同插件旧识别码的压缩包，保证每个插件只留一个最新版本。"""
     plugins_root = output_root / "plugins"
     if plugins_root.is_symlink() or (plugins_root.exists() and not plugins_root.is_dir()):
         raise contract("compiler plugins output must be a regular directory")
@@ -720,36 +722,50 @@ def prune_stale_outputs(output_root: Path, package_id: str, keep_version: str) -
             if (name.startswith(f"{package_id}-") and name.endswith(".cictplugin")
                     and name != keep_archive and entry.is_file()):
                 entry.unlink()
+
+
+def sweep_build_root(output_root: Path) -> list[str]:
+    """清掉 build/ 下不属于插件包的一切：旧展开目录、回执目录与残留临时目录。
+
+    用户要求 build/ 只允许有编译好的插件，因此这里是唯一的清理入口：
+    子模块被精简后 build/ 里仍可能留着上一版布局的残留，一并删除。
+    """
+    removed: list[str] = []
+    if not output_root.is_dir():
+        return removed
+    for entry in sorted(output_root.iterdir()):
+        if entry.name == "plugins":
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+            removed.append(entry.name)
+        else:
+            entry.unlink()
+            removed.append(entry.name)
+    plugins_root = output_root / "plugins"
+    if plugins_root.is_dir():
+        for entry in sorted(plugins_root.iterdir()):
+            if entry.is_dir():
+                # 旧布局的展开目录（<plugins>/<PackageId>/）：只应保留归档文件。
+                shutil.rmtree(entry)
+                removed.append(f"plugins/{entry.name}")
+            elif not entry.name.endswith(".cictplugin"):
+                entry.unlink()
+                removed.append(f"plugins/{entry.name}")
+    return removed
 def write_receipt(path: Path, document: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document, ensure_ascii=False, indent=2) + chr(10),
                     encoding="utf-8")
 
 
-def outputs_current(report: dict, files: dict[str, bytes], payload: dict[str, bytes],
-                    data: bytes) -> bool:
-    """--if-needed 判定：归档与展开目录都已完整且与当前内容一致才复用。"""
+def outputs_current(report: dict, data: bytes) -> bool:
+    """--if-needed 判定：归档已存在且与当前内容逐字节一致才复用。
+
+    build/ 下只有归档本身，因此这里只校验归档；展开目录与回执不再落盘。
+    """
     archive = Path(report["archive"])
-    if not archive.is_file() or checksum(archive.read_bytes()) != checksum(data):
-        return False
-    # 展开的 workflow.json 与归档同样属于分发产物，缺失时要按同轮次补回。
-    workflow = Path(report["workflow_path"])
-    if not workflow.is_file() or workflow.read_bytes() != payload[WORKFLOW_ENTRY]:
-        return False
-    expanded = archive.parent / report["package_id"] / MANIFEST_ENTRY
-    if not expanded.is_file() or expanded.read_bytes() != payload[MANIFEST_ENTRY]:
-        return False
-    # 回执缺失或指向别处时按同轮次重建：安装步骤只认当前成功构建的回执。
-    receipt = Path(report["archive_receipt"])
-    if not receipt.is_file():
-        return False
-    try:
-        recorded = json.loads(receipt.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return (recorded.get("package_id") == report["package_id"]
-            and recorded.get("package_version") == report["package_version"]
-            and Path(str(recorded.get("archive"))) == archive.resolve())
+    return archive.is_file() and checksum(archive.read_bytes()) == checksum(data)
 
 
 def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool = False,
@@ -783,59 +799,37 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
         payload[MANIFEST_ENTRY] = json_bytes({**current["manifest"],
                                               "PackageVersion": package_version})
         data = archive_bytes(payload)
-        generated = output_root / "generated" / package_id
+        # 产物布局由用户确定：build/ 下只允许出现编译好的插件包，
+        # 不再保留展开目录、workflow.json、回执或构建期临时目录。
+        # 中间物一律写入系统临时目录，随本次构建结束一起清理。
+        data = archive_bytes(payload)
         plugins = output_root / "plugins"
+        archive_path = plugins / f"{package_id}-{package_version}.cictplugin"
         report = {"package_id": package_id, "base_version": base_version,
                   "build_number": current["build_number"],
                   "package_version": package_version,
                   "language": current["language"],
                   "content_sha256": current["content_sha256"],
                   "changed": current["changed"],
-                  "workflow_path": str(generated / WORKFLOW_ENTRY),
-                  "package_dir": str(plugins / package_id),
-                  "archive": str(plugins / f"{package_id}-{package_version}.cictplugin"),
-                  "archive_receipt": str(generated / "archive.json"),
+                  "archive": str(archive_path),
                   "files": sorted(payload), "skipped": False, "warnings": []}
         if dry_run:
             report.update({"dry_run": True, "archive_bytes": len(data),
                            "archive_sha256": checksum(data)})
             return report
-        if if_needed and not current["changed"] and outputs_current(report, files, payload, data):
+        if if_needed and not current["changed"] and outputs_current(report, data):
             report["skipped"] = True
             return report
-        # 产物缺失或损坏、回执缺失时按原轮次重建，不消耗新轮次。
         # 归档字节相同则保留原文件（不改 mtime），与旧版"无变化不动产物"一致。
-        archive_path = Path(report["archive"])
         archive_current = (archive_path.is_file()
                            and checksum(archive_path.read_bytes()) == checksum(data))
         plugins.mkdir(parents=True, exist_ok=True)
-        generated.mkdir(parents=True, exist_ok=True)
-        # 先全部写进临时目录，再逐项替换，失败不会留下半包。
-        staging = Path(tempfile.mkdtemp(prefix="plugin-pack-", dir=output_root))
-        try:
-            staged_package = staging / "package"
-            staged_package.mkdir()
-            for name, blob in payload.items():
-                destination = staged_package / name
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.write_bytes(blob)
-            staged_workflow = staging / WORKFLOW_ENTRY
-            staged_workflow.write_bytes(payload[WORKFLOW_ENTRY])
-            staged_archive = staging / "archive"
+        # 在系统临时目录里生成归档，再原子替换到 build/：构建期不落任何中间文件。
+        with tempfile.TemporaryDirectory(prefix="plugin-pack-") as staging:
+            staged_archive = Path(staging) / "archive"
             staged_archive.write_bytes(data)
-            expanded = plugins / package_id
-            if expanded.exists():
-                shutil.rmtree(expanded)
-            shutil.copytree(staged_package, expanded)
-            if (generated / WORKFLOW_ENTRY).is_file():
-                if (generated / WORKFLOW_ENTRY).read_bytes() != payload[WORKFLOW_ENTRY]:
-                    shutil.copyfile(staged_workflow, generated / WORKFLOW_ENTRY)
-            else:
-                shutil.copyfile(staged_workflow, generated / WORKFLOW_ENTRY)
             if not archive_current:
                 shutil.copyfile(staged_archive, archive_path)
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
         operation = "added" if current["previous"] is None else "modified"
         if force and not current["changed"]:
             operation = "forced"
@@ -858,18 +852,20 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
         # 账本提交后再清理旧归档：配置或打包失败时保留上一可用包。
         try:
             prune_stale_outputs(output_root, package_id, package_version)
+            # 旧布局留下的展开目录、回执目录与构建期临时目录一并清掉；
+            # 只删除本插件自己的路径，不会影响同目录下其他插件的产物。
+            for leftover in (output_root / "generated" / package_id,
+                             output_root / "plugins" / package_id):
+                if leftover.is_dir():
+                    shutil.rmtree(leftover)
+            for stale in output_root.glob("plugin-pack-*"):
+                if stale.is_dir():
+                    shutil.rmtree(stale)
         except (PackError, OSError) as error:
             report["warnings"].append(f"unable to prune stale plugin outputs: {error}")
         if operation == "modified" and policy == "keep":
             report["warnings"].append(
                 f"{package_id}: 保持轮次 {package_version}，已改写该轮次的内容摘要")
-        receipt_path = Path(report["archive_receipt"])
-        document = receipt_document(package_id, package_version, archive_path)
-        # 回执内容未变时不重写：安装步骤依赖回执 mtime 判断"确实构建过"。
-        if not (receipt_path.is_file()
-                and receipt_path.read_text(encoding="utf-8").strip()
-                == (json.dumps(document, ensure_ascii=False, indent=2)).strip()):
-            write_receipt(receipt_path, document)
         report.update({"operation": operation, "archive_sha256": checksum(data),
                        "archive_bytes": len(data)})
         return report
@@ -883,6 +879,7 @@ def resolve_receipt(path: Path, package_id: str) -> Path:
     root = path.parent.parent.parent
     if path.parent.parent.name != "generated":
         raise PackError("version", "plugin receipt must be under build/generated/<id>")
+    # 回执是构建期临时凭据：build/ 下只保留归档，回执目录不落地。
     try:
         receipt = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -901,18 +898,16 @@ def resolve_receipt(path: Path, package_id: str) -> Path:
     expected = root / "plugins" / f"{package_id}-{version}.cictplugin"
     if not isinstance(archive, str) or Path(archive) != expected.absolute():
         raise PackError("version", "plugin archive receipt points outside its build plugins directory")
-    expanded = root / "plugins" / package_id / MANIFEST_ENTRY
-    if not expected.is_file() or not expanded.is_file():
-        raise PackError("version", "plugin archive receipt is stale: archive or expanded tree is missing")
+    if not expected.is_file():
+        raise PackError("version", "plugin archive receipt is stale: archive is missing")
     try:
         with zipfile.ZipFile(expected) as package:
             manifest = json.loads(package.read(MANIFEST_ENTRY))
     except (OSError, ValueError, zipfile.BadZipFile) as error:
         raise PackError("version", f"unable to read plugin archive {expected}: {error}") from error
     if (not isinstance(manifest, dict) or manifest.get("PackageId") != package_id
-            or manifest.get("PackageVersion") != version
-            or json.loads(expanded.read_bytes()) != manifest):
-        raise PackError("version", "plugin archive receipt is stale or has mismatched manifest")
+            or manifest.get("PackageVersion") != version):
+        raise PackError("version", "plugin archive receipt has mismatched manifest")
     return expected
 
 

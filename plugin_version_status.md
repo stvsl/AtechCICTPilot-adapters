@@ -993,6 +993,66 @@
       "base_version": "1.0.0",
       "build_number": 20,
       "content_sha256": "e57d89f7a06b7a3e81f6d3382df455f86d95678a0b9ee3c05f37e5be057ae906"
+    },
+    {
+      "package_id": "atech_bootload_adapter",
+      "base_version": "1.0.1",
+      "build_number": 17,
+      "content_sha256": "fd40dde2ee8ea13a981783839641afba479a3cabbc3f22384d0b84fe424520fe"
+    },
+    {
+      "package_id": "canoe_flash_adapter",
+      "base_version": "1.0.0",
+      "build_number": 18,
+      "content_sha256": "4dd5a9352d90762091b2862fbe3b006d5d986c4b6a2cbb024ccad2c88329ee10"
+    },
+    {
+      "package_id": "canoe_test_adapter",
+      "base_version": "1.0.0",
+      "build_number": 22,
+      "content_sha256": "d452d001ffafa247b6f558bbf9635e9d4fc745638f5771d8d2eb09a23dc98ee8"
+    },
+    {
+      "package_id": "dynamic_stage_test_plugin",
+      "base_version": "1.0.0",
+      "build_number": 18,
+      "content_sha256": "839763016bb35f87005391d491123d41842a6af6903538f104867ad334440689"
+    },
+    {
+      "package_id": "ExcelModifyTest",
+      "base_version": "1.0.0",
+      "build_number": 18,
+      "content_sha256": "e48835ec962c7d5464410ddd4a87e6ab5e864ec852732bac7372091c0ad2e508"
+    },
+    {
+      "package_id": "hello_world_adapter",
+      "base_version": "1.0.0",
+      "build_number": 24,
+      "content_sha256": "d87f980c1398fff8b23000f77079be8245df68e41b2baf6c2476e3eb827f8549"
+    },
+    {
+      "package_id": "vcardas_bootloader_adapter",
+      "base_version": "1.0.0",
+      "build_number": 34,
+      "content_sha256": "b503b58e38df2d7e7d686d9d0d755d62a2f2beb678b72e692a296ae7c38b8763"
+    },
+    {
+      "package_id": "vcarea_test_adapter",
+      "base_version": "1.0.0",
+      "build_number": 21,
+      "content_sha256": "56df5eae74f7888a1b517f50d2f09170d3a8673834d58b2db7b5a115ac28f142"
+    },
+    {
+      "package_id": "hello_world_adapter",
+      "base_version": "1.0.0",
+      "build_number": 25,
+      "content_sha256": "472954f9b4ddeb1038a799e97102f702a42d78efb618c3cac5f4fbb5a6985514"
+    },
+    {
+      "package_id": "hello_world_adapter",
+      "base_version": "1.0.0",
+      "build_number": 26,
+      "content_sha256": "d87f980c1398fff8b23000f77079be8245df68e41b2baf6c2476e3eb827f8549"
     }
   ]
 }

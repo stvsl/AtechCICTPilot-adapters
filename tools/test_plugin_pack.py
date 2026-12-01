@@ -219,6 +219,38 @@ class LedgerTest(unittest.TestCase):
                                                           encoding="utf-8")
         self.assertEqual(pack.verify(self.root, output, ledger)["status"], "drift")
 
+    def test_build_directory_holds_only_one_archive_per_plugin(self):
+        source = self.make_plugin()
+        ledger = self.bootstrap()
+        output = self.root / "build"
+        first = pack.build(source, output, ledger)
+        self.assertEqual(first["operation"], "added")
+        # 模拟旧布局残留与构建期临时目录：构建后必须只剩归档。
+        (output / "generated" / "demo").mkdir(parents=True, exist_ok=True)
+        (output / "generated" / "demo" / "archive.json").write_text("{}", encoding="utf-8")
+        (output / "plugins" / "demo").mkdir(parents=True, exist_ok=True)
+        (output / "plugins" / "demo" / "PackageInfo.json").write_text("{}", encoding="utf-8")
+        (output / "plugin-pack-stale").mkdir()
+        (source / "scripts" / "main.js").write_text("export function run() { return 9; }\n",
+                                                  encoding="utf-8")
+        second = pack.build(source, output, ledger)
+        self.assertEqual(second["package_version"], "1.0.0_0002")
+        files = sorted(path.relative_to(output).as_posix()
+                       for path in output.rglob("*") if path.is_file())
+        self.assertEqual(files, ["plugins/demo-1.0.0_0002.cictplugin"])
+        self.assertFalse(Path(first["archive"]).exists())
+
+    def test_if_needed_skips_when_archive_matches(self):
+        source = self.make_plugin()
+        ledger = self.bootstrap()
+        output = self.root / "build"
+        pack.build(source, output, ledger)
+        before = (output / "plugins").stat().st_mtime_ns
+        again = pack.build(source, output, ledger, if_needed=True)
+        self.assertTrue(again["skipped"])
+        self.assertEqual(again["package_version"], "1.0.0_0001")
+        self.assertEqual((output / "plugins").stat().st_mtime_ns, before)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
