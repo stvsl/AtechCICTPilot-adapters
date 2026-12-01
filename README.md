@@ -87,8 +87,9 @@ python3 tools/plugin_pack.py verify                    # 账本与已提交产�
 python3 -B tools/test_plugin_pack.py                   # 黄金包与规则回归
 ```
 
-产物落在 `build/plugins/<PackageId>/<PackageVersion>/<PackageId>-<PackageVersion>.cictplugin`，
-与同目录的 `archive.json` 回执一起提交；`build/` 不进忽略列表。
+产物只落在 `build/plugins/<PackageId>-<基础版本_四位轮次>.cictplugin`：每个插件在
+`build/` 下始终只保留一个最新归档，旧轮次归档在打包成功后删除，展开目录、回执与
+构建期临时目录都不落盘（中间物写在系统临时目录，随本次构建清理）。`build/` 不进忽略列表。
 
 主程序侧也调用同一个脚本，因此两侧归档字节一致：Qt 版用
 `cmake --build --preset=dev-fast --target plugin_<PackageId>`，RS 版用

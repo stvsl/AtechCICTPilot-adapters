@@ -724,35 +724,6 @@ def prune_stale_outputs(output_root: Path, package_id: str, keep_version: str) -
                 entry.unlink()
 
 
-def sweep_build_root(output_root: Path) -> list[str]:
-    """清掉 build/ 下不属于插件包的一切：旧展开目录、回执目录与残留临时目录。
-
-    用户要求 build/ 只允许有编译好的插件，因此这里是唯一的清理入口：
-    子模块被精简后 build/ 里仍可能留着上一版布局的残留，一并删除。
-    """
-    removed: list[str] = []
-    if not output_root.is_dir():
-        return removed
-    for entry in sorted(output_root.iterdir()):
-        if entry.name == "plugins":
-            continue
-        if entry.is_dir() and not entry.is_symlink():
-            shutil.rmtree(entry)
-            removed.append(entry.name)
-        else:
-            entry.unlink()
-            removed.append(entry.name)
-    plugins_root = output_root / "plugins"
-    if plugins_root.is_dir():
-        for entry in sorted(plugins_root.iterdir()):
-            if entry.is_dir():
-                # 旧布局的展开目录（<plugins>/<PackageId>/）：只应保留归档文件。
-                shutil.rmtree(entry)
-                removed.append(f"plugins/{entry.name}")
-            elif not entry.name.endswith(".cictplugin"):
-                entry.unlink()
-                removed.append(f"plugins/{entry.name}")
-    return removed
 def write_receipt(path: Path, document: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document, ensure_ascii=False, indent=2) + chr(10),
@@ -802,7 +773,6 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
         # 产物布局由用户确定：build/ 下只允许出现编译好的插件包，
         # 不再保留展开目录、workflow.json、回执或构建期临时目录。
         # 中间物一律写入系统临时目录，随本次构建结束一起清理。
-        data = archive_bytes(payload)
         plugins = output_root / "plugins"
         archive_path = plugins / f"{package_id}-{package_version}.cictplugin"
         report = {"package_id": package_id, "base_version": base_version,
