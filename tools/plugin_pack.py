@@ -732,6 +732,10 @@ def outputs_current(report: dict, files: dict[str, bytes], payload: dict[str, by
     archive = Path(report["archive"])
     if not archive.is_file() or checksum(archive.read_bytes()) != checksum(data):
         return False
+    # 展开的 workflow.json 与归档同样属于分发产物，缺失时要按同轮次补回。
+    workflow = Path(report["workflow_path"])
+    if not workflow.is_file() or workflow.read_bytes() != payload[WORKFLOW_ENTRY]:
+        return False
     expanded = archive.parent / report["package_id"] / MANIFEST_ENTRY
     if not expanded.is_file() or expanded.read_bytes() != payload[MANIFEST_ENTRY]:
         return False
