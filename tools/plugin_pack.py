@@ -700,6 +700,20 @@ def receipt_document(package_id: str, package_version: str, archive: Path) -> di
             "archive": str(archive.resolve())}
 
 
+
+
+def prune_stale_outputs(output_root: Path, package_id: str, keep_version: str) -> None:
+    """删除同插件旧识别码的压缩包；展开目录由本次打包直接替换。"""
+    plugins_root = output_root / "plugins"
+    if plugins_root.is_symlink() or (plugins_root.exists() and not plugins_root.is_dir()):
+        raise contract("compiler plugins output must be a regular directory")
+    keep_archive = f"{package_id}-{keep_version}.cictplugin"
+    if plugins_root.is_dir():
+        for entry in sorted(plugins_root.iterdir()):
+            name = entry.name
+            if (name.startswith(f"{package_id}-") and name.endswith(".cictplugin")
+                    and name != keep_archive and entry.is_file()):
+                entry.unlink()
 def write_receipt(path: Path, document: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document, ensure_ascii=False, indent=2) + chr(10),
@@ -811,6 +825,11 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
             ledger["builds"].append(record)
         if operation in ("added", "modified", "forced"):
             save_ledger(ledger_path, ledger)
+        # 账本提交后再清理旧归档：配置或打包失败时保留上一可用包。
+        try:
+            prune_stale_outputs(output_root, package_id, package_version)
+        except (PackError, OSError) as error:
+            report["warnings"].append(f"unable to prune stale plugin outputs: {error}")
         if operation == "modified" and policy == "keep":
             report["warnings"].append(
                 f"{package_id}: 保持轮次 {package_version}，已改写该轮次的内容摘要")

@@ -801,6 +801,54 @@
       "base_version": "1.0.0",
       "build_number": 16,
       "content_sha256": "cb0ca4821399521469af8a57e1e560feabf485f1b15f699df0bfedab48e6a1f1"
+    },
+    {
+      "package_id": "atech_bootload_adapter",
+      "base_version": "1.0.1",
+      "build_number": 13,
+      "content_sha256": "0b041da6a32836e34ce48b71a00ddbc8f14bec10fd4e33f6db0e7c1a50379005"
+    },
+    {
+      "package_id": "canoe_flash_adapter",
+      "base_version": "1.0.0",
+      "build_number": 14,
+      "content_sha256": "340ec83858f3bb508f71a3005494691cd70819e3e10763ad2dcda307da8fc8dd"
+    },
+    {
+      "package_id": "canoe_test_adapter",
+      "base_version": "1.0.0",
+      "build_number": 18,
+      "content_sha256": "e84db3d04dfbae9d75c60954d4474b24353e724c729c336f9667ab75adcd0195"
+    },
+    {
+      "package_id": "dynamic_stage_test_plugin",
+      "base_version": "1.0.0",
+      "build_number": 14,
+      "content_sha256": "a6f8e17f5eb88ab11090016a73749bf4e468f464172fda35ec178b4e0cc7f09b"
+    },
+    {
+      "package_id": "ExcelModifyTest",
+      "base_version": "1.0.0",
+      "build_number": 14,
+      "content_sha256": "2d7d4cc0e72722cdf50fdd77a242f3373e53242c8d54ab2e765f266393d84938"
+    },
+    {
+      "package_id": "hello_world_adapter",
+      "base_version": "1.0.0",
+      "build_number": 20,
+      "content_sha256": "ab93903a264405dcf492c21a62391957618f39928aba1eaa7ef4535b17484ab3"
+    },
+    {
+      "package_id": "vcardas_bootloader_adapter",
+      "base_version": "1.0.0",
+      "build_number": 30,
+      "content_sha256": "9d5bf92bbbc3f1fe6a6f1f3d910042a36b37c3bb7732981756ff1fc23039dfad"
+    },
+    {
+      "package_id": "vcarea_test_adapter",
+      "base_version": "1.0.0",
+      "build_number": 17,
+      "content_sha256": "451fd98b7ff2e64567ae8e00d76fa7063641b1740c1ed7122eb8bc22ba1cb14b"
     }
   ]
 }
