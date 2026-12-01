@@ -17,7 +17,7 @@ JavaScript / Python 脚本、随包依赖与插件文档。主程序把本仓库
 | --- | --- |
 | 清单与工作流 C++ 契约 | `src/service/plugin/PluginJson.h` |
 | 清单 / 工作流 Schema | `docs/schemas/` |
-| 编译与打包工具 | `tools/compile_plugin.py`、`tools/plugin_package_version.py`、`tools/build_configurator.py` |
+| 编译与打包工具 | 本仓库 `tools/plugin_pack.py`（唯一实现）；主程序只负责调用与安装 |
 | 适配器插件工作台 | `tools/adapter_scaffold/` |
 | 插件运行时模块与权限 | `docs/runtime/` |
 | 公共开发约定与站点文档 | `docs/development/plugin-development.md` |
@@ -40,6 +40,7 @@ JavaScript / Python 脚本、随包依赖与插件文档。主程序把本仓库
 ```text
 <目录>/
 ├── README.md             插件定位、依赖、快速开始与文档入口
+├── CHANGELOG.md          本插件的对外变更记录，每次改动都要追加
 ├── docs/                 使用契约、工程格式、示例、维护指南与历史调研
 ├── PackageInfo.json      清单、权限、输入与设备属性
 ├── StepConfig.groovy     受限 Groovy 工作流源文件
@@ -50,9 +51,12 @@ JavaScript / Python 脚本、随包依赖与插件文档。主程序把本仓库
 `excel_modify_test_adapter` 对应 `plugin_ExcelModifyTest`。主程序只会发现同时存在
 `PackageInfo.json` 与 `StepConfig.groovy` 的目录，不完整的实验目录会被跳过。
 
-`plugin_version_status.md` 是插件构建轮次的唯一持久账本：每个 `PackageId + 基础版本`
-的轮次在这里递增，由主程序 `tools/plugin_package_version.py` 在跨进程锁内更新。
-构建产生新轮次后，需要把该文件同插件改动一起在本仓库提交，不要删除历史或手工改轮次。
+`plugin_version_status.md` 是插件构建轮次的唯一账本：按 `PackageId + 基础版本` 记录每次
+轮次的 `content_sha256`。完整版本是 `基础版本_四位轮次`，例如 `1.0.0_0017`；只有内容变化才
+消耗新轮次。账本只回答「这份内容是否已经打过包」。
+
+每个插件目录都必须有 `CHANGELOG.md`，记录对外可见的变更；打包器会强制校验它存在、
+非空且包含当前 `PackageVersion`。
 
 ## 获取
 
@@ -70,34 +74,36 @@ git submodule update --init src/adapter
 git clone https://github.com/stvsl/AtechCICTPilot-adapters.git
 ```
 
-单独克隆只能阅读和编辑插件；构建、打包与测试必须在主程序仓库内进行，因为编译器和
-运行时由主程序提供。
+单独克隆本仓库就能完成构建、打包与验证：打包器 `tools/plugin_pack.py` 只依赖 Python
+标准库，不需要主程序的 C++ 工具或 Rust 工具链。
 
 ## 构建与验证
 
-在主程序仓库根目录执行，下列命令中的 `src/adapter/...` 即本仓库：
-
 ```sh
-cmake --preset=dev-fast
-cmake --build --preset=dev-fast --target plugin_<PackageId>
+python3 tools/plugin_pack.py build --all              # 打包全部插件
+python3 tools/plugin_pack.py build --source hello_world_adapter
+python3 tools/plugin_pack.py build --source hello_world_adapter --dry-run
+python3 tools/plugin_pack.py verify                    # 账本与已提交产物是否一致
+python3 -B tools/test_plugin_pack.py                   # 黄金包与规则回归
 ```
 
-单独编译某个插件：
+产物落在 `build/plugins/<PackageId>/<PackageVersion>/<PackageId>-<PackageVersion>.cictplugin`，
+与同目录的 `archive.json` 回执一起提交；`build/` 不进忽略列表。
 
-```sh
-python tools/compile_plugin.py --source src/adapter/hello_world_adapter --out build/manual
-```
-
-插件的专项测试命令写在各插件文档中。版本轮次、归档命名、调试包与账本规则的完整约定见
-[插件开发约定](https://github.com/stvsl/AtechCICTPilot/blob/master/docs/development/plugin-development.md)。
-各插件文档中的“仓库根目录”均指主程序仓库根目录。
+主程序侧也调用同一个脚本，因此两侧归档字节一致：Qt 版用
+`cmake --build --preset=dev-fast --target plugin_<PackageId>`，RS 版用
+`AtechCICTPilot plugin build --source src/adapter/<目录>`。插件的专项测试命令写在各插件文档中。
 
 ## 修改流程
 
-1. 在主程序的 `src/adapter`（即本仓库工作树）中修改插件，必要时用主程序的工作台
-   生成新插件的 README 与 `docs/` 骨架。
-2. 在本仓库提交并推送插件改动，包括构建产生的 `plugin_version_status.md` 更新。
-3. 回到主程序提交子模块指针：`git add src/adapter && git commit -m "chore(adapter): 更新适配器子模块"`。
+1. 修改插件源码，同步在该插件的 `CHANGELOG.md` 追加条目；对外可见的改动要提升
+   `PackageInfo.json` 的 `PackageVersion`。
+2. 运行 `python3 tools/plugin_pack.py build --all` 重新出包，再用 `verify` 确认账本与产物一致。
+3. 在本仓库提交插件源码、`CHANGELOG.md`、`build/` 产物与 `plugin_version_status.md`。
+4. 回到主程序提交子模块指针：`git add src/adapter && git commit -m "chore(adapter): 更新适配器子模块"`。
+
+对外可见的改动要提升 `PackageInfo.json` 的 `PackageVersion`（基础版本），打包器会从 0001
+重新起算轮次；只改内部实现则保持基础版本，由轮次递增记录。
 
 提交信息沿用主程序的 Conventional Commit 风格（`feat:`、`fix:`、`refactor:`、`chore:` 等），
 每次提交只处理一个主题；修改插件行为时同步更新该插件的 README 与 `docs/`。

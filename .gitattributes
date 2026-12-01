@@ -1,3 +1,8 @@
 # 工作簿等二进制资源必须保留原始字节，避免换行与编码改写。
 *.xlsx -text
 *.xlsm -text
+# 插件包是确定性 ZIP，必须原样提交，不能被换行或编码规则改写。
+*.cictplugin -text -diff binary
+# 账本与变更记录保持 LF，避免跨平台换行差异制造假变更。
+plugin_version_status.md text eol=lf
+*/CHANGELOG.md text eol=lf

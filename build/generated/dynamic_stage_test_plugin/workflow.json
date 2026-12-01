@@ -1,0 +1,32 @@
+{
+    "SchemaVersion": "1.0",
+    "EntryModule": "scripts/dynamic_stage_test.js",
+    "Stages": [
+        {
+            "StageId": "seed_stages",
+            "Name": "创建首个动态阶段",
+            "Export": "seedStages",
+            "TimeoutMs": 30000
+        },
+        {
+            "StageId": "verify_stages",
+            "Name": "验证动态流程结果",
+            "Export": "verifyStages",
+            "TimeoutMs": 30000
+        }
+    ],
+    "Cleanup": [
+        {
+            "StageId": "publish_report",
+            "Name": "发布动态流程测试报告",
+            "Export": "publishReport",
+            "TimeoutMs": 30000
+        },
+        {
+            "StageId": "cleanup",
+            "Name": "清理动态流程测试状态",
+            "Export": "cleanup",
+            "TimeoutMs": 30000
+        }
+    ]
+}

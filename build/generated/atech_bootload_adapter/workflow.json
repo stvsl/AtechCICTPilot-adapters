@@ -1,0 +1,20 @@
+{
+    "SchemaVersion": "1.0",
+    "EntryModule": "scripts/entry.js",
+    "Stages": [
+        {
+            "StageId": "run",
+            "Name": "刷写",
+            "Export": "run",
+            "TimeoutMs": 3000000
+        }
+    ],
+    "Cleanup": [
+        {
+            "StageId": "cleanup",
+            "Name": "清理",
+            "Export": "cleanup",
+            "TimeoutMs": 60000
+        }
+    ]
+}

@@ -1,0 +1,18 @@
+{
+    "SchemaVersion": "1.0",
+    "EntryModule": "scripts/excel_modify_test.js",
+    "Stages": [
+        {
+            "StageId": "modify_workbook",
+            "Name": "更新 FlashPath.CfgDriverFile 为当前时间",
+            "Export": "modifyWorkbook",
+            "TimeoutMs": 30000,
+            "Arguments": [
+                {
+                    "Source": "literal",
+                    "Value": "plugin://scripts/data/BootloaderTest.xlsx"
+                }
+            ]
+        }
+    ]
+}

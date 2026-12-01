@@ -1,0 +1,50 @@
+{
+    "SchemaVersion": "1.0",
+    "EntryModule": "scripts/entry.js",
+    "Stages": [
+        {
+            "StageId": "prepare",
+            "Name": "准备工程与刷写文件",
+            "Export": "prepare",
+            "TimeoutMs": 120000
+        },
+        {
+            "StageId": "prepare_packing",
+            "Name": "准备工程打包输入",
+            "Export": "preparePacking",
+            "TimeoutMs": 150000
+        },
+        {
+            "StageId": "load_fixed_directory",
+            "Name": "加载固定刷写目录",
+            "Export": "loadFixedDirectory",
+            "TimeoutMs": 150000
+        },
+        {
+            "StageId": "open_tool",
+            "Name": "核验工具并打开任务工程",
+            "Export": "openTool",
+            "TimeoutMs": 360000
+        },
+        {
+            "StageId": "configure_modules",
+            "Name": "重建模块与编译",
+            "Export": "configureModules",
+            "TimeoutMs": 900000
+        },
+        {
+            "StageId": "collect_results",
+            "Name": "汇总各目标结果",
+            "Export": "collectResults",
+            "TimeoutMs": 30000
+        }
+    ],
+    "Cleanup": [
+        {
+            "StageId": "cleanup",
+            "Name": "停止测量并关闭软件",
+            "Export": "cleanup",
+            "TimeoutMs": 600000
+        }
+    ]
+}

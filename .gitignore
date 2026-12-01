@@ -5,3 +5,9 @@ __pycache__/
 *.pyc
 # 系统文件。
 **/.DS_Store
+# build/ 下的插件包与回执是分发产物，需要提交；只忽略临时文件与展开副本。
+# 展开目录 build/plugins/<PackageId>/ 可由归档随时重建，不必随源码膨胀。
+build/**/*.tmp
+build/**/.tmp
+build/**/__pycache__/
+build/plugins/*/

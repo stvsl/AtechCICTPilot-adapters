@@ -49,9 +49,10 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 `PackageVersion`、`Runtime.ApiVersion`、`CANOE_VERSION` 是三个独立概念：分别是
 插件基础版本、宿主脚本 API 版本、设备安装的 CANoe 主版本。
 
-当前构建规则将基础版本与四位构建轮次组合成完整包版本，例如 `1.0.0_0001`。
-源码中仍填写 `1.0.0`，不要手工附加构建轮次。构建账本、内容摘要和版本递增规则见
-[插件开发约定](https://github.com/stvsl/AtechCICTPilot/blob/master/docs/development/plugin-development.md)。
+完整版本由基础版本加四位构建轮次组成，例如 `1.0.0_0001`；源码清单里只写基础版本 `1.0.0`，
+不要手工附加轮次。轮次由打包器按内容摘要推进：内容变化才加一轮，未变化保持原版本。
+内容摘要与变更标记记录在插件仓库的 `plugin_version_status.md`，对外变更记录在各插件的
+`CHANGELOG.md`。
 
 ## 3. 平台工程包声明
 

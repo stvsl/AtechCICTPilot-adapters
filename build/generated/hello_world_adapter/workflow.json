@@ -1,0 +1,50 @@
+{
+    "SchemaVersion": "1.0",
+    "EntryModule": "scripts/hello_world.js",
+    "Stages": [
+        {
+            "StageId": "prepare_workspace",
+            "Name": "准备测试工作区",
+            "Export": "prepareWorkspace",
+            "TimeoutMs": 30000
+        },
+        {
+            "StageId": "validate_input",
+            "Name": "校验测试参数",
+            "Export": "validateInput",
+            "TimeoutMs": 30000,
+            "Arguments": [
+                {
+                    "Source": "requirement",
+                    "Key": "TEST_CASE_DURATION_MS"
+                }
+            ]
+        },
+        {
+            "StageId": "hello_world",
+            "Name": "执行 Hello World",
+            "Export": "helloWorld",
+            "TimeoutMs": 660000
+        },
+        {
+            "StageId": "verify_result",
+            "Name": "验证执行结果",
+            "Export": "verifyResult",
+            "TimeoutMs": 30000
+        },
+        {
+            "StageId": "publish_report",
+            "Name": "发布测试报告",
+            "Export": "publishReport",
+            "TimeoutMs": 30000
+        }
+    ],
+    "Cleanup": [
+        {
+            "StageId": "cleanup",
+            "Name": "清理",
+            "Export": "cleanup",
+            "TimeoutMs": 60000
+        }
+    ]
+}

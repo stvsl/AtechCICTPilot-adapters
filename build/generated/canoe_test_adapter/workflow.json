@@ -1,0 +1,56 @@
+{
+    "SchemaVersion": "1.0",
+    "EntryModule": "scripts/canoe_test.js",
+    "Stages": [
+        {
+            "StageId": "prepare",
+            "Name": "准备 CANoe 工程列表",
+            "Export": "prepare",
+            "TimeoutMs": 60000,
+            "Arguments": [
+                {
+                    "Source": "requirement",
+                    "Key": "CANOE_PROJECT"
+                }
+            ]
+        },
+        {
+            "StageId": "launch",
+            "Name": "启动 CANoe",
+            "Export": "launch",
+            "TimeoutMs": 60000
+        },
+        {
+            "StageId": "connect",
+            "Name": "连接 Automation",
+            "Export": "connect",
+            "TimeoutMs": 150000
+        },
+        {
+            "StageId": "begin_execution",
+            "Name": "创建 CANoe 工程执行阶段",
+            "Export": "beginExecution",
+            "TimeoutMs": 60000
+        },
+        {
+            "StageId": "summarize_execution",
+            "Name": "汇总 CANoe 执行结果",
+            "Export": "summarizeExecution",
+            "TimeoutMs": 120000
+        }
+    ],
+    "Cleanup": [
+        {
+            "StageId": "collect_artifacts",
+            "Name": "补收 CANoe 测试报告",
+            "Export": "collectArtifacts",
+            "TimeoutMs": 600000
+        },
+        {
+            "StageId": "cleanup",
+            "Name": "清理",
+            "Export": "cleanup",
+            "TimeoutMs": 60000
+        }
+    ]
+}

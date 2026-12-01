@@ -3,9 +3,8 @@
 本文件是插件构建轮次的唯一持久状态，请与插件源码一起审查和保存。
 完整版本为 `基础版本_四位轮次`；每个 PackageId + 基础版本从 0001 独立递增，
 最大 9999。仅成功打包后更新状态；无变化构建保持版本及本文件字节不变。
-经图形配置器明确选择保持版本时，会覆盖该轮次的内容摘要与同名归档。
 不要删除历史或手工重置轮次；损坏状态会使构建明确失败。
-以下 JSON 由 `tools/plugin_package_version.py` 在跨进程锁内原子更新。
+以下 JSON 由 `tools/plugin_pack.py` 在跨进程锁内原子更新。
 
 ```json
 {
@@ -688,6 +687,60 @@
       "base_version": "1.0.0",
       "build_number": 16,
       "content_sha256": "2a09ad54a4583a2de5132616044e87610e1d2cfdbc9d316fc6294233b2cacbc1"
+    },
+    {
+      "package_id": "atech_bootload_adapter",
+      "base_version": "1.0.1",
+      "build_number": 11,
+      "content_sha256": "62b3dd641749061cfa737e006ff1f795eb2bfbe95695d6f901c72e2010afbbb4"
+    },
+    {
+      "package_id": "canoe_flash_adapter",
+      "base_version": "1.0.0",
+      "build_number": 12,
+      "content_sha256": "a069663a290858f17bbb16d6a6367c4f9207d7df3828e3d38ec3a2268684a5fa"
+    },
+    {
+      "package_id": "canoe_test_adapter",
+      "base_version": "1.0.0",
+      "build_number": 15,
+      "content_sha256": "6ca87ebdc64a1abc0aa0a0954d66c9c77c0bae480ac243112966deed58c8b5bb"
+    },
+    {
+      "package_id": "dynamic_stage_test_plugin",
+      "base_version": "1.0.0",
+      "build_number": 12,
+      "content_sha256": "78f96d03077434b99ba4e9c29ff3df04bb3b927a58b2dcde847b916ffd1decab"
+    },
+    {
+      "package_id": "ExcelModifyTest",
+      "base_version": "1.0.0",
+      "build_number": 12,
+      "content_sha256": "224c6516cc27129030ea9082a13068bed508b3824b33fc8e83a53b86a18d2c5d"
+    },
+    {
+      "package_id": "hello_world_adapter",
+      "base_version": "1.0.0",
+      "build_number": 17,
+      "content_sha256": "e80092de32badbc2adf1d1677b8e9ce2cb0630201d4ea0500e64dd1698c24e50"
+    },
+    {
+      "package_id": "vcardas_bootloader_adapter",
+      "base_version": "1.0.0",
+      "build_number": 28,
+      "content_sha256": "414c2eb81230b5e1c8c0a8162836551083d571e35f6f5a0b7e0eb8ce57e0086e"
+    },
+    {
+      "package_id": "vcarea_test_adapter",
+      "base_version": "1.0.0",
+      "build_number": 14,
+      "content_sha256": "48e63ce453c6e34447dc1ba03dcc614ed6a245e3a980b2b2491f8429d616d695"
+    },
+    {
+      "package_id": "canoe_test_adapter",
+      "base_version": "1.0.0",
+      "build_number": 16,
+      "content_sha256": "b367a3426d0e6885046bf8f68589bf8d77c342a4ab9a98bfcd34353affac9b63"
     }
   ]
 }

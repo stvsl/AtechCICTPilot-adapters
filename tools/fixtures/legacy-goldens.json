@@ -1,0 +1,399 @@
+{
+  "provenance": {
+    "tools/compile_plugin.py": "da6e3b10975d8ac3df3405937b5b18ef7b9d73b81ec2263bf7014f5f9c242d41",
+    "tools/plugin_rules.py": "cf1ae352b60a010ec3be64ced2f5ff0734d9764584c04a9689c1aaaa2b9a1dbe",
+    "tools/plugin_package_version.py": "b380fea62d3d959cfd051b16b2699c4383b0404ac416bc4b8e1418ebef81b68b",
+    "test/plugin_compiler_test.py": "aa231c8d9d0d2a4a916ee0a24b02c5e0a206731007bc2dc642f8b937accca288",
+    "test/plugin_build_version_test.py": "a5cc91d919c4a48e1f39f0949121af101e3841b0ced150825b35b696f9c17a91"
+  },
+  "cases": [
+    {
+      "name": "atech_bootload_adapter",
+      "language": "javascript",
+      "source": "stages {\n    stage(\"刷写\") {\n        timeout(3000000)\n        steps {\n            runjs(\"scripts/entry.js\", \"run\")\n        }\n    }\n}\npost {\n    always {\n        runjs(\"scripts/entry.js\", \"cleanup\")\n    }\n}\n",
+      "workflow": {
+        "SchemaVersion": "1.0",
+        "EntryModule": "scripts/entry.js",
+        "Stages": [
+          {
+            "StageId": "run",
+            "Name": "刷写",
+            "Export": "run",
+            "TimeoutMs": 3000000
+          }
+        ],
+        "Cleanup": [
+          {
+            "StageId": "cleanup",
+            "Name": "清理",
+            "Export": "cleanup",
+            "TimeoutMs": 60000
+          }
+        ]
+      }
+    },
+    {
+      "name": "canoe_flash_adapter",
+      "language": "javascript",
+      "source": "stages {\n    stage(\"准备任务工作区\") {\n        timeout(60000)\n        steps {\n            runjs(\"scripts/canoe_flash.js\", \"prepare\", env.CANOE_PROJECT, env.SOFTWARE_PACKAGE)\n        }\n    }\n    stage(\"启动 CANoe\") {\n        timeout(60000)\n        steps {\n            runjs(\"scripts/canoe_flash.js\", \"launch\")\n        }\n    }\n    stage(\"连接 Automation\") {\n        timeout(150000)\n        steps {\n            runjs(\"scripts/canoe_flash.js\", \"connect\")\n        }\n    }\n    stage(\"校验刷写契约\") {\n        timeout(120000)\n        steps {\n            runjs(\"scripts/canoe_flash.js\", \"validateContract\")\n        }\n    }\n    stage(\"打开配置并启动测量\") {\n        timeout(120000)\n        steps {\n            runjs(\"scripts/canoe_flash.js\", \"startMeasurement\")\n        }\n    }\n    stage(\"执行刷写并验证\") {\n        timeout(1800000)\n        steps {\n            runjs(\"scripts/canoe_flash.js\", \"flash\")\n        }\n    }\n    stage(\"收集刷写产物\") {\n        timeout(60000)\n        steps {\n            runjs(\"scripts/canoe_flash.js\", \"collectArtifacts\")\n        }\n    }\n}\npost {\n    always {\n        runjs(\"scripts/canoe_flash.js\", \"cleanup\")\n    }\n}\n",
+      "workflow": {
+        "SchemaVersion": "1.0",
+        "EntryModule": "scripts/canoe_flash.js",
+        "Stages": [
+          {
+            "StageId": "prepare",
+            "Name": "准备任务工作区",
+            "Export": "prepare",
+            "TimeoutMs": 60000,
+            "Arguments": [
+              {
+                "Source": "requirement",
+                "Key": "CANOE_PROJECT"
+              },
+              {
+                "Source": "requirement",
+                "Key": "SOFTWARE_PACKAGE"
+              }
+            ]
+          },
+          {
+            "StageId": "launch",
+            "Name": "启动 CANoe",
+            "Export": "launch",
+            "TimeoutMs": 60000
+          },
+          {
+            "StageId": "connect",
+            "Name": "连接 Automation",
+            "Export": "connect",
+            "TimeoutMs": 150000
+          },
+          {
+            "StageId": "validate_contract",
+            "Name": "校验刷写契约",
+            "Export": "validateContract",
+            "TimeoutMs": 120000
+          },
+          {
+            "StageId": "start_measurement",
+            "Name": "打开配置并启动测量",
+            "Export": "startMeasurement",
+            "TimeoutMs": 120000
+          },
+          {
+            "StageId": "flash",
+            "Name": "执行刷写并验证",
+            "Export": "flash",
+            "TimeoutMs": 1800000
+          },
+          {
+            "StageId": "collect_artifacts",
+            "Name": "收集刷写产物",
+            "Export": "collectArtifacts",
+            "TimeoutMs": 60000
+          }
+        ],
+        "Cleanup": [
+          {
+            "StageId": "cleanup",
+            "Name": "清理",
+            "Export": "cleanup",
+            "TimeoutMs": 60000
+          }
+        ]
+      }
+    },
+    {
+      "name": "canoe_test_adapter",
+      "language": "javascript",
+      "source": "stages {\n    stage(\"准备 CANoe 工程列表\") {\n        timeout(60000)\n        steps {\n            runjs(\"scripts/canoe_test.js\", \"prepare\", env.CANOE_PROJECT)\n        }\n    }\n    stage(\"启动 CANoe\") {\n        timeout(60000)\n        steps {\n            runjs(\"scripts/canoe_test.js\", \"launch\")\n        }\n    }\n    stage(\"连接 Automation\") {\n        timeout(150000)\n        steps {\n            runjs(\"scripts/canoe_test.js\", \"connect\")\n        }\n    }\n    stage(\"创建 CANoe 工程执行阶段\") {\n        timeout(60000)\n        steps {\n            runjs(\"scripts/canoe_test.js\", \"beginExecution\")\n        }\n    }\n    stage(\"汇总 CANoe 执行结果\") {\n        timeout(120000)\n        steps {\n            runjs(\"scripts/canoe_test.js\", \"summarizeExecution\")\n        }\n    }\n}\npost {\n    always {\n        stage(\"补收 CANoe 测试报告\") {\n            timeout(600000)\n            steps {\n                runjs(\"scripts/canoe_test.js\", \"collectArtifacts\")\n            }\n        }\n        runjs(\"scripts/canoe_test.js\", \"cleanup\")\n    }\n}\n",
+      "workflow": {
+        "SchemaVersion": "1.0",
+        "EntryModule": "scripts/canoe_test.js",
+        "Stages": [
+          {
+            "StageId": "prepare",
+            "Name": "准备 CANoe 工程列表",
+            "Export": "prepare",
+            "TimeoutMs": 60000,
+            "Arguments": [
+              {
+                "Source": "requirement",
+                "Key": "CANOE_PROJECT"
+              }
+            ]
+          },
+          {
+            "StageId": "launch",
+            "Name": "启动 CANoe",
+            "Export": "launch",
+            "TimeoutMs": 60000
+          },
+          {
+            "StageId": "connect",
+            "Name": "连接 Automation",
+            "Export": "connect",
+            "TimeoutMs": 150000
+          },
+          {
+            "StageId": "begin_execution",
+            "Name": "创建 CANoe 工程执行阶段",
+            "Export": "beginExecution",
+            "TimeoutMs": 60000
+          },
+          {
+            "StageId": "summarize_execution",
+            "Name": "汇总 CANoe 执行结果",
+            "Export": "summarizeExecution",
+            "TimeoutMs": 120000
+          }
+        ],
+        "Cleanup": [
+          {
+            "StageId": "collect_artifacts",
+            "Name": "补收 CANoe 测试报告",
+            "Export": "collectArtifacts",
+            "TimeoutMs": 600000
+          },
+          {
+            "StageId": "cleanup",
+            "Name": "清理",
+            "Export": "cleanup",
+            "TimeoutMs": 60000
+          }
+        ]
+      }
+    },
+    {
+      "name": "dynamic_stage_test_adapter",
+      "language": "javascript",
+      "source": "stages {\n    stage(\"创建首个动态阶段\") {\n        timeout(30000)\n        steps {\n            runjs(\"scripts/dynamic_stage_test.js\", \"seedStages\")\n        }\n    }\n    stage(\"验证动态流程结果\") {\n        timeout(30000)\n        steps {\n            runjs(\"scripts/dynamic_stage_test.js\", \"verifyStages\")\n        }\n    }\n}\npost {\n    always {\n        stage(\"发布动态流程测试报告\") {\n            timeout(30000)\n            steps {\n                runjs(\"scripts/dynamic_stage_test.js\", \"publishReport\")\n            }\n        }\n        stage(\"清理动态流程测试状态\") {\n            timeout(30000)\n            steps {\n                runjs(\"scripts/dynamic_stage_test.js\", \"cleanup\")\n            }\n        }\n    }\n}\n",
+      "workflow": {
+        "SchemaVersion": "1.0",
+        "EntryModule": "scripts/dynamic_stage_test.js",
+        "Stages": [
+          {
+            "StageId": "seed_stages",
+            "Name": "创建首个动态阶段",
+            "Export": "seedStages",
+            "TimeoutMs": 30000
+          },
+          {
+            "StageId": "verify_stages",
+            "Name": "验证动态流程结果",
+            "Export": "verifyStages",
+            "TimeoutMs": 30000
+          }
+        ],
+        "Cleanup": [
+          {
+            "StageId": "publish_report",
+            "Name": "发布动态流程测试报告",
+            "Export": "publishReport",
+            "TimeoutMs": 30000
+          },
+          {
+            "StageId": "cleanup",
+            "Name": "清理动态流程测试状态",
+            "Export": "cleanup",
+            "TimeoutMs": 30000
+          }
+        ]
+      }
+    },
+    {
+      "name": "excel_modify_test_adapter",
+      "language": "javascript",
+      "source": "stages {\n    stage(\"更新 FlashPath.CfgDriverFile 为当前时间\") {\n        timeout(30000)\n        steps {\n            runjs(\"scripts/excel_modify_test.js\", \"modifyWorkbook\", \"plugin://scripts/data/BootloaderTest.xlsx\")\n        }\n    }\n}\n",
+      "workflow": {
+        "SchemaVersion": "1.0",
+        "EntryModule": "scripts/excel_modify_test.js",
+        "Stages": [
+          {
+            "StageId": "modify_workbook",
+            "Name": "更新 FlashPath.CfgDriverFile 为当前时间",
+            "Export": "modifyWorkbook",
+            "TimeoutMs": 30000,
+            "Arguments": [
+              {
+                "Source": "literal",
+                "Value": "plugin://scripts/data/BootloaderTest.xlsx"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "hello_world_adapter",
+      "language": "javascript",
+      "source": "stages {\n    stage(\"准备测试工作区\") {\n        timeout(30000)\n        steps {\n            runjs(\"scripts/hello_world.js\", \"prepareWorkspace\")\n        }\n    }\n    stage(\"校验测试参数\") {\n        timeout(30000)\n        steps {\n            runjs(\"scripts/hello_world.js\", \"validateInput\", env.WAIT_DURATION_SECONDS, env.TEST_CASE_COUNT, env.TEST_CASE_DURATION_MS, env.TEST_CONFIG_COUNT)\n        }\n    }\n    stage(\"执行 Hello World\") {\n        timeout(660000)\n        steps {\n            runjs(\"scripts/hello_world.js\", \"helloWorld\")\n        }\n    }\n    stage(\"验证执行结果\") {\n        timeout(30000)\n        steps {\n            runjs(\"scripts/hello_world.js\", \"verifyResult\")\n        }\n    }\n    stage(\"发布测试报告\") {\n        timeout(30000)\n        steps {\n            runjs(\"scripts/hello_world.js\", \"publishReport\")\n        }\n    }\n}\npost {\n    always {\n        runjs(\"scripts/hello_world.js\", \"cleanup\")\n    }\n}\n",
+      "workflow": {
+        "SchemaVersion": "1.0",
+        "EntryModule": "scripts/hello_world.js",
+        "Stages": [
+          {
+            "StageId": "prepare_workspace",
+            "Name": "准备测试工作区",
+            "Export": "prepareWorkspace",
+            "TimeoutMs": 30000
+          },
+          {
+            "StageId": "validate_input",
+            "Name": "校验测试参数",
+            "Export": "validateInput",
+            "TimeoutMs": 30000,
+            "Arguments": [
+              {
+                "Source": "requirement",
+                "Key": "WAIT_DURATION_SECONDS"
+              },
+              {
+                "Source": "requirement",
+                "Key": "TEST_CASE_COUNT"
+              },
+              {
+                "Source": "requirement",
+                "Key": "TEST_CASE_DURATION_MS"
+              },
+              {
+                "Source": "requirement",
+                "Key": "TEST_CONFIG_COUNT"
+              }
+            ]
+          },
+          {
+            "StageId": "hello_world",
+            "Name": "执行 Hello World",
+            "Export": "helloWorld",
+            "TimeoutMs": 660000
+          },
+          {
+            "StageId": "verify_result",
+            "Name": "验证执行结果",
+            "Export": "verifyResult",
+            "TimeoutMs": 30000
+          },
+          {
+            "StageId": "publish_report",
+            "Name": "发布测试报告",
+            "Export": "publishReport",
+            "TimeoutMs": 30000
+          }
+        ],
+        "Cleanup": [
+          {
+            "StageId": "cleanup",
+            "Name": "清理",
+            "Export": "cleanup",
+            "TimeoutMs": 60000
+          }
+        ]
+      }
+    },
+    {
+      "name": "vcarea_test_adapter",
+      "language": "javascript",
+      "source": "stages {\n    stage(\"准备 VCarEA 测试工程\") {\n        // TODO: 接口文档未规定工程包解压与校验超时，暂按 60 秒处理。\n        timeout(60000)\n        steps {\n            runjs(\"scripts/vcarea_test.js\", \"prepare\", env.VCAR_EA_PROJECT)\n        }\n    }\n    stage(\"启动VCarEA\") {\n        // TODO: 接口文档未规定客户端及 Connector 服务启动超时，暂按 180 秒处理。\n        timeout(180000)\n        steps {\n            runjs(\"scripts/vcarea_test.js\", \"launch\")\n        }\n    }\n    stage(\"获取MQTT连接配置\") {\n        // TODO: Connector SDK 未规定查询超时，暂按 60 秒处理。\n        timeout(60000)\n        steps {\n            runjs(\"scripts/vcarea_test.js\", \"readMqttConfig\")\n        }\n    }\n    stage(\"连接 EA MQTT 服务\") {\n        // TODO: 接口文档未规定 MQTT 连接与 API 接入就绪超时，暂按 150 秒处理。\n        timeout(150000)\n        steps {\n            runjs(\"scripts/vcarea_test.js\", \"connect\")\n        }\n    }\n    stage(\"打开工程并配置测试环境\") {\n        // TODO: 接口文档未规定项目后台初始化及 TCF/TBF 配置超时，暂按 600 秒处理：\n        // 就绪探测最长 120 秒；打开工程应答实测 5~35 秒；宿主后台恢复窗口内\n        // 业务请求会被“其他接口正在工作”拒绝，按 ConfigureResponseTimeoutMs\n        // 自动重发；单次 TCF/TBF 配置实测 16~24 秒（同步加载 XIL 环境），\n        // 其余为配置请求瞬态重试的兜底余量。\n        timeout(600000)\n        steps {\n            runjs(\"scripts/vcarea_test.js\", \"configure\")\n        }\n    }\n    stage(\"启动并等待实验环境就绪\") {\n        // 实测：环境启动应答（约 12 秒）即为就绪信号；执行端口查询接口在\n        // 1.8.4.0826 无任何应答，仅做一次有界观察，不作为失败判据。\n        timeout(120000)\n        steps {\n            runjs(\"scripts/vcarea_test.js\", \"startMeasurement\")\n        }\n    }\n    stage(\"执行测试计划\") {\n        // Plan 完成以宿主转发的 Plan/Stop 或 Run/Stop 事件判定（主题带 KY/ 前缀）；\n        // 单 Plan 执行超时默认 30 分钟（ExecutionTimeoutMs），阶段总上限 24 小时。\n        timeout(86400000)\n        steps {\n            runjs(\"scripts/vcarea_test.js\", \"execute\")\n        }\n    }\n}\npost {\n    always {\n        stage(\"收集测试报告\") {\n            // TODO: 接口文档未规定报告推送上限，暂按 10 分钟处理。\n            timeout(600000)\n            steps {\n                runjs(\"scripts/vcarea_test.js\", \"collectArtifacts\")\n            }\n        }\n        runjs(\"scripts/vcarea_test.js\", \"cleanup\")\n    }\n}\n",
+      "workflow": {
+        "SchemaVersion": "1.0",
+        "EntryModule": "scripts/vcarea_test.js",
+        "Stages": [
+          {
+            "StageId": "prepare",
+            "Name": "准备 VCarEA 测试工程",
+            "Export": "prepare",
+            "TimeoutMs": 60000,
+            "Arguments": [
+              {
+                "Source": "requirement",
+                "Key": "VCAR_EA_PROJECT"
+              }
+            ]
+          },
+          {
+            "StageId": "launch",
+            "Name": "启动VCarEA",
+            "Export": "launch",
+            "TimeoutMs": 180000
+          },
+          {
+            "StageId": "read_mqtt_config",
+            "Name": "获取MQTT连接配置",
+            "Export": "readMqttConfig",
+            "TimeoutMs": 60000
+          },
+          {
+            "StageId": "connect",
+            "Name": "连接 EA MQTT 服务",
+            "Export": "connect",
+            "TimeoutMs": 150000
+          },
+          {
+            "StageId": "configure",
+            "Name": "打开工程并配置测试环境",
+            "Export": "configure",
+            "TimeoutMs": 600000
+          },
+          {
+            "StageId": "start_measurement",
+            "Name": "启动并等待实验环境就绪",
+            "Export": "startMeasurement",
+            "TimeoutMs": 120000
+          },
+          {
+            "StageId": "execute",
+            "Name": "执行测试计划",
+            "Export": "execute",
+            "TimeoutMs": 86400000
+          }
+        ],
+        "Cleanup": [
+          {
+            "StageId": "collect_artifacts",
+            "Name": "收集测试报告",
+            "Export": "collectArtifacts",
+            "TimeoutMs": 600000
+          },
+          {
+            "StageId": "cleanup",
+            "Name": "清理",
+            "Export": "cleanup",
+            "TimeoutMs": 60000
+          }
+        ]
+      }
+    },
+    {
+      "name": "python_original_test_387",
+      "language": "python",
+      "source": "stages { stage(\"执行\") { timeout(1500) steps { runpy(\"scripts/entry.py\", \"run\", env.INPUT) } } } post { always { runpy(\"scripts/entry.py\", \"cleanup\") } }",
+      "workflow": {
+        "SchemaVersion": "1.0",
+        "EntryModule": "scripts/entry.py",
+        "Stages": [
+          {
+            "StageId": "run",
+            "Name": "执行",
+            "Export": "run",
+            "TimeoutMs": 1500,
+            "Arguments": [
+              {
+                "Source": "requirement",
+                "Key": "INPUT"
+              }
+            ]
+          }
+        ],
+        "Cleanup": [
+          {
+            "StageId": "cleanup",
+            "Name": "清理",
+            "Export": "cleanup",
+            "TimeoutMs": 60000
+          }
+        ]
+      }
+    }
+  ]
+}

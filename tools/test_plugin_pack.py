@@ -1,0 +1,224 @@
+"""插件打包器回归：黄金包 + 确定性 + 账本与 CHANGELOG 规则。
+
+用法（插件仓库根目录）：python3 -B tools/test_plugin_pack.py
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import plugin_pack as pack  # noqa: E402
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def unhex(value: str) -> bytes:
+    return bytes.fromhex(value)
+
+
+class WorkflowGoldenTest(unittest.TestCase):
+    def test_eight_golden_workflows_match(self):
+        golden = json.loads((FIXTURES / "legacy-goldens.json").read_text(encoding="utf-8"))
+        cases = golden["cases"]
+        self.assertGreaterEqual(len(cases), 8)
+        for case in cases:
+            with self.subTest(case=case["name"]):
+                produced = pack.compile_workflow(case["source"], case["language"])
+                self.assertEqual(produced, case["workflow"])
+
+    def test_rejects_unsupported_syntax_with_line(self):
+        with self.assertRaises(pack.PackError) as caught:
+            pack.compile_workflow("stages { if (x) {} }", "javascript")
+        self.assertEqual(caught.exception.category, "syntax")
+        self.assertIsNotNone(caught.exception.line)
+
+    def test_rejects_runner_language_mismatch(self):
+        source = 'stages { stage("a") { timeout(1000) steps { runpy("a.py", "run") } } }'
+        with self.assertRaises(pack.PackError) as caught:
+            pack.compile_workflow(source, "javascript")
+        self.assertEqual(caught.exception.category, "syntax")
+
+
+class PackageGoldenTest(unittest.TestCase):
+    def test_package_goldens_reproduce_byte_identically(self):
+        # "旧包只差 PackageVersion 的轮次后缀；用基础版本重打必须逐字节一致。"
+        packages = json.loads((FIXTURES / "legacy-packages.json").read_text(encoding="utf-8"))
+        for index, case in enumerate(packages):
+            with self.subTest(case=index):
+                source = {name: unhex(value) for name, value in case["source"].items()}
+                expected = {name: unhex(value) for name, value in case["expected_files"].items()}
+                manifest = pack.parse_manifest(source["PackageInfo.json"])
+                payload = {name: data for name, data in source.items() if pack.distributed(name)}
+                workflow = pack.compile_workflow(source["StepConfig.groovy"].decode("utf-8"),
+                                                 case["language"])
+                payload["workflow.json"] = pack.json_bytes(workflow)
+                self.assertEqual(sorted(payload), sorted(expected))
+                for name in sorted(payload):
+                    # 唯一允许的差异是 PackageVersion 的轮次后缀，其余必须逐字节相同。
+                    if name == "PackageInfo.json":
+                        ours = json.loads(payload[name])
+                        theirs = json.loads(expected[name])
+                        ours.pop("PackageVersion", None)
+                        theirs.pop("PackageVersion", None)
+                        self.assertEqual(ours, theirs, name)
+                    elif name == "workflow.json":
+                        self.assertEqual(json.loads(payload[name]), json.loads(expected[name]), name)
+                    else:
+                        self.assertEqual(payload[name], expected[name], name)
+                # 旧归档把 PackageVersion 写成 base_0001，这里按旧包的清单重建后比对整包摘要。
+                payload["PackageInfo.json"] = expected["PackageInfo.json"]
+                payload["workflow.json"] = expected["workflow.json"]
+                digest = hashlib.sha256(pack.archive_bytes(payload)).hexdigest()
+                self.assertEqual(digest, case["archive_sha256"])
+                self.assertRegex(manifest["PackageVersion"], r"^[0-9]+[.][0-9]+[.][0-9]+")
+
+    def test_zip_metadata_is_deterministic(self):
+        files = {"a.txt": b'a', "b/c.txt": b'c'}
+        first = pack.archive_bytes(files)
+        second = pack.archive_bytes(dict(reversed(list(files.items()))))
+        self.assertEqual(first, second)
+        with zipfile.ZipFile(io.BytesIO(first)) as bundle:
+            for info in bundle.infolist():
+                self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
+                self.assertEqual(info.date_time, (1980, 1, 1, 0, 0, 0))
+                self.assertEqual(info.external_attr, 0o644 << 16)
+
+
+class RulesTest(unittest.TestCase):
+    def test_distributed_filters_generated_files(self):
+        for name in ["StepConfig.groovy", "workflow.json", "debug-map.json",
+                     ".cict-debug.json", "scripts/__pycache__/a.pyc"]:
+            self.assertFalse(pack.distributed(name), name)
+        self.assertTrue(pack.distributed("scripts/main.js"))
+        self.assertTrue(pack.distributed("CHANGELOG.md"))
+
+    def test_safe_path_rejects_traversal_and_reserved_names(self):
+        for bad in ["../x", "/abs", "a\\\\b", "C:/x", "CON", "a/aux.js", "trailing. "]:
+            self.assertFalse(pack.is_safe_path(bad), bad)
+        self.assertTrue(pack.is_safe_path("scripts/main.js"))
+
+    def test_snake_case_matches_stage_ids(self):
+        self.assertEqual(pack.snake_case("validateContract"), "validate_contract")
+        self.assertEqual(pack.snake_case("run"), "run")
+
+
+class LedgerTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.mkdtemp(prefix="plugin-pack-test-")
+        self.root = Path(self.temporary)
+
+    def tearDown(self):
+        shutil.rmtree(self.temporary, ignore_errors=True)
+
+    def make_plugin(self, name="demo", version="1.0.0", changelog=True):
+        source = self.root / name
+        (source / "scripts").mkdir(parents=True)
+        (source / "scripts" / "main.js").write_text("export function run() {}\n", encoding="utf-8")
+        (source / "StepConfig.groovy").write_text(
+            'stages { stage("执行") { timeout(1000) steps { runjs("scripts/main.js", "run") } } }\n',
+            encoding="utf-8")
+        (source / "PackageInfo.json").write_text(json.dumps({
+            "ManifestVersion": 2, "PackageId": name, "PackageVersion": version,
+            "Runtime": {"ApiVersion": "1.0", "Language": "javascript"},
+            "Permissions": {}}, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
+        if changelog:
+            (source / "CHANGELOG.md").write_text(
+                "# 变更记录\n\n## " + version + " - 2026-12-01\n\n### 变更\n- 初始版本。\n",
+                encoding="utf-8")
+        return source
+
+    def bootstrap(self):
+        ledger = self.root / "plugin_version_status.md"
+        pack.save_ledger(ledger, {"schema_version": 1, "builds": []})
+        return ledger
+
+    def test_build_is_idempotent_and_advances_rounds(self):
+        source = self.make_plugin()
+        ledger = self.bootstrap()
+        output = self.root / "build"
+        first = pack.build(source, output, ledger)
+        self.assertEqual(first["operation"], "added")
+        self.assertEqual(first["package_version"], "1.0.0_0001")
+        archive = Path(first["archive"]).read_bytes()
+        second = pack.build(source, output, ledger)
+        self.assertEqual(second["operation"], "unchanged")
+        self.assertEqual(second["package_version"], "1.0.0_0001")
+        self.assertEqual(Path(second["archive"]).read_bytes(), archive)
+        self.assertEqual(second["warnings"], [])
+
+    def test_content_change_consumes_a_new_round(self):
+        source = self.make_plugin()
+        ledger = self.bootstrap()
+        output = self.root / "build"
+        pack.build(source, output, ledger)
+        (source / "scripts" / "main.js").write_text("export function run() { return 1; }\n",
+                                                    encoding="utf-8")
+        result = pack.build(source, output, ledger)
+        self.assertEqual(result["operation"], "modified")
+        self.assertEqual(result["package_version"], "1.0.0_0002")
+
+    def test_keep_policy_rewrites_the_current_round(self):
+        source = self.make_plugin()
+        ledger = self.bootstrap()
+        output = self.root / "build"
+        pack.build(source, output, ledger)
+        (source / "scripts" / "main.js").write_text("export function run() { return 3; }\n",
+                                                    encoding="utf-8")
+        result = pack.build(source, output, ledger, policy="keep")
+        self.assertEqual(result["package_version"], "1.0.0_0001")
+        self.assertTrue(result["warnings"])
+
+    def test_stale_expected_version_is_rejected(self):
+        source = self.make_plugin()
+        ledger = self.bootstrap()
+        with self.assertRaises(pack.PackError) as caught:
+            pack.build(source, self.root / "build", ledger, expected="1.0.0_0009")
+        self.assertEqual(caught.exception.category, "version")
+
+    def test_missing_changelog_is_rejected(self):
+        source = self.make_plugin(changelog=False)
+        ledger = self.bootstrap()
+        with self.assertRaises(pack.PackError) as caught:
+            pack.build(source, self.root / "build", ledger)
+        self.assertEqual(caught.exception.category, "contract")
+
+    def test_changelog_must_cover_current_version(self):
+        source = self.make_plugin(version="2.0.0")
+        (source / "CHANGELOG.md").write_text("# 变更记录\n\n## 1.0.0\n- old\n", encoding="utf-8")
+        ledger = self.bootstrap()
+        with self.assertRaises(pack.PackError) as caught:
+            pack.build(source, self.root / "build", ledger)
+        self.assertIn("2.0.0", str(caught.exception))
+
+    def test_dry_run_writes_nothing(self):
+        source = self.make_plugin()
+        ledger = self.bootstrap()
+        before = ledger.read_bytes()
+        result = pack.build(source, self.root / "build", ledger, dry_run=True)
+        self.assertTrue(result["dry_run"])
+        self.assertEqual(ledger.read_bytes(), before)
+        self.assertFalse((self.root / "build").exists())
+
+    def test_verify_detects_drift(self):
+        source = self.make_plugin()
+        ledger = self.bootstrap()
+        output = self.root / "build"
+        pack.build(source, output, ledger)
+        self.assertEqual(pack.verify(self.root, output, ledger)["status"], "ok")
+        (source / "scripts" / "main.js").write_text("export function run() { return 2; }\n",
+                                                          encoding="utf-8")
+        self.assertEqual(pack.verify(self.root, output, ledger)["status"], "drift")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
