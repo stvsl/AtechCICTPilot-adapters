@@ -53,6 +53,8 @@ DSL_BYTES_LIMIT = 1024 * 1024
 
 # 只在本地产出、不分发到包内的名字（按末级文件名判定，与 Rust 实现一致）。
 SOURCE_ONLY = {".cict-debug.json", DSL_ENTRY, "debug-map.json", WORKFLOW_ENTRY}
+# 构建产物与本地调试配置：不参与内容摘要，重跑不应推进轮次。
+GENERATED_ONLY = {".cict-debug.json", "debug-map.json", WORKFLOW_ENTRY}
 
 SAFE_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 BASE_VERSION = re.compile(r"^[0-9]+[.][0-9]+[.][0-9]+(?:-[0-9A-Za-z.-]+)?$")
@@ -458,7 +460,11 @@ def snapshot(source: Path) -> dict[str, bytes]:
             continue
         relative = path.relative_to(root).as_posix()
         parts = relative.split("/")
-        if parts[0] == ".git" or "__pycache__" in parts or relative.lower().endswith(".pyc"):
+        # 本地调试配置与已生成的产物既不进包，也不参与内容摘要：它们变化不消耗轮次。
+        # DSL 源文件不在此列——它是构建输入，但要由 distributed() 挡在分发包之外。
+        if (parts[0] == ".git" or "__pycache__" in parts
+                or relative.lower().endswith(".pyc")
+                or parts[-1] in GENERATED_ONLY):
             continue
         files[relative] = path.read_bytes()
     return files
