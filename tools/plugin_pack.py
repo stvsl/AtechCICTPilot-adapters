@@ -465,16 +465,23 @@ def snapshot(source: Path) -> dict[str, bytes]:
 
 
 def content_fingerprint(files: dict[str, bytes]) -> str:
-    """内容摘要：只覆盖分发的插件文件，不含编译器自身实现。
+    """内容摘要：既有插件文件，也有编译器与契约快照。
 
-    与旧实现的关键差别：编译器实现不再参与哈希，改工具不会给所有插件制造变化；
-    真正的内容变化由 CHANGELOG.md 显式记录。
+    与 Qt 版 tools/plugin_package_version.py 一致：编译器或 schema 变化同样要推进轮次，
+    否则同一个轮次会对应两份不同的构建结果。这里用本脚本自己的源码代替 Qt 那三个
+    Python 工具，并以"adapter/"、"tools/" 前缀区分两类输入。
     """
     digest = hashlib.sha256()
-    for name in sorted(files):
-        digest.update(name.encode("utf-8"))
-        digest.update(b"\0")
-        digest.update(hashlib.sha256(files[name]).digest())
+    entries: list[tuple[str, bytes]] = [("adapter/" + name, data)
+                                        for name, data in files.items()]
+    tools = Path(__file__).resolve().parent
+    for name in ("plugin_pack.py",):
+        path = tools / name
+        if path.is_file():
+            entries.append(("tools/" + name, path.read_bytes()))
+    for name, data in sorted(entries):
+        digest.update(name.encode("utf-8") + b"\0")
+        digest.update(hashlib.sha256(data).digest())
     return digest.hexdigest()
 
 
