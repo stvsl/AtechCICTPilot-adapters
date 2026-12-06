@@ -29,6 +29,7 @@ cmake --build --preset=dev-fast --target plugin_atech_bootload_adapter
 
 ## 文档与维护
 
+- [插件 UI 示例](ui_src/README.md)：本地预览工程包选择、CAN / DoIP 参数校验及示例任务 ZIP 导出；不调用 CLI。
 - [使用、YAML 参数、进度和产物](docs/usage.md)。
 - [CAN 模板](docs/examples/can-download.yaml)与 [DoIP 模板](docs/examples/doip-download.yaml)。
 - [CLI 调研与验证记录](docs/cli-research.md)：历史证据及真实设备验证边界。

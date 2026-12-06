@@ -590,12 +590,32 @@ def validate_manifest_metadata(files: dict[str, bytes], manifest: dict) -> None:
     """打包前统一复核图标与节点默认值，避免产出宿主会拒绝的包。"""
     validate_node_defaults(manifest)
     validate_package_icon(files, manifest)
+    ui_config = manifest.get("PluginUIConfig")
+    if ui_config is not None:
+        if not isinstance(ui_config, dict) or set(ui_config) != {"Entry", "Width", "Height", "Permissions"}:
+            raise contract("PluginUIConfig must contain only Entry, Width, Height and Permissions")
+        entry = ui_config["Entry"]
+        if (not is_safe_path(entry) or not entry.endswith(".html")
+                or "ui_src" in entry.split("/")):
+            raise contract("PluginUIConfig.Entry must be a safe packaged .html path")
+        width, height, permissions = (ui_config["Width"], ui_config["Height"], ui_config["Permissions"])
+        if (not isinstance(width, int) or isinstance(width, bool) or not 320 <= width <= 3840
+                or not isinstance(height, int) or isinstance(height, bool) or not 240 <= height <= 2160):
+            raise contract("PluginUIConfig dimensions are outside the supported range")
+        allowed_permissions = {"select_files", "read_selection", "save_archive"}
+        if (not isinstance(permissions, list) or len(permissions) > 16
+                or any(not isinstance(value, str) or value not in allowed_permissions for value in permissions)
+                or len(set(permissions)) != len(permissions)):
+            raise contract("PluginUIConfig.Permissions contains an invalid or duplicate permission")
+        if entry not in files:
+            raise contract(f"PluginUIConfig.Entry is not a package file: {entry}")
 
 
 def distributed(name: str) -> bool:
     """判断条目是否进入分发包；生成物与调试专用文件只在源目录保留。"""
     parts = name.split("/")
     return (parts[0] != ".git"
+            and "ui_src" not in parts
             and "__pycache__" not in parts
             and not name.lower().endswith(".pyc")
             and parts[-1] not in SOURCE_ONLY)
@@ -616,7 +636,7 @@ def snapshot(source: Path) -> dict[str, bytes]:
         parts = relative.split("/")
         # 本地调试配置与已生成的产物既不进包，也不参与内容摘要：它们变化不消耗轮次。
         # DSL 源文件不在此列——它是构建输入，但要由 distributed() 挡在分发包之外。
-        if (parts[0] == ".git" or "__pycache__" in parts
+        if (parts[0] == ".git" or "ui_src" in parts or "__pycache__" in parts
                 or relative.lower().endswith(".pyc")
                 or parts[-1] in GENERATED_ONLY):
             continue

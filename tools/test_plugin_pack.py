@@ -156,6 +156,37 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(Path(second["archive"]).read_bytes(), archive)
         self.assertEqual(second["warnings"], [])
 
+    def test_ui_entry_and_assets_are_in_archive_but_ui_src_is_not(self):
+        source = self.make_plugin()
+        (source / "ui").mkdir()
+        (source / "ui" / "index.html").write_text("<html>actual ui</html>", encoding="utf-8")
+        (source / "ui" / "app.js").write_text("console.log(1)", encoding="utf-8")
+        (source / "ui_src").mkdir()
+        (source / "ui_src" / "dev.ts").write_text("development source", encoding="utf-8")
+        manifest_path = source / "PackageInfo.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["PluginUIConfig"] = {"Entry": "ui/index.html", "Width": 1080,
+                                    "Height": 720, "Permissions": []}
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        result = pack.build(source, self.root / "build", self.bootstrap())
+        with zipfile.ZipFile(result["archive"]) as archive:
+            names = archive.namelist()
+            self.assertIn("ui/index.html", names)
+            self.assertIn("ui/app.js", names)
+            self.assertFalse(any(name.startswith("ui_src/") for name in names))
+            self.assertEqual(archive.read("ui/index.html"), b"<html>actual ui</html>")
+
+    def test_ui_entry_must_exist_in_package_snapshot(self):
+        source = self.make_plugin()
+        manifest_path = source / "PackageInfo.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["PluginUIConfig"] = {"Entry": "ui/index.html", "Width": 1080,
+                                    "Height": 720, "Permissions": []}
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaises(pack.PackError) as caught:
+            pack.build(source, self.root / "build", self.bootstrap())
+        self.assertIn("not a package file", caught.exception.message)
+
     def test_content_change_consumes_a_new_round(self):
         source = self.make_plugin()
         ledger = self.bootstrap()

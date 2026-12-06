@@ -1,0 +1,8 @@
+:host {
+    display: block;
+    padding: 1rem 1.2rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+::slotted([slot="title"]) { margin: 0 0 .7rem; font-size: 1.08rem; }

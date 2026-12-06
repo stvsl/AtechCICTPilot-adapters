@@ -1,0 +1,19 @@
+main { width: min(100%, 58rem); margin: 0 auto; padding: 1.5rem clamp(1rem, 4vw, 2.5rem); }
+.page-heading p, h1 { margin: 0; }
+h1 { font-size: 1.9rem; }
+.eyebrow { color: var(--accent); font-weight: 750; letter-spacing: .12em; }
+.hint, .page-heading p:not(.eyebrow) { color: var(--muted); }
+.hint { margin: .4rem 0 0; font-size: .9rem; }
+#status { min-height: 1.5em; overflow-wrap: anywhere; }
+#status[data-error="true"] { color: var(--danger); }
+fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+#editor, .fields { display: grid; gap: .9rem; }
+.fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+fieldset.fields { border-top: 1px solid var(--border); margin-top: 1rem; }
+legend { padding-right: .55rem; margin-bottom: .35rem; font-weight: 650; }
+label { display: grid; gap: .3rem; }
+label.check { display: flex; align-items: center; gap: .45rem; align-self: end; min-height: 2.5rem; }
+#package { width: 100%; margin-top: .3rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+#preview { margin-top: 1rem; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }

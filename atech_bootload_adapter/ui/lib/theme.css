@@ -1,0 +1,48 @@
+:root {
+    color-scheme: light dark;
+    font: 15px/1.5 system-ui, sans-serif;
+    --canvas: #f3f6fb;
+    --surface: #fff;
+    --foreground: #19283c;
+    --muted: #46596f;
+    --border: #becbdb;
+    --accent: #2058ae;
+    --accent-text: #fff;
+    --danger: #a32135;
+    --radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --canvas: #141c28;
+        --surface: #1d2a3a;
+        --foreground: #eef4fc;
+        --muted: #bbcde0;
+        --border: #607087;
+        --accent: #9dc5ff;
+        --accent-text: #132945;
+        --danger: #ff9aab;
+    }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+body { margin: 0; color: var(--foreground); background: var(--canvas); }
+button, input, select { font: inherit; }
+input, select, button {
+    min-width: 0;
+    min-height: 2.5rem;
+    padding: .4rem .65rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--foreground);
+}
+input[type="checkbox"] { min-height: auto; accent-color: var(--accent); }
+button {
+    border-color: var(--accent);
+    color: var(--accent-text);
+    background: var(--accent);
+    font-weight: 650;
+    cursor: pointer;
+}
+button:disabled, input:disabled, select:disabled { opacity: .65; cursor: default; }

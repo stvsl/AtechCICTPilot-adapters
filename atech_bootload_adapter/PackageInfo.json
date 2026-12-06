@@ -17,9 +17,20 @@
         {
             "EngineeringPackageId": "ATECH_FLASH_PARAMETERS_PACKAGE",
             "EngineeringPackageNameCN": "埃泰克UDS刷写参数包",
-            "EngineeringPackageNameEN": "ATECH UDS Flash Parameters"
+            "EngineeringPackageNameEN": "ATECH UDS Flash Parameters",
+            "EnablePluginUI": true
         }
     ],
+    "PluginUIConfig": {
+        "Entry": "ui/index.html",
+        "Width": 1080,
+        "Height": 720,
+        "Permissions": [
+            "select_files",
+            "read_selection",
+            "save_archive"
+        ]
+    },
     "Runtime": {
         "ApiVersion": "1.0",
         "Language": "javascript"
@@ -81,7 +92,7 @@
             "id": "CONFIG_PACKAGE",
             "nameCN": "配置参数包",
             "nameEN": "ConfigParametersPackage",
-            "type": "file",
+            "type": "config_view",
             "required": true,
             "fileExtension": ".zip",
             "platform": {
