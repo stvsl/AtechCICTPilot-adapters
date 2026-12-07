@@ -176,13 +176,18 @@ export async function validateInput(testCaseDurationUri) {
     if (execution.cases.length === 0) {
         throw new Error("工程包与 TEST_CASE_IDS 没有可执行用例");
     }
+    for (const warning of execution.warnings) {
+        task.warning(warning);
+    }
     const projectSummary = {
         version: project.version,
         source: project.source,
+        enumerationComplete: project.complete !== false,
         configurationCount: project.configurations.length,
         configurations: project.configurations.map((configuration) => configuration.path),
         projectCaseCount: project.caseNames.length,
-        selectedCaseCount: execution.cases.length
+        selectedCaseCount: execution.cases.length,
+        unenumeratedCaseCount: execution.unenumerated.length
     };
 
     setTestParameters({
@@ -193,7 +198,10 @@ export async function validateInput(testCaseDurationUri) {
     publishExecutionTrees(taskCase, execution);
     task.info("已解析工程包：配置 " + projectSummary.configurationCount
               + " 个，用例 " + projectSummary.projectCaseCount
-              + " 条；本次执行 " + projectSummary.selectedCaseCount + " 条");
+              + " 条；本次执行 " + projectSummary.selectedCaseCount + " 条"
+              + (projectSummary.unenumeratedCaseCount > 0
+                 ? "（其中 " + projectSummary.unenumeratedCaseCount
+                   + " 条仅存在于平台用例树）" : ""));
     task.progress(10);
     await task.delay(100);
 }

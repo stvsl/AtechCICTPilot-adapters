@@ -44,23 +44,39 @@ CANOE_PROJECT 是 ZIP，解析顺序如下。
   版本组；没有兼容组时明确报错；
 - 版本组内 Configuration 顺序就是执行顺序，重复配置按大小写不敏感去重。
 
-### 3. 配置引用的 CANoe 测试环境（.tse/.vxt）
+### 3. 测试节点引用的测试模块（.vxt/.xml、.can/.cin/.c、.cbf）
 
-真实 CANoe 工程把用例清单放在测试环境 XML（.vxt）里，配置只引用测试设置：
+真实 CANoe 工程把测试模块挂在测试节点上，配置只引用测试设置：
 
 ~~~text
+E22H_Test.cfg  VCaplTestNode → <VFileName V9 QL> 1 "..\capl\nm_test.cbf"
 E22H_Test.cfg  <VFileName V9 QL> 1 "..\test_Environment\Test Environment.tse"
-Test Environment.tse  <VFileName V9 QL> 1 "Communication_Test.vxt"
+Test Environment.tse  VXmlTestNode → <VFileName V9 QL> 1 "Communication_Test.vxt"
 Communication_Test.vxt  <testgroup ident="TG0"><capltestcase name="TG0_TC1_SC01">
 ~~~
 
+- 只登记 `VCaplTestNode`/`VXmlTestNode` 子树里的 `<VFileName>` 引用（与平台解析器
+  一致），.cfg 正文里的 .tse 引用会继续展开到测试设置里的测试节点；
+- 模块按后缀解析：`.vxt/.xml` 取 testgroup/capltestcase；`.can/.cin/.c` 取 CAPL 源码的
+  `testcase` 定义；`.cbf` 取编译产物里的 `name()\0\0name\0` 符号；
+  `.canencr/.cinencr` 回退同目录同名 `.cbf`。CAPL 用例按 `TG{n}_` 前缀分组，
+  无前缀归入 `-`；
 - .cfg/.tse 是 CANoe 对象转储文本，可能是本地代码页而非 UTF-8；解析按字节读取后
   解码（BOM 优先，其次合法 UTF-8，最后按 latin-1 保底），只依赖 ASCII 结构；
 - 引用中的绝对路径（`D:\...`）指向开发机工程目录，一律忽略；只有工程包内存在的
-  .tse/.vxt 才会被采用；
+  模块才会被采用；
 - .vxt 的 testgroup 成为测试组、capltestcase 成为用例；多个 .vxt 时组名前加文件名；
-- 配置链不到任何 .vxt 时退回工程内全部 .vxt（报告来源记为 project-vxt），便于工程
+- 配置链不到任何可用模块时退回工程内全部 .vxt（报告来源记为 project-vxt），便于工程
   包结构不完整时仍可用例可选。
+
+#### 3.1 枚举完整性与降级
+
+- 单个模块读不到、文本超过 8 MiB，或 `.cbf` 超过 16 MiB 扫描上限（宿主单次读取
+  上限 64 MiB）时，该配置标记为「枚举不完整」，报告摘要里
+  `projectSummary.enumerationComplete` 为 false；
+- 枚举不完整时，平台用例树里已选中、但本地枚举不到的用例按 `task.warning` 告警执行，
+  并单独归入「未枚举用例」组；枚举完整时仍保持严格失败；
+- 加密源码缺同名 `.cbf`、包内相对路径的模块缺失，都会把该配置标记为不完整。
 
 ### 4. 没有测试环境时解析 JSON .cfg
 

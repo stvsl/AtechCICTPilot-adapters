@@ -22,6 +22,16 @@ import {
     parseTestEnvironment,
     resolveProjectReference
 } from "./canoe_test_environment.js";
+import {
+    caplSourceCases,
+    compiledModuleCases,
+    compiledSibling,
+    groupModuleCases,
+    isVxtModule,
+    moduleSuffix,
+    testNodeModuleReferences,
+    testSetupReferences
+} from "./canoe_test_modules.js";
 
 const CANOE_MANIFEST_NAME = "canoe.json";
 const MAX_CONFIGURATIONS = 64;
@@ -31,6 +41,16 @@ const MAX_CASE_NAME_LENGTH = 4096;
 const MAX_GROUP_NAME_LENGTH = 256;
 const MAX_PATH_LENGTH = 512;
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
+/* 测试模块文本单文件上限；超限按“枚举不完整”处理，不用单个模块阻断任务。 */
+const MAX_MODULE_TEXT_BYTES = 8 * 1024 * 1024;
+/*
+ * .cbf 编译产物按整文件扫描：宿主单次读取上限 64 MiB，这里取更保守的值，
+ * 超过即记为“枚举不完整”，不做部分解析。
+ */
+const MAX_COMPILED_SCAN_BYTES = 16 * 1024 * 1024;
+const MAXIMUM_TEST_MODULES = 256;
+/* 平台用例树中存在、但本插件枚举不到的用例，在执行树里单独成组。 */
+const UNENUMERATED_UNIT_NAME = "未枚举用例";
 
 function fail(message) {
     throw new Error(message);
@@ -546,14 +566,241 @@ function testEnvironmentUnits(configurationFile, content, files) {
 }
 
 /*
- * 从 .cfg 生成每个配置的用例：优先 JSON .cfg，其次配置引用的测试环境。
+ * 读取测试模块字节：状态未知、超过上限或读取失败返回 null。
+ * 调用方把 null 记为“枚举不完整”，不因为单个模块阻断整个工程包。
+ */
+function readModuleBytes(file, maximum) {
+    let size = null;
+    try {
+        const info = fs.stat(file.uri);
+        if (info !== null && info !== undefined && typeof info.size === "number") {
+            size = info.size;
+        }
+    } catch (error) {
+        return null;
+    }
+    if (size === null || size > maximum) {
+        return null;
+    }
+    try {
+        const bytes = fs.readBytes(file.uri, maximum);
+        if (bytes === null || bytes === undefined || typeof bytes.length !== "number") {
+            return null;
+        }
+        return bytes;
+    } catch (error) {
+        return null;
+    }
+}
+
+/* 读取测试模块文本；解码口径与 .cfg/.tse 一致（BOM → UTF-8 → latin-1）。 */
+function readModuleText(file, maximum) {
+    const bytes = readModuleBytes(file, maximum);
+    return bytes === null ? null : decodeProjectBytes(bytes);
+}
+
+/*
+ * 引用指向包内相对路径但文件不存在时，判断包内是否存在同名加密源码：
+ * 有则说明存在无法离线解析的模块，枚举结果必须标记为不完整。
+ */
+function hasEncryptedSibling(reference, base, files) {
+    const relative = resolveProjectReference(base, reference);
+    if (relative === null) {
+        return false;
+    }
+    const lower = relative.toLowerCase();
+    if (!lower.endsWith(".can") && !lower.endsWith(".cin")) {
+        return false;
+    }
+    const stem = lower.substring(0, lower.lastIndexOf("."));
+    return files.some((file) => {
+        const candidate = file.relative.toLowerCase();
+        return candidate === stem + ".canencr" || candidate === stem + ".cinencr";
+    });
+}
+
+/*
+ * 按平台口径收集一个配置的用例：.cfg/.tse 测试节点引用的测试模块。
  *
- * 返回 { configurations, source }；source 记录实际生效的来源，供报告与排查使用。
+ * 与平台 CanoeEngineeringPackageParser 一致地处理 .vxt/.xml、.can/.cin/.c 与 .cbf，
+ * 并对 .canencr/.cinencr 回退同目录同名 .cbf；同一配置内同名用例只在首次出现处保留。
+ * 返回 { units, sources, complete }；complete=false 表示存在无法枚举的模块。
+ */
+function configurationUnits(configurationFile, content, files) {
+    const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
+    const locate = (fromRelative, reference) => {
+        const relative = resolveProjectReference(fromRelative, reference);
+        if (relative === null) {
+            return { missing: false, file: null };
+        }
+        const file = byPath.get(relative.toLowerCase());
+        return { missing: file === undefined, file: file === undefined ? null : file };
+    };
+    const units = [];
+    const byUnit = new Map();
+    const seenCases = new Set();
+    const compiledNames = new Map();
+    const sources = [];
+    const references = [];
+    let complete = true;
+    const collect = (base, values) => {
+        for (const value of values) {
+            if (references.length >= MAXIMUM_TEST_MODULES) {
+                complete = false;
+                return;
+            }
+            references.push({ base, reference: value });
+        }
+    };
+    if (content !== null) {
+        collect(configurationFile.relative, testNodeModuleReferences(content));
+        for (const reference of testSetupReferences(content)) {
+            const settings = locate(configurationFile.relative, reference);
+            if (settings.file === null) {
+                // 开发机绝对路径属正常引用；只有包内相对路径缺失才算枚举不完整。
+                if (settings.missing) {
+                    complete = false;
+                }
+                continue;
+            }
+            const settingsContent = readModuleText(settings.file, MAX_MODULE_TEXT_BYTES);
+            if (settingsContent === null) {
+                complete = false;
+                continue;
+            }
+            collect(settings.file.relative, testNodeModuleReferences(settingsContent));
+        }
+    }
+    const appendUnit = (name, cases) => {
+        let unit = byUnit.get(name);
+        for (const caseName of cases) {
+            if (caseName === "" || seenCases.has(caseName)) {
+                continue;
+            }
+            if (unit === undefined) {
+                unit = { name, cases: [] };
+                byUnit.set(name, unit);
+                units.push(unit);
+            }
+            seenCases.add(caseName);
+            unit.cases.push(caseName);
+        }
+    };
+    const appendGroups = (groups) => {
+        for (const group of groups) {
+            appendUnit(group.name, group.cases);
+        }
+    };
+    const compiledCases = (file) => {
+        const key = file.relative.toLowerCase();
+        if (!compiledNames.has(key)) {
+            const bytes = readModuleBytes(file, MAX_COMPILED_SCAN_BYTES);
+            compiledNames.set(key, bytes === null ? null : compiledModuleCases(bytes));
+        }
+        return compiledNames.get(key);
+    };
+    const appendCompiled = (file) => {
+        const names = compiledCases(file);
+        if (names === null) {
+            return false;
+        }
+        appendGroups(groupModuleCases(names));
+        if (!sources.includes("compiled")) {
+            sources.push("compiled");
+        }
+        return true;
+    };
+    const resolved = [];
+    for (const item of references) {
+        const located = locate(item.base, item.reference);
+        if (located.file === null) {
+            if (located.missing && hasEncryptedSibling(item.reference, item.base, files)) {
+                complete = false;
+            }
+            continue;
+        }
+        resolved.push(located.file);
+    }
+    const modules = dedupeFiles(resolved);
+    const vxtPrefixes = modules.filter((file) => isVxtModule(file.relative)).length > 1;
+    for (const file of modules) {
+        const suffix = moduleSuffix(file.relative);
+        if (suffix === ".vxt" || suffix === ".xml") {
+            const environment = readModuleText(file, MAX_MODULE_TEXT_BYTES);
+            if (environment === null) {
+                complete = false;
+                continue;
+            }
+            const parsed = parseTestEnvironment(environment);
+            for (const group of parsed.groups) {
+                const cases = dedupeNames(group.cases.filter((name) => name !== ""));
+                if (cases.length === 0) {
+                    continue;
+                }
+                appendUnit(vxtPrefixes
+                    ? baseName(file.relative) + " / " + group.name : group.name, cases);
+            }
+            if (!sources.includes("test-environment")) {
+                sources.push("test-environment");
+            }
+            continue;
+        }
+        if (suffix === ".can" || suffix === ".cin" || suffix === ".c") {
+            const source = readModuleText(file, MAX_MODULE_TEXT_BYTES);
+            if (source === null) {
+                complete = false;
+                continue;
+            }
+            appendGroups(groupModuleCases(caplSourceCases(source)));
+            if (!sources.includes("capl")) {
+                sources.push("capl");
+            }
+            continue;
+        }
+        if (suffix === ".cbf") {
+            if (!appendCompiled(file)) {
+                complete = false;
+            }
+            continue;
+        }
+        if (suffix === ".canencr" || suffix === ".cinencr") {
+            const sibling = locate("", compiledSibling(file.relative));
+            if (sibling.file === null) {
+                complete = false;
+                continue;
+            }
+            if (!appendCompiled(sibling.file)) {
+                complete = false;
+            }
+        }
+    }
+    if (units.length === 0) {
+        // 没有可用的测试节点模块：退回测试环境链路（配置 → 测试设置 → .vxt，
+        // 以及工程内全部 .vxt）。该链路不是平台口径，枚举结果记为不完整。
+        const fallback = testEnvironmentUnits(configurationFile, content, files);
+        for (const unit of fallback.units) {
+            appendUnit(unit.name, unit.cases);
+        }
+        complete = false;
+        if (!sources.includes(fallback.source)) {
+            sources.push(fallback.source);
+        }
+    }
+    return { units, sources, complete };
+}
+
+/*
+ * 从 .cfg 生成每个配置的用例：优先 JSON .cfg，其次 .cfg/.tse 测试节点引用的模块
+ * （.vxt/.xml、.can/.cin/.c、.cbf），最后退回测试环境链路。
+ *
+ * 返回 { configurations, source, complete }；source 记录实际生效的来源，
+ * complete=false 表示存在无法枚举的模块，供执行阶段区分“枚举不到”与“确实没有”。
  */
 function configurationsFromCfgFiles(chosen, files) {
     const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
     const configurations = [];
     const sources = [];
+    let complete = true;
     for (const path of chosen) {
         const file = byPath.get(path.toLowerCase());
         if (file === undefined) {
@@ -561,14 +808,21 @@ function configurationsFromCfgFiles(chosen, files) {
         }
         const content = readProjectStructureText(file);
         let units = content === null ? null : parseCfgCases(content, file);
+        let configurationComplete = content !== null;
         if (units === null) {
-            const environment = testEnvironmentUnits(file, content, files);
-            units = environment.units;
-            if (!sources.includes(environment.source)) {
-                sources.push(environment.source);
+            const modules = configurationUnits(file, content, files);
+            units = modules.units;
+            configurationComplete = modules.complete;
+            for (const source of modules.sources) {
+                if (!sources.includes(source)) {
+                    sources.push(source);
+                }
             }
         } else if (!sources.includes("cfg-json")) {
             sources.push("cfg-json");
+        }
+        if (!configurationComplete) {
+            complete = false;
         }
         const cases = [];
         for (const unit of units) {
@@ -576,9 +830,13 @@ function configurationsFromCfgFiles(chosen, files) {
                 cases.push({ name, unit: unit.name });
             }
         }
-        configurations.push({ path: file.relative, cases });
+        configurations.push({
+            path: file.relative,
+            cases,
+            complete: configurationComplete
+        });
     }
-    return { configurations, source: sources.join("+") };
+    return { configurations, source: sources.join("+"), complete };
 }
 
 function limitProject(configurations) {
@@ -661,7 +919,7 @@ export function loadProjectCases(projectUri, options) {
             fail("工程计划引用了不存在的 .cfg: " + path);
         }
     }
-    // 用例来源只有两个：JSON .cfg 的 TestUnits/TestCases，或配置引用的测试环境 .vxt。
+    // 用例来源：JSON .cfg 的 TestUnits/TestCases，或 .cfg/.tse 测试节点引用的测试模块。
     const fromCfg = configurationsFromCfgFiles(chosen, files);
     let configurations = fromCfg.configurations;
     const source = fromCfg.source;
@@ -671,7 +929,11 @@ export function loadProjectCases(projectUri, options) {
         if (actual === undefined) {
             fail("工程包缺少 .cfg 文件: " + configuration.path);
         }
-        return { path: actual, cases: configuration.cases };
+        return {
+            path: actual,
+            cases: configuration.cases,
+            complete: configuration.complete
+        };
     });
     const caseNames = limitProject(configurations);
     return {
@@ -679,6 +941,7 @@ export function loadProjectCases(projectUri, options) {
         caseNames,
         version,
         source,
+        complete: fromCfg.complete,
         extractionRoot
     };
 }
@@ -734,58 +997,102 @@ export function projectCaseTree(project) {
     return { version: 1, cases };
 }
 
+/* 取得（必要时创建）配置内的测试单元；编号顺序与发布树一致。 */
+function unitOf(entry, name) {
+    let unit = entry.byUnit.get(name);
+    if (unit === undefined) {
+        unit = { name, cases: [] };
+        entry.byUnit.set(name, unit);
+        entry.units.push(unit);
+        entry.unitNumbers.set(name, entry.units.length);
+    }
+    return unit;
+}
+
 /*
  * 把平台用例列表展开为执行位置。selectedNames 为空时执行全部位置；
  * 同名用例出现在多个配置/单元时，会展开为多个内部 caseId。
+ *
+ * 工程包枚举不完整时（.cbf 超出扫描上限、加密源码缺同名 .cbf 等），平台用例树
+ * 才是权威来源：本地枚举不到的用例不再判为错误，而是按告警执行并单独成组；
+ * 枚举完整时保持严格失败，避免把选错工程包的用例静默执行。
  */
 export function buildExecutionCases(project, selectedNames) {
     const selected = new Set((selectedNames || [])
         .map((name) => text(name)).filter((name) => name !== ""));
     const available = new Set(project.caseNames);
     const missing = Array.from(selected).filter((name) => !available.has(name));
+    const unenumerated = [];
+    const warnings = [];
     if (missing.length > 0) {
-        fail("TEST_CASE_IDS 中的用例不在工程包内: " + missing.join(", "));
+        if (project.complete !== false) {
+            fail("TEST_CASE_IDS 中的用例不在工程包内: " + missing.join(", "));
+        }
+        unenumerated.push(...missing);
+        warnings.push("工程包用例枚举不完整（存在无法解析的 CAPL 编译产物或加密源码），"
+                      + "以下用例按平台用例树执行: " + missing.join(", "));
     }
-    const configurations = [];
+    const planned = project.configurations.map((configuration, configurationIndex) => ({
+        configId: "CONFIG_" + String(configurationIndex + 1).padStart(2, "0"),
+        configuration,
+        units: [],
+        byUnit: new Map(),
+        unitNumbers: new Map()
+    }));
     const executionCases = [];
-    project.configurations.forEach((configuration, configurationIndex) => {
-        const configId = "CONFIG_" + String(configurationIndex + 1).padStart(2, "0");
-        const units = [];
-        const byUnit = new Map();
-        const unitNumbers = new Map();
-        for (const item of configuration.cases) {
+    for (const entry of planned) {
+        for (const item of entry.configuration.cases) {
             if (selected.size > 0 && !selected.has(item.name)) {
                 continue;
             }
-            let unit = byUnit.get(item.unit);
-            if (unit === undefined) {
-                unit = { name: item.unit, cases: [] };
-                byUnit.set(item.unit, unit);
-                units.push(unit);
-                unitNumbers.set(item.unit, units.length);
-            }
+            const unit = unitOf(entry, item.unit);
             // caseId 必须包含单元序号：不同测试组下同名用例的身份不能互相覆盖。
-            const caseId = configId
-                + "_U" + String(unitNumbers.get(item.unit)).padStart(2, "0")
+            const caseId = entry.configId
+                + "_U" + String(entry.unitNumbers.get(item.unit)).padStart(2, "0")
                 + "_C" + String(unit.cases.length + 1).padStart(3, "0");
             unit.cases.push({ caseId, name: item.name });
             executionCases.push({
                 caseId,
                 name: item.name,
-                configId,
-                configName: configuration.path,
+                configId: entry.configId,
+                configName: entry.configuration.path,
                 unit: item.unit
             });
         }
-        if (units.length > 0) {
+    }
+    if (unenumerated.length > 0) {
+        const index = planned.findIndex(
+            (entry) => entry.configuration.complete === false);
+        const target = planned[index < 0 ? 0 : index];
+        if (target !== undefined) {
+            const unit = unitOf(target, UNENUMERATED_UNIT_NAME);
+            for (const name of unenumerated) {
+                const caseId = target.configId
+                    + "_U" + String(target.unitNumbers.get(UNENUMERATED_UNIT_NAME))
+                        .padStart(2, "0")
+                    + "_C" + String(unit.cases.length + 1).padStart(3, "0");
+                unit.cases.push({ caseId, name });
+                executionCases.push({
+                    caseId,
+                    name,
+                    configId: target.configId,
+                    configName: target.configuration.path,
+                    unit: UNENUMERATED_UNIT_NAME
+                });
+            }
+        }
+    }
+    const configurations = [];
+    for (const entry of planned) {
+        if (entry.units.length > 0) {
             configurations.push({
-                configId,
-                name: configuration.path,
-                units
+                configId: entry.configId,
+                name: entry.configuration.path,
+                units: entry.units
             });
         }
-    });
-    return { configurations, cases: executionCases };
+    }
+    return { configurations, cases: executionCases, unenumerated, warnings };
 }
 
 /* 按配置发布执行用例树；无单元的配置使用一个“测试用例”分组。 */
