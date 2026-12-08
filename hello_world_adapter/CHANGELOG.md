@@ -26,3 +26,6 @@
 - 解析结果已与 2026-12-07 之前的实现逐夹具比对一致（含 CRLF、嵌套、重复引用与 `base=` 前缀）。
 - 新增回归夹具 `tests/hello_world_canoe_test_modules.test.mjs`（`node --test` 运行），锁定
   「只收集测试节点子树引用」及收集顺序。
+- 文档口径修正：README/`docs/usage.md` 与 `project_cases.js` 不再把模块文本 2 MiB、
+  `.cbf` 扫描 4 MiB 的上限归因于解释器慢；它们是输入规模边界（限制单次解析的内存与时间），
+  解析实现按行建对象树 + 8 KiB 分块字节转换描述。
