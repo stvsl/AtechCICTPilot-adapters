@@ -86,6 +86,7 @@ python3 tools/plugin_pack.py build --source hello_world_adapter
 python3 tools/plugin_pack.py build --source hello_world_adapter --dry-run
 python3 tools/plugin_pack.py verify                    # 账本与已提交产物是否一致
 python3 -B tools/test_plugin_pack.py                   # 黄金包与规则回归
+node --test tests/hello_world_canoe_test_modules.test.mjs  # hello_world 解析夹具（需 Node 18+）
 ```
 
 产物只落在 `build/plugins/<PackageId>-<基础版本_四位轮次>.cictplugin`：每个插件在

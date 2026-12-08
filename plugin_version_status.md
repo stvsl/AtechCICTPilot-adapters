@@ -37,8 +37,8 @@
     {
       "package_id": "hello_world_adapter",
       "base_version": "1.0.0",
-      "build_number": 32,
-      "content_sha256": "a669a09b01ede6e01d98a8c70f1913d347b452326e13f821dc4930f65a832dd9"
+      "build_number": 33,
+      "content_sha256": "40a875d8524450b7b236aa836d9eb7aded63d0544fd2245f7bc2db9b0753d7a1"
     },
     {
       "package_id": "vcarea_test_adapter",
