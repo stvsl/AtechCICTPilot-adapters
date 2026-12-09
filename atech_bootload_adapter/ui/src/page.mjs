@@ -1,14 +1,14 @@
-import "../lib/panel.mjs";
+import {installFormValidation} from "../lib/components.mjs";
 import {createHostApi, mockRequested} from "./host-api.mjs";
 import {createProtocolTransport} from "./protocol-transport.mjs";
 
 const form = document.querySelector("#configuration");
+installFormValidation(form);
 const editor = document.querySelector("#editor");
 const picker = document.querySelector("#package");
 const packageNote = document.querySelector("#package-note");
 const status = document.querySelector("#status");
-const preview = document.querySelector("#preview");
-const result = document.querySelector("#result");
+const apply = document.querySelector("#apply");
 const download = document.querySelector("#download");
 const can = document.querySelector("#can-parameters");
 const doip = document.querySelector("#doip-parameters");
@@ -20,18 +20,17 @@ const packages = new Map();
 let archiveUrl;
 
 function showStatus(message, error = false) {
-    status.textContent = `${mock ? "开发模拟 · " : ""}${message}`;
+    status.textContent = message;
     status.dataset.error = String(error);
 }
 
-function clearPreview() {
+function clearDownload() {
     if (archiveUrl) {
         URL.revokeObjectURL(archiveUrl);
         archiveUrl = undefined;
     }
     download.removeAttribute("href");
     download.hidden = true;
-    preview.hidden = true;
 }
 
 function updateMode() {
@@ -43,23 +42,21 @@ function updateMode() {
 function choosePackage() {
     const selected = packages.get(picker.value);
     if (!selected) {
-        showStatus("宿主未提供匹配的工程包。");
+        showStatus("没有可用的配置参数包。", true);
         return;
     }
-    // 宿主可能没有现成参数：回落到插件自身默认值；参数不合法时提示但保持可编辑。
-    try {
+    // 宿主没有现成参数时，使用插件默认值。
     for (const [name, value] of Object.entries({...defaults, ...(selected.configuration || {})})) {
         const control = field(name);
         if (typeof value === "boolean") control.checked = value;
         else control.value = value;
     }
-    packageNote.textContent = `工程包文件：${selected.filename}`;
-    clearPreview();
+    field("mode").closest("boot-select").refresh();
+    packageNote.textContent = selected.filename;
+    packageNote.hidden = !selected.filename;
+    clearDownload();
     updateMode();
-    showStatus("已载入工程包参数，可继续编辑。");
-    } catch (error) {
-        showStatus("工程包参数不可用：" + error.message, true);
-    }
+    showStatus(mock ? "开发模拟" : "");
 }
 
 async function start() {
@@ -70,15 +67,20 @@ async function start() {
         packages.set(entry.id, entry);
         picker.add(new Option(entry.name, entry.id));
     }
+    picker.closest("boot-select").refresh();
     if (!packages.size) {
-        showStatus("宿主未提供匹配的工程包。");
+        showStatus("没有可用的配置参数包。", true);
         return;
     }
     choosePackage();
     editor.disabled = false;
+    apply.disabled = false;
     picker.addEventListener("change", choosePackage);
     field("mode").addEventListener("change", updateMode);
-    form.addEventListener("input", clearPreview);
+    form.addEventListener("input", () => {
+        clearDownload();
+        showStatus(mock ? "开发模拟" : "");
+    });
     form.addEventListener("submit", async (event) => {
         event.preventDefault();
         if (editor.disabled) return;
@@ -89,22 +91,25 @@ async function start() {
         }
         draft.fd = field("fd").checked;
         editor.disabled = true;
-        clearPreview();
+        apply.disabled = true;
+        apply.textContent = "应用中…";
+        clearDownload();
+        showStatus("");
         try {
             const {configuration, archive} = await host.stageConfiguration(packageId, draft);
             packages.get(packageId).configuration = configuration;
-            result.textContent = JSON.stringify(configuration, null, 2);
             if (mock && archive instanceof Uint8Array) {
                 archiveUrl = URL.createObjectURL(new Blob([archive], {type: "application/zip"}));
                 download.href = archiveUrl;
                 download.hidden = false;
             }
-            preview.hidden = false;
-            showStatus(mock ? "参数已在内存暂存；可下载示例 ZIP，未写入真实任务。" : "宿主已确认暂存参数。");
+            showStatus(mock ? "示例配置已生成。" : "配置已应用。");
         } catch (error) {
             showStatus(error.message, true);
         } finally {
             editor.disabled = false;
+            apply.disabled = false;
+            apply.textContent = "应用配置";
         }
     });
 }

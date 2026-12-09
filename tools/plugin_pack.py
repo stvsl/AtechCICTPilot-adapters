@@ -19,6 +19,7 @@ import os
 import shutil
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -766,7 +767,10 @@ def parse_build_version(value: str) -> tuple[str, int]:
 def load_ledger(path: Path) -> dict:
     if not path.is_file():
         raise PackError("version", f"version ledger is missing: {path}")
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise PackError("version", f"version ledger is not valid UTF-8: {path}: {error}") from error
     if not text.strip():
         # 与 Qt 版一致：空账本按空历史开始，首次构建写第 0001 轮。
         return {"schema_version": 1, "builds": []}
@@ -915,50 +919,85 @@ def outputs_current(report: dict, data: bytes) -> bool:
     return archive.is_file() and checksum(archive.read_bytes()) == checksum(data)
 
 
+def validate_with_host(executable: Path, data: bytes) -> None:
+    """将确定的归档字节交给 Rust 安装宿主，不重扫源码、不留中间包。"""
+    try:
+        result = subprocess.run([str(executable.absolute()), "plugin", "validate-archive"],
+                                input=data, capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise PackError("host_validator", f"unable to run host validator: {error}") from error
+    try:
+        receipt = json.loads(result.stdout)
+    except ValueError:
+        receipt = None
+    if isinstance(receipt, dict):
+        if result.returncode == 0 and receipt.get("ok") is True:
+            return
+        error = receipt.get("error")
+        if (result.returncode == 3 and receipt.get("ok") is False and isinstance(error, dict)
+                and isinstance(error.get("message"), str)):
+            raise HostValidationError(error)
+    message = result.stderr.decode("utf-8", errors="replace").strip()
+    raise PackError("host_validator",
+                    f"invalid host validator receipt (exit {result.returncode}): {message}")
+
+
+class HostValidationError(PackError):
+    def __init__(self, host_error: dict):
+        self.host_error = host_error
+        super().__init__("host_validation", host_error.get("host_message", host_error["message"]))
+
+
+def prepare_archive(source: Path, ledger: dict, policy: str, expected: str | None,
+                    host_validator: Path | None) -> tuple[dict, dict, bytes]:
+    current = resolve_version(source, ledger, policy, expected)
+    files = current["files"]
+    changelog_text(files, current["base_version"])
+    dsl_raw = files.get(DSL_ENTRY)
+    if dsl_raw is None:
+        raise contract(f"plugin source is missing {DSL_ENTRY}")
+    try:
+        dsl_text = dsl_raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise contract(f"{DSL_ENTRY} is not valid UTF-8: {error}") from error
+    workflow = compile_workflow(dsl_text, current["language"])
+    payload = {name: data for name, data in files.items() if distributed(name)}
+    payload[WORKFLOW_ENTRY] = json_bytes(workflow)
+    # 宿主看到与最终产物相同的完整版本和 ZIP 字节。
+    payload[MANIFEST_ENTRY] = json_bytes({**current["manifest"],
+                                         "PackageVersion": current["package_version"]})
+    data = archive_bytes(payload)
+    if host_validator is not None:
+        validate_with_host(host_validator, data)
+    report = {key: current[key] for key in ("package_id", "base_version", "build_number",
+                                           "package_version", "language", "content_sha256",
+                                           "changed")}
+    report["files"] = sorted(payload)
+    return current, report, data
+
+
 def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool = False,
           force: bool = False, policy: str = "advance", expected: str | None = None,
-          if_needed: bool = False) -> dict:
+          if_needed: bool = False, host_validator: Path | None = None) -> dict:
     """打包一次：与 Qt 版相同的目录布局与回执，账本在成功后才推进。"""
     source = source.resolve()
     output_root = output_root.resolve()
     ledger_path = ledger_path.resolve()
     if output_root.is_relative_to(source) or ledger_path.is_relative_to(source):
         raise contract("build output and version ledger must stay outside the plugin source")
-    with status_lock(ledger_path):
+    # 预览只读取账本的原子快照，不创建版本锁文件。
+    with contextlib.nullcontext() if dry_run else status_lock(ledger_path):
         ledger = load_ledger(ledger_path)
-        current = resolve_version(source, ledger, policy, expected)
+        current, report, data = prepare_archive(source, ledger, policy, expected, host_validator)
         package_id = current["package_id"]
         base_version = current["base_version"]
         package_version = current["package_version"]
-        files = current["files"]
-        changelog_text(files, base_version)
-        dsl_raw = files.get(DSL_ENTRY)
-        if dsl_raw is None:
-            raise contract(f"plugin source is missing {DSL_ENTRY}")
-        try:
-            dsl_text = dsl_raw.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise contract(f"{DSL_ENTRY} is not valid UTF-8: {error}") from error
-        workflow = compile_workflow(dsl_text, current["language"])
-        payload = {name: data for name, data in files.items() if distributed(name)}
-        payload[WORKFLOW_ENTRY] = json_bytes(workflow)
-        # 与 Qt 版一致：包内清单写完整版本，宿主按 基础版本_轮次 读取。
-        payload[MANIFEST_ENTRY] = json_bytes({**current["manifest"],
-                                              "PackageVersion": package_version})
-        data = archive_bytes(payload)
         # 产物布局由用户确定：build/ 下只允许出现编译好的插件包，
         # 不再保留展开目录、workflow.json、回执或构建期临时目录。
         # 中间物一律写入系统临时目录，随本次构建结束一起清理。
         plugins = output_root / "plugins"
         archive_path = plugins / f"{package_id}-{package_version}.cictplugin"
-        report = {"package_id": package_id, "base_version": base_version,
-                  "build_number": current["build_number"],
-                  "package_version": package_version,
-                  "language": current["language"],
-                  "content_sha256": current["content_sha256"],
-                  "changed": current["changed"],
-                  "archive": str(archive_path),
-                  "files": sorted(payload), "skipped": False, "warnings": []}
+        report.update({"archive": str(archive_path), "skipped": False, "warnings": []})
         if dry_run:
             report.update({"dry_run": True, "archive_bytes": len(data),
                            "archive_sha256": checksum(data)})
@@ -1111,7 +1150,8 @@ def render(result) -> str:
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 
-EXIT_CODES = {"syntax": 3, "contract": 3, "limit": 3, "version": 4, "io": 5}
+EXIT_CODES = {"syntax": 3, "contract": 3, "limit": 3, "host_validation": 3,
+              "version": 4, "io": 5, "host_validator": 5}
 
 
 def main(argv: list[str]) -> int:
@@ -1135,7 +1175,15 @@ def main(argv: list[str]) -> int:
                               help="advance 内容变化才加轮次；keep 覆盖当前轮次内容")
     build_parser.add_argument("--expected-version", default="",
                               help="与预览版本不符时报错，防止发布过期归档")
+    build_parser.add_argument("--host-validator", type=Path, help=argparse.SUPPRESS)
     build_parser.add_argument("--json", action="store_true")
+
+    validate_parser = sub.add_parser("validate", help="通过客户端宿主只读验证插件候选包")
+    validate_parser.add_argument("--source", type=Path, required=True)
+    validate_parser.add_argument("--ledger", type=Path)
+    validate_parser.add_argument("--host-validator", type=Path, required=True,
+                                 help="AtechCICTPilot 可执行文件")
+    validate_parser.add_argument("--json", action="store_true")
 
     plan_parser = sub.add_parser("plan", help="只读预览下一次完整版本与变更标记")
     plan_parser.add_argument("--source", type=Path)
@@ -1165,13 +1213,19 @@ def main(argv: list[str]) -> int:
         except PackError as error:
             print(str(error), file=sys.stderr)
             return EXIT_CODES.get(error.category, 1)
-    repo = args.repo.resolve()
+    repo = getattr(args, "repo", Path(__file__).resolve().parents[1]).resolve()
     ledger_path = (args.ledger or (repo / LEDGER_ENTRY)).resolve()
     # 与 CMake 的 ${CMAKE_BINARY_DIR} 保持一致：plugins/ 与 generated/ 都在这个根下。
     output_root = (getattr(args, "out", None) or repo / "build").resolve()
     try:
         if args.action == "verify":
             result = verify(repo, output_root, ledger_path)
+        elif args.action == "validate":
+            ledger = load_ledger(ledger_path) if args.ledger is not None else {"builds": []}
+            _, result, data = prepare_archive(args.source.resolve(), ledger, "advance", None,
+                                              args.host_validator)
+            result.update({"ok": True, "status": "valid", "archive_bytes": len(data),
+                           "archive_sha256": checksum(data)})
         else:
             if getattr(args, "all", False):
                 sources = collect_sources(repo)
@@ -1194,17 +1248,25 @@ def main(argv: list[str]) -> int:
                 else:
                     results.append(build(source, output_root, ledger_path,
                                          dry_run=args.dry_run, force=args.force,
-                                         policy=args.policy,
-                                         expected=args.expected_version or None,
-                                         if_needed=args.if_needed))
+                                          policy=args.policy,
+                                          expected=args.expected_version or None,
+                                          if_needed=args.if_needed,
+                                          host_validator=args.host_validator))
             ledger = load_ledger(ledger_path) if args.action == "build" else ledger
             result = results[0] if len(results) == 1 else results
-        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else render(result))
+        # 机器回执走 ASCII 转义，避免 Windows 管道的本地代码页损坏路径或错误文本。
+        print(json.dumps(result, indent=2) if args.json else render(result))
         return 0
-    except PackError as error:
+    except (PackError, OSError) as error:
+        if isinstance(error, OSError):
+            error = PackError("io", str(error))
         if args.json:
-            print(json.dumps({"status": "rejected", "category": error.category,
-                              "error": str(error)}, ensure_ascii=False))
+            receipt = {"status": "rejected", "category": error.category, "error": str(error)}
+            if error.line is not None:
+                receipt["line"] = error.line
+            if isinstance(error, HostValidationError):
+                receipt["host_error"] = error.host_error
+            print(json.dumps(receipt))
         else:
             print(str(error), file=sys.stderr)
         return EXIT_CODES.get(error.category, 1)

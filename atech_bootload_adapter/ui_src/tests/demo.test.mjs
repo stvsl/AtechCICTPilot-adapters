@@ -37,7 +37,7 @@ test("发包校验拒绝额外页面且不改动文件", async (t) => {
 
 test("清单入口存在，config_view 保留旧 CONFIG_PACKAGE 的 ZIP 输入及映射", async () => {
     const manifest = JSON.parse(await readFile(new URL("../../PackageInfo.json", import.meta.url), "utf8"));
-    assert.deepEqual(manifest.PluginUIConfig, {Entry: "ui/index.html", Width: 1080, Height: 720,
+    assert.deepEqual(manifest.PluginUIConfig, {Entry: "ui/index.html", Width: 840, Height: 480,
         Permissions: ["select_files", "read_selection", "save_archive"]});
     const engineering = manifest.PlatformEngineeringInfo.find((item) => item.EngineeringPackageId === ENGINEERING_PACKAGE_TYPE);
     assert.equal(engineering.EnablePluginUI, true);

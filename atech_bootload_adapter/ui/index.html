@@ -4,62 +4,60 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>BootLoad 工程配置</title>
-    <link rel="stylesheet" href="./lib/theme.css">
+    <link rel="stylesheet" href="./lib/components.css">
     <link rel="stylesheet" href="./src/page.css">
     <script type="module" src="./src/page.mjs"></script>
 </head>
 <body>
 <main>
-    <header class="page-heading">
-        <p class="eyebrow">ATECH BOOTLOAD</p>
-        <h1>刷写工程配置</h1>
-        <p>选择配置参数包，核对并暂存 CAN / DoIP 刷写参数。</p>
-    </header>
-    <p id="status" role="status" aria-live="polite">正在连接宿主…</p>
     <noscript>此配置页需要 JavaScript。</noscript>
     <form id="configuration">
         <fieldset id="editor" disabled>
             <boot-panel>
-                <h2 slot="title">工程参数包</h2>
-                <label for="package">埃泰克 UDS 刷写参数包</label>
-                <select id="package" name="packageId" required></select>
-                <p id="package-note" class="hint">请选择配置参数 ZIP。</p>
+                <div class="package-row">
+                    <label id="package-label" for="package">配置参数包</label>
+                    <boot-select>
+                        <select id="package" name="packageId" aria-describedby="package-note" required></select>
+                    </boot-select>
+                    <span id="package-note" class="package-file" hidden></span>
+                </div>
             </boot-panel>
             <boot-panel>
                 <h2 slot="title">刷写参数</h2>
                 <div class="fields">
                     <label>刷写项目<input name="project" required maxlength="128"></label>
-                    <label>传输方式<select name="mode">
-                        <option value="can-download">CAN</option>
-                        <option value="doip-download">DoIP</option>
-                    </select></label>
-                    <label>总超时（秒）<input name="timeout" type="number" required min="1" max="2700" step="1"></label>
-                    <label>进度停滞超时（秒）<input name="stall-timeout" type="number" required min="1" max="2700" step="1"></label>
+                    <div class="field">
+                        <label id="mode-label" for="mode">传输方式</label>
+                        <boot-select>
+                            <select id="mode" name="mode" required>
+                                <option value="can-download">CAN</option>
+                                <option value="doip-download">DoIP</option>
+                            </select>
+                        </boot-select>
+                    </div>
+                    <label>总超时（秒）<boot-spin><input name="timeout" type="number" required min="1" max="2700" step="1"></boot-spin></label>
+                    <label>进度停滞超时（秒）<boot-spin><input name="stall-timeout" type="number" required min="1" max="2700" step="1"></boot-spin></label>
                 </div>
-                <fieldset class="fields" id="can-parameters">
-                    <legend>CAN 参数</legend>
+                <fieldset class="fields" id="can-parameters" aria-label="CAN 参数">
                     <label>驱动<input name="driver" required></label>
-                    <label>通道<input name="channel" type="number" required min="0" max="2147483647" step="1"></label>
-                    <label>波特率（bit/s）<input name="baud" type="number" required min="1" max="2147483647" step="1"></label>
+                    <label>通道<boot-spin><input name="channel" type="number" required min="0" max="2147483647" step="1"></boot-spin></label>
+                    <label>波特率（bit/s）<boot-spin><input name="baud" type="number" required min="1" max="2147483647" step="1"></boot-spin></label>
                     <label class="check"><input name="fd" type="checkbox">启用 CAN FD</label>
                 </fieldset>
-                <fieldset class="fields" id="doip-parameters" disabled hidden>
-                    <legend>DoIP 参数</legend>
+                <fieldset class="fields" id="doip-parameters" aria-label="DoIP 参数" disabled hidden>
                     <label>实体 IPv4 地址<input name="entity" required inputmode="decimal"></label>
-                    <label>路由超时（毫秒）<input name="route-timeout" type="number" required min="1" max="2147483647" step="1"></label>
+                    <label>路由超时（毫秒）<boot-spin><input name="route-timeout" type="number" required min="1" max="2147483647" step="1"></boot-spin></label>
                 </fieldset>
             </boot-panel>
-            <footer class="actions">
-                <p class="hint">仅暂存配置，不启动刷写。</p>
-                <button type="submit">暂存参数</button>
-            </footer>
         </fieldset>
+        <footer class="actions">
+            <div class="feedback">
+                <p id="status" role="status" aria-live="polite">正在连接宿主…</p>
+                <a id="download" download="bootload-config.zip" hidden>下载示例 ZIP</a>
+            </div>
+            <button id="apply" type="submit" disabled>应用配置</button>
+        </footer>
     </form>
-    <boot-panel id="preview" hidden>
-        <h2 slot="title">已暂存的参数</h2>
-        <pre id="result"></pre>
-        <p><a id="download" download="bootload-config.zip" hidden>下载示例任务配置 ZIP</a></p>
-    </boot-panel>
 </main>
 </body>
 </html>

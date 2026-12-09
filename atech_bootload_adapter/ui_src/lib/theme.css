@@ -1,48 +1,113 @@
 :root {
-    color-scheme: light dark;
-    font: 15px/1.5 system-ui, sans-serif;
-    --canvas: #f3f6fb;
+    color-scheme: light;
+    font: 14px/1.4 system-ui, "Microsoft YaHei", sans-serif;
+    --canvas: #f5f7f9;
     --surface: #fff;
-    --foreground: #19283c;
-    --muted: #46596f;
-    --border: #becbdb;
-    --accent: #2058ae;
+    --foreground: #303133;
+    --muted: #606266;
+    --border: #dcdfe6;
+    --separator: #e4e7ed;
+    --hover-border: #909399;
+    --disabled-fill: #f5f7fa;
+    --disabled-text: #787b80;
+    --accent: #007aff;
+    --accent-hover: #006dde;
+    --accent-pressed: #005bbf;
     --accent-text: #fff;
-    --danger: #a32135;
-    --radius: 12px;
+    --link: #005bbf;
+    --danger: #b42318;
+    --radius: 6px;
+    --control-height: 32px;
+    --focus-ring: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 @media (prefers-color-scheme: dark) {
     :root {
-        --canvas: #141c28;
-        --surface: #1d2a3a;
-        --foreground: #eef4fc;
-        --muted: #bbcde0;
-        --border: #607087;
-        --accent: #9dc5ff;
-        --accent-text: #132945;
-        --danger: #ff9aab;
+        color-scheme: dark;
+        --canvas: #29292a;
+        --surface: #1c1c1e;
+        --foreground: #e5eaf3;
+        --muted: #a8abb2;
+        --border: #434345;
+        --separator: #3a3a3c;
+        --hover-border: #82848a;
+        --disabled-fill: #252527;
+        --disabled-text: #a8abb2;
+        --accent: #315bef;
+        --accent-hover: #3c67f4;
+        --accent-pressed: #2648bd;
+        --link: #86baff;
+        --danger: #ff9a94;
     }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 body { margin: 0; color: var(--foreground); background: var(--canvas); }
+a { color: var(--link); }
 button, input, select { font: inherit; }
-input, select, button {
+input:not([type="checkbox"]), select, button {
     min-width: 0;
-    min-height: 2.5rem;
-    padding: .4rem .65rem;
+    min-height: var(--control-height);
+    padding: 4px 9px;
     border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface);
+    border-radius: var(--radius);
+    background-color: var(--surface);
     color: var(--foreground);
 }
-input[type="checkbox"] { min-height: auto; accent-color: var(--accent); }
-button {
-    border-color: var(--accent);
+input:not([type="checkbox"]):hover:enabled, select:hover:enabled { border-color: var(--hover-border); }
+:is(input, select, button, a):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+:is(input, select):focus { border-color: var(--accent); }
+select { cursor: pointer; }
+input[type="checkbox"] {
+    appearance: none;
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    flex: none;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface);
     color: var(--accent-text);
-    background: var(--accent);
-    font-weight: 650;
     cursor: pointer;
 }
-button:disabled, input:disabled, select:disabled { opacity: .65; cursor: default; }
+input[type="checkbox"]:hover:enabled { border-color: var(--accent); }
+input[type="checkbox"]:is(:checked, :indeterminate):enabled {
+    background: var(--accent);
+    border-color: var(--accent);
+}
+input[type="checkbox"]:disabled { color: var(--disabled-text); }
+input[type="checkbox"]:checked::before {
+    content: "";
+    width: 4px;
+    height: 7px;
+    margin-top: -2px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+}
+input[type="checkbox"]:indeterminate::before {
+    content: "";
+    width: 8px;
+    height: 2px;
+    margin: 0;
+    border: 0;
+    background: currentColor;
+    transform: none;
+}
+button {
+    cursor: pointer;
+    padding-inline: 14px;
+    font-weight: 500;
+    border-color: var(--accent);
+    color: var(--accent-text);
+    background-color: var(--accent);
+}
+button:hover:enabled { background-color: var(--accent-hover); }
+button:active:enabled { background-color: var(--accent-pressed); }
+:is(button, input, select):disabled {
+    background-color: var(--disabled-fill);
+    color: var(--disabled-text);
+    border-color: var(--border);
+    cursor: default;
+}

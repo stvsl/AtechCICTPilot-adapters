@@ -1,0 +1,55 @@
+@import "./theme.css";
+@import "./select.css";
+
+boot-spin { position: relative; display: block; min-width: 0; }
+boot-spin input[type="number"] { width: 100%; }
+boot-spin:has(.spin-actions) input { padding-inline-end: 32px; }
+boot-spin:has(.spin-actions) input[type="number"] { appearance: textfield; }
+boot-spin:has(.spin-actions) input::-webkit-inner-spin-button,
+boot-spin:has(.spin-actions) input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.spin-actions {
+    position: absolute;
+    inset-block: 1px;
+    inset-inline-end: 1px;
+    display: grid;
+    grid-template-rows: 1fr 1fr;
+    width: 25px;
+    border-inline-start: 1px solid var(--border);
+}
+boot-spin .spin-actions button {
+    display: grid;
+    place-items: center;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    color: var(--muted);
+    background: var(--surface);
+}
+boot-spin .spin-actions button:hover:enabled { color: var(--link); background: var(--canvas); }
+boot-spin .spin-actions button:active:enabled { background: var(--disabled-fill); }
+boot-spin .spin-actions button:disabled { color: var(--disabled-text); background: var(--disabled-fill); }
+boot-spin button.spin-up { border-block-end: 1px solid var(--border); border-start-end-radius: calc(var(--radius) - 1px); }
+boot-spin button.spin-down { border-end-end-radius: calc(var(--radius) - 1px); }
+.spin-actions button::before {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-1px) rotate(45deg);
+}
+.spin-actions .spin-up::before { transform: translateY(1px) rotate(225deg); }
+boot-spin:has(input[readonly]) .spin-actions { display: none; }
+
+.boot-field-error {
+    display: block;
+    margin-top: 2px;
+    color: var(--danger);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+:is(input[aria-invalid="true"], boot-select .select-trigger[aria-invalid="true"]):enabled {
+    border-color: var(--danger);
+    --focus-ring: color-mix(in srgb, var(--danger) 25%, transparent);
+}

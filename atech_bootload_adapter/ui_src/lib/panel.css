@@ -1,8 +1,16 @@
 :host {
     display: block;
-    padding: 1rem 1.2rem;
-    border: 1px solid var(--border);
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--separator);
     border-radius: var(--radius);
     background: var(--surface);
 }
-::slotted([slot="title"]) { margin: 0 0 .7rem; font-size: 1.08rem; }
+:host([hidden]) { display: none; }
+::slotted([slot="title"]) {
+    margin: 0 0 8px;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--foreground);
+}

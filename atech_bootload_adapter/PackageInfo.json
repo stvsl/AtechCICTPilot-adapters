@@ -23,8 +23,8 @@
     ],
     "PluginUIConfig": {
         "Entry": "ui/index.html",
-        "Width": 1080,
-        "Height": 720,
+        "Width": 840,
+        "Height": 480,
         "Permissions": [
             "select_files",
             "read_selection",
