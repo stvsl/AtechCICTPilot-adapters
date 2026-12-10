@@ -7,8 +7,8 @@
  */
 
 const MAXIMUM_CASE_NAME_LENGTH = 4096;
-const MAXIMUM_SELECTED_CASES = 4096;
 
+// 选择条数不设上限（内部系统全量接受）：30 万条用例一次提交也允许，只校验结构。
 function isObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -34,9 +34,6 @@ export function parseCaseSelectionText(source) {
     }
     if (!Array.isArray(parsed)) {
         throw new Error("TEST_CASE_IDS 必须是平台用例列表 JSON 数组");
-    }
-    if (parsed.length > MAXIMUM_SELECTED_CASES) {
-        throw new Error("TEST_CASE_IDS 超过 " + MAXIMUM_SELECTED_CASES + " 项");
     }
     const seen = new Set();
     const selection = [];

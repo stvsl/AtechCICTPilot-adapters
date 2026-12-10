@@ -42,10 +42,8 @@ export function provideCases(input) {
     if (projectUri === "") {
         return { version: 1, cases: [] };
     }
-    const devices = input && typeof input === "object"
-        && input.devices && typeof input.devices === "object" ? input.devices : {};
+    // 用例提供器只读工程包与清单输入，不查询设备绑定（本插件无设备属性）。
     const project = loadProjectCases(projectUri, {
-        deviceVersion: text(devices.CANOE_VERSION),
         extractionRoot: "temp://hello-offline-cases-" + Date.now() + "-"
             + Math.floor(Math.random() * 1000000000),
         onProgress: reportProgress

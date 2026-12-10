@@ -12,8 +12,8 @@ export const maximumTestCaseDurationMs = 60000;
 // 批量执行进度最多上报 100 次，避免进度事件数量随工程用例增长。
 export const simulatedTestCaseProgressReportLimit = 100;
 
-// 宿主单个任务最多保留 5000 条用例明细；统计始终覆盖实际执行位置。
-export const reportedTestCaseDetailLimit = 5000;
+// 用例明细不再截断：宿主按内部系统口径保留 100 万条，统计始终覆盖实际执行位置。
+export const reportedTestCaseDetailLimit = 1000000;
 
 // 工程包解压目标前缀；每次校验追加时间戳，避免复用同一节点里的旧目录。
 export const projectExtractionUriPrefix = "workspace://hello-world/project";

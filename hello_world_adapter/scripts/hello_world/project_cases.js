@@ -3,7 +3,7 @@
  *
  * 解析顺序：
  * 1. 解压 CANOE_PROJECT。
- * 2. 查找唯一 canoe.json，选择版本组（给了 CANOE_VERSION 时取 <= 该值的最高组，
+ * 2. 查找唯一 canoe.json，选择版本组（给出调用方版本提示时取 <= 该值的最高组，
  *    否则取最高版本组）；没有 canoe.json 时递归发现全部 .cfg 并按相对路径排序。
  * 3. 逐个读取选中的 .cfg：JSON 形式的 .cfg 按其中的 TestUnits/TestCases 解析；
  *    真实 CANoe 工程把用例放在测试环境 .vxt 里，配置（.cfg）先引用测试设置
@@ -377,16 +377,16 @@ function availableConfigurations(files) {
     return available;
 }
 
-function chooseManifestConfigurations(groups, baseDirectory, deviceVersion) {
+function chooseManifestConfigurations(groups, baseDirectory, versionHint) {
     const versions = Array.from(new Set(groups.map((group) => group.version)))
         .sort((left, right) => right - left);
     let selectedVersion = versions[0];
-    const requested = text(deviceVersion);
+    const requested = text(versionHint);
     if (requested !== "") {
-        const target = parsePositiveInteger(requested, "CANOE_VERSION");
+        const target = parsePositiveInteger(requested, "versionHint");
         const compatible = versions.filter((version) => version <= target);
         if (compatible.length === 0) {
-            fail("canoe.json 没有兼容 CANOE_VERSION=" + target + " 的配置组");
+            fail("canoe.json 没有兼容指定版本 " + target + " 的配置组");
         }
         selectedVersion = compatible[0];
     }
@@ -984,7 +984,7 @@ function limitProject(configurations) {
  * 解析工程包并返回配置与用例结构。
  *
  * options.extractionRoot：可选解压目标（必须不存在）；默认使用唯一 temp:// 目录。
- * options.deviceVersion：可选 CANOE_VERSION 字符串；用于选择 canoe.json 版本组。
+ * options.versionHint：可选的版本提示（调用方给出，不来自设备绑定）；未给出时取最高版本组。
  */
 export function loadProjectCases(projectUri, options) {
     const settings = options || {};
@@ -1012,7 +1012,7 @@ export function loadProjectCases(projectUri, options) {
         baseDirectory = directoryOf(manifestFile.relative);
         const groups = parseCanoeManifest(content, manifestFile.relative);
         const selected = chooseManifestConfigurations(
-            groups, baseDirectory, settings.deviceVersion);
+            groups, baseDirectory, settings.versionHint);
         chosen = selected.configurations;
         version = selected.version;
     } else {

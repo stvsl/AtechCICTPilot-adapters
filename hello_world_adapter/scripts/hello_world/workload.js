@@ -48,15 +48,6 @@ function requirementValue(key) {
     }
 }
 
-function deviceValue(key) {
-    try {
-        const value = task.device(key);
-        return value === undefined || value === null ? "" : String(value).trim();
-    } catch (error) {
-        return "";
-    }
-}
-
 /*
  * 读取可选输入文本。正式任务中 task.requirement 返回 input:// 文件 URI；
  * 插件调试时允许直接传入同一份平台用例列表 JSON 文本。两条路径最终都走
@@ -161,8 +152,8 @@ export async function validateInput(testCaseDurationUri) {
     if (projectUri === "") {
         throw new Error("CANOE_PROJECT is required");
     }
+    // 本插件不声明设备属性，也不查询设备绑定：canoe.json 版本组取最高组。
     const project = loadProjectCases(projectUri, {
-        deviceVersion: deviceValue("CANOE_VERSION"),
         extractionRoot: projectExtractionUriPrefix + "-" + Date.now()
     });
     if (project.configurations.length === 0 || project.caseNames.length === 0) {

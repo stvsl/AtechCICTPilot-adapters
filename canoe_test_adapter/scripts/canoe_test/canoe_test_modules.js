@@ -8,7 +8,8 @@
  *   .cbf        → 编译产物符号 name()\0\0name\0；
  *   .canencr/.cinencr → 加密源码，回退同目录同名 .cbf。
  * 本模块只做文本/字节解析，文件读取与错误策略由 project_cases.js 决定；
- * 对象转储按行解析成对象树（与平台 parseObjectTree 一致），不做逐行多次扫描。
+ * 对象转储按逐字符扫描解析成对象树（与平台 parseObjectTree 同口径）：不 split 全文、
+ * 不逐行跑正则，Boa 下在大对象转储上快数倍。
  */
 
 export const TEST_NODE_TYPES = ["VCaplTestNode", "VXmlTestNode"];
@@ -16,8 +17,6 @@ const GROUP_PREFIX = /^(TG\d+)_/;
 const UNGROUPED_NAME = "-";
 const CHUNK_BYTES = 8192;
 
-const OBJECT_BEGIN_PATTERN = /^\s*(\S+)\s+(\d+)\s+Begin_Of_Object\s*$/;
-const OBJECT_END_PATTERN = /^\s*End_Of_Object\s+(\S+)\s+(\d+)\s*$/;
 const FILE_REFERENCE_PATTERN = /<VFileName\s+V9\s+(\w+)>\s+(\d+)\s+(?:base=(\w+)\s+)?"([^"]*)"/;
 const CAPL_TESTCASE_PATTERN = /^\s*(?:testcase|testCase)\s+([A-Za-z_]\w*)\s*\(/gm;
 const COMPILED_SIGNATURE_PATTERN = /([A-Za-z_][A-Za-z0-9_]{0,63})\(\)\u0000\u0000/g;
@@ -50,38 +49,283 @@ function pushReference(references, path) {
 }
 
 /*
- * 解析 CANoe 对象转储文本为对象树（与平台 parseObjectTree 一致）：
- * `X n Begin_Of_Object` 与 `End_Of_Object X n` 成对，`<VFileName ...> 1 "path"`
- * 记为当前节点的文件引用。
+ * 逐字符扫描的快速路径：只访问含标记的行，不再对全文做 `replace(/\r\n/g)` 两遍拷贝、
+ * 也不 `split("\n")` 生成逐行数组、更不逐行跑 3 个正则。Boa 下这三项在 25 MB 级
+ * 对象转储上要多花数倍时间；此实现与平台 parseObjectTree 同口径：
+ *   ^\s*(\S+)\s+(\d+)\s+Begin_Of_Object\s*$
+ *   ^\s*End_Of_Object\s+(\S+)\s+(\d+)\s*$
+ *   <VFileName\s+V9\s+(\w+)>\s+(\d+)\s+(?:base=(\w+)\s+)?"([^"]*)"
  */
+function isSpaceCode(code) {
+    return code === 32 || (code >= 9 && code <= 13) || code === 0x00A0 || code === 0x1680
+        || (code >= 0x2000 && code <= 0x200A) || code === 0x2028 || code === 0x2029
+        || code === 0x202F || code === 0x205F || code === 0x3000 || code === 0xFEFF;
+}
+
+function isDigitCode(code) {
+    return code >= 48 && code <= 57;
+}
+
+function isWordCode(code) {
+    return (code >= 48 && code <= 57) || (code >= 65 && code <= 90)
+        || (code >= 97 && code <= 122) || code === 95;
+}
+
+function lineStartOf(body, index) {
+    let start = index;
+    while (start > 0) {
+        const code = body.charCodeAt(start - 1);
+        if (code === 10 || code === 13) {
+            break;
+        }
+        start -= 1;
+    }
+    return start;
+}
+
+function lineEndOf(body, index) {
+    const length = body.length;
+    let end = index;
+    while (end < length) {
+        const code = body.charCodeAt(end);
+        if (code === 10 || code === 13) {
+            break;
+        }
+        end += 1;
+    }
+    return end;
+}
+
+function skipSpaces(body, index, end) {
+    let cursor = index;
+    while (cursor < end && isSpaceCode(body.charCodeAt(cursor))) {
+        cursor += 1;
+    }
+    return cursor;
+}
+
+function skipNonSpaces(body, index, end) {
+    let cursor = index;
+    while (cursor < end && !isSpaceCode(body.charCodeAt(cursor))) {
+        cursor += 1;
+    }
+    return cursor;
+}
+
+function skipDigits(body, index, end) {
+    let cursor = index;
+    while (cursor < end && isDigitCode(body.charCodeAt(cursor))) {
+        cursor += 1;
+    }
+    return cursor;
+}
+
+function skipWords(body, index, end) {
+    let cursor = index;
+    while (cursor < end && isWordCode(body.charCodeAt(cursor))) {
+        cursor += 1;
+    }
+    return cursor;
+}
+
+/* 行内匹配：与正则等价的前提是不得跨越行边界。 */
+function matchesAt(body, index, end, text) {
+    if (index < 0 || index + text.length > end) {
+        return false;
+    }
+    for (let offset = 0; offset < text.length; offset += 1) {
+        if (body.charCodeAt(index + offset) !== text.charCodeAt(offset)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* ^\s*End_Of_Object\s+(\S+)\s+(\d+)\s*$ 的整行判定（捕获组与原实现一样不使用）。 */
+function isObjectEndLine(body, start, end) {
+    let cursor = skipSpaces(body, start, end);
+    if (!matchesAt(body, cursor, end, "End_Of_Object")) {
+        return false;
+    }
+    cursor += 13; // "End_Of_Object"
+    const tokenStart = skipSpaces(body, cursor, end);
+    if (tokenStart === cursor) {
+        return false;
+    }
+    cursor = skipNonSpaces(body, tokenStart, end);
+    if (cursor === tokenStart) {
+        return false;
+    }
+    const digitStart = skipSpaces(body, cursor, end);
+    if (digitStart === cursor) {
+        return false;
+    }
+    cursor = skipDigits(body, digitStart, end);
+    if (cursor === digitStart) {
+        return false;
+    }
+    return skipSpaces(body, cursor, end) === end;
+}
+
+/* ^\s*(\S+)\s+(\d+)\s+Begin_Of_Object\s*$ → 返回节点类型，未匹配返回 null。 */
+function objectBeginType(body, start, end) {
+    const tokenStart = skipSpaces(body, start, end);
+    const tokenEnd = skipNonSpaces(body, tokenStart, end);
+    if (tokenEnd === tokenStart) {
+        return null;
+    }
+    const digitStart = skipSpaces(body, tokenEnd, end);
+    if (digitStart === tokenEnd) {
+        return null;
+    }
+    let cursor = skipDigits(body, digitStart, end);
+    if (cursor === digitStart) {
+        return null;
+    }
+    const markerStart = skipSpaces(body, cursor, end);
+    if (markerStart === cursor) {
+        return null;
+    }
+    cursor = markerStart;
+    if (!matchesAt(body, cursor, end, "Begin_Of_Object")) {
+        return null;
+    }
+    cursor += 15; // "Begin_Of_Object"
+    if (skipSpaces(body, cursor, end) !== end) {
+        return null;
+    }
+    return body.substring(tokenStart, tokenEnd);
+}
+
+/* <VFileName\s+V9\s+(\w+)>\s+(\d+)\s+(?:base=(\w+)\s+)?"([^"]*)" → 引号内文本。 */
+function matchReferenceAt(body, at, end) {
+    let cursor = at + 10;
+    let afterSpace = skipSpaces(body, cursor, end);
+    if (afterSpace === cursor) {
+        return null;
+    }
+    cursor = afterSpace;
+    if (!matchesAt(body, cursor, end, "V9")) {
+        return null;
+    }
+    cursor += 2;
+    afterSpace = skipSpaces(body, cursor, end);
+    if (afterSpace === cursor) {
+        return null;
+    }
+    cursor = skipWords(body, afterSpace, end);
+    if (cursor === afterSpace || cursor >= end || body.charCodeAt(cursor) !== 62) {
+        return null;
+    }
+    cursor += 1;
+    afterSpace = skipSpaces(body, cursor, end);
+    if (afterSpace === cursor) {
+        return null;
+    }
+    cursor = skipDigits(body, afterSpace, end);
+    if (cursor === afterSpace) {
+        return null;
+    }
+    afterSpace = skipSpaces(body, cursor, end);
+    if (afterSpace === cursor) {
+        return null;
+    }
+    cursor = afterSpace;
+    if (matchesAt(body, cursor, end, "base=")) {
+        const wordEnd = skipWords(body, cursor + 5, end);
+        if (wordEnd > cursor + 5) {
+            const spaceEnd = skipSpaces(body, wordEnd, end);
+            if (spaceEnd > wordEnd) {
+                cursor = spaceEnd;
+            }
+        }
+    }
+    if (cursor >= end || body.charCodeAt(cursor) !== 34) {
+        return null;
+    }
+    const close = body.indexOf('"', cursor + 1);
+    if (close < 0 || close > end) {
+        return null;
+    }
+    return body.substring(cursor + 1, close);
+}
+
 export function parseObjectTree(content) {
     const root = { type: "ROOT", children: [], fileReferences: [] };
     const stack = [root];
-    const body = String(content === undefined || content === null ? "" : content)
-        .replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-    for (const line of body.split("\n")) {
-        if (OBJECT_END_PATTERN.test(line)) {
+    const body = String(content === undefined || content === null ? "" : content);
+    const length = body.length;
+    let search = 0;
+    // 三个标记各自缓存“下一次出现位置”：indexOf 只在缓存落后于 search 时才重扫，
+    // 否则稀有标记会在每次迭代里重扫全文，退化成 O(n²)。
+    let beginAt = body.indexOf("Begin_Of_Object", 0);
+    let endAt = body.indexOf("End_Of_Object", 0);
+    let referenceAt = body.indexOf("<VFileName", 0);
+    while (search < length) {
+        if (beginAt >= 0 && beginAt < search) { beginAt = body.indexOf("Begin_Of_Object", search); }
+        if (endAt >= 0 && endAt < search) { endAt = body.indexOf("End_Of_Object", search); }
+        if (referenceAt >= 0 && referenceAt < search) { referenceAt = body.indexOf("<VFileName", search); }
+        let marker = -1;
+        if (beginAt >= 0) {
+            marker = beginAt;
+        }
+        if (endAt >= 0 && (marker < 0 || endAt < marker)) {
+            marker = endAt;
+        }
+        if (referenceAt >= 0 && (marker < 0 || referenceAt < marker)) {
+            marker = referenceAt;
+        }
+        if (marker < 0) {
+            break;
+        }
+        const start = lineStartOf(body, marker);
+        const end = lineEndOf(body, marker);
+        search = end;
+        while (search < length) {
+            const code = body.charCodeAt(search);
+            if (code !== 10 && code !== 13) {
+                break;
+            }
+            search += 1;
+        }
+        if (isObjectEndLine(body, start, end)) {
             if (stack.length > 1) {
                 stack.pop();
             }
             continue;
         }
-        const begin = OBJECT_BEGIN_PATTERN.exec(line);
-        if (begin !== null) {
-            const node = { type: begin[1], children: [], fileReferences: [] };
+        const type = objectBeginType(body, start, end);
+        if (type !== null) {
+            const node = { type, children: [], fileReferences: [] };
             stack[stack.length - 1].children.push(node);
             stack.push(node);
             continue;
         }
-        const reference = FILE_REFERENCE_PATTERN.exec(line);
-        if (reference !== null) {
-            const path = reference[4].trim();
+        const raw = fileReferencePath(body, start, end);
+        if (raw !== null) {
+            const path = raw.trim();
             if (path !== "") {
                 stack[stack.length - 1].fileReferences.push(path);
             }
         }
     }
     return root;
+}
+
+function fileReferencePath(body, start, end) {
+    let at = start;
+    while (at < end) {
+        const found = body.indexOf("<VFileName", at);
+        if (found < 0 || found >= end) {
+            return null;
+        }
+        const path = matchReferenceAt(body, found, end);
+        if (path !== null) {
+            return path;
+        }
+        at = found + 10;
+    }
+    return null;
 }
 
 function walk(node, visit) {
