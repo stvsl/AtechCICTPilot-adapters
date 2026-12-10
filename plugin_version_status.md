@@ -12,51 +12,51 @@
   "builds": [
     {
       "package_id": "canoe_test_adapter",
-      "base_version": "1.1.1",
-      "build_number": 2,
-      "content_sha256": "73b2c68af63bf25567577c4ee702b7d81fd242fc167c25f8e8ba7eca185f9504"
+      "base_version": "1.1.2",
+      "build_number": 1,
+      "content_sha256": "77c97076ae53bde4786df4c8bb5f1bbf17d5ccf66ad8412e673e35a0128bb281"
     },
     {
       "package_id": "atech_bootload_adapter",
-      "base_version": "1.0.1",
-      "build_number": 23,
-      "content_sha256": "f4dbf54e4a62aa33897a15a7c9c71cd300491445f0bc9ea7bd5ebbb015a4399a"
+      "base_version": "1.0.2",
+      "build_number": 1,
+      "content_sha256": "0a33d9111b2b0777c9715bb6f4029e28094b72f8749e2dd91600db7d57988759"
     },
     {
       "package_id": "dynamic_stage_test_plugin",
       "base_version": "1.0.0",
-      "build_number": 23,
-      "content_sha256": "5c5f58ae9603bc6e93d3a2651573ad5324fe79f5b7d051602e3450c4a2d6f9f0"
+      "build_number": 24,
+      "content_sha256": "b710fe91aa0ea96bb9766adaff5b3e974853dab488f5a6033d0890133a737541"
     },
     {
       "package_id": "canoe_flash_adapter",
       "base_version": "1.0.0",
-      "build_number": 23,
-      "content_sha256": "f1095ed821b310c2a6d9bd0dfa8805508fa9a2cdd28144597bcc4d15431cb55d"
+      "build_number": 24,
+      "content_sha256": "efc099bdb05965aae559d31882579b60995412fa862553bf337b7cc59a9fdffa"
     },
     {
       "package_id": "hello_world_adapter",
       "base_version": "1.0.0",
-      "build_number": 35,
-      "content_sha256": "c5d17a2bab85fad39fc6b7329458a9f418c81863341d83f2185c6af6ba3d333b"
+      "build_number": 36,
+      "content_sha256": "a6cdec3d2dbdb9e32ef427e23f83781f0ca64bfad146f40fe95bc68994225a79"
     },
     {
       "package_id": "vcarea_test_adapter",
       "base_version": "1.0.0",
-      "build_number": 26,
-      "content_sha256": "7dc590c84033cc4ffe76f76016ca6e00091393db6358e00490c9c1e76c64a63b"
+      "build_number": 27,
+      "content_sha256": "7fa7ce669f0d740657d93682ac6c7103fbc5d2f0d33ab23813a3b73cdaf1442a"
     },
     {
       "package_id": "ExcelModifyTest",
       "base_version": "1.0.0",
-      "build_number": 23,
-      "content_sha256": "fdad95a26455ec7ad2869f2d138d29f5c811f699262ae2f778481702ffec33be"
+      "build_number": 24,
+      "content_sha256": "eab4a439bd2f79ed07fbcaa10f5dab49e47ebbaa0f1c600cb12f7e6d09833509"
     },
     {
       "package_id": "vcardas_bootloader_adapter",
       "base_version": "1.0.0",
-      "build_number": 39,
-      "content_sha256": "0a5523bed0ae152a834b0251dcd36ea61176d4aea6d32fb21e39ecd427362451"
+      "build_number": 40,
+      "content_sha256": "189759de67d87488ae28d7e34459911c7b2fefbca0a50a6fba797ea6d8f161da"
     }
   ]
 }
