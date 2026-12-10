@@ -1,6 +1,7 @@
 import * as fs from "@atech/fs";
 import * as cli from "@atech/cli";
 import * as task from "@atech/task";
+import * as taskCase from "@atech/task/case";
 
 import {
     configureNativeReport,
@@ -169,7 +170,8 @@ function assignReportPrefixes(plans) {
                 || reserved.has(prefix.toLowerCase()));
         }
         occupied.add(prefix.toLowerCase());
-        return {...plan, reportPrefix: prefix};
+        const configId = "canoe_project_" + String(index + 1).padStart(3, "0");
+        return {...plan, reportPrefix: prefix, configId};
     });
 }
 
@@ -484,8 +486,8 @@ function collectVerdictsFrom(units) {
             continue;
         }
         for (const candidate of walkElements(elements, unitName)) {
-            if (!selectedTestCases.some((selected) => selected.testUnit === candidate.testUnit
-                    && selected.id === candidate.id)) {
+            const selected = selectedTestCases.find((item) => sameTestCase(item, candidate));
+            if (selected === undefined) {
                 continue;
             }
             const verdict = optionalProperty(candidate.object, "Verdict");
@@ -493,6 +495,7 @@ function collectVerdictsFrom(units) {
                 continue;
             }
             output.push({
+                nodeId: selected.nodeId,
                 testUnit: candidate.testUnit,
                 id: candidate.id,
                 name: candidate.name,
@@ -515,11 +518,16 @@ function sameTestCase(left, right) {
 }
 
 function recordCompletedResults(candidates) {
-    for (const candidate of candidates) {
+    for (const {nodeId, ...candidate} of candidates) {
         if (results.some((result) => sameTestCase(result, candidate))) {
             continue;
         }
         results.push(candidate);
+        taskCase.finish(nodeId, {
+            configId: configurationPlans[activeProject.Index - 1].configId,
+            result: candidate.passed ? "passed" : "failed",
+            message: candidate.verdict
+        });
         task.resetTimeout();
         task.info(`[CANoe result] ${results.length}/${expectedResultCount}: `
             + `${candidate.id} - ${candidate.verdict}`);
@@ -565,6 +573,18 @@ function configuredTestCases(units, verifySelection = false) {
     return output;
 }
 
+function caseNodeId(plan, position) {
+    return plan.configId + "_case_" + (position + 1);
+}
+
+function publishCaseList(plan, names) {
+    taskCase.publish({
+        configId: plan.configId,
+        name: baseName(plan.configuration),
+        nodes: names.map((name, index) => ({nodeId: caseNodeId(plan, index), type: "case", name}))
+    });
+}
+
 function confirmConfiguredTestCases(selectedCount) {
     if (requestedTestCaseNames.length > 0) {
         if (selectedTestCases.length !== selectedCount) {
@@ -579,6 +599,23 @@ function confirmConfiguredTestCases(selectedCount) {
         throw new Error("No enabled CANoe test cases");
     }
     expectedResultCount = selectedTestCases.length;
+    // 保留准备阶段的行标识。不同测试单元里的同名用例在 Automation 确认后各占一行。
+    const plan = configurationPlans[activeProject.Index - 1];
+    const names = plan.testCaseNames.slice();
+    const positions = new Map(names.map((name, index) => [name, index]));
+    for (const item of selectedTestCases) {
+        const position = positions.get(item.name);
+        if (position === undefined) {
+            item.nodeId = caseNodeId(plan, names.length);
+            names.push(item.name || item.id);
+        } else {
+            item.nodeId = caseNodeId(plan, position);
+            positions.delete(item.name);
+        }
+    }
+    if (names.length !== plan.testCaseNames.length) {
+        publishCaseList(plan, names);
+    }
 }
 
 function testPassed() {
@@ -1222,6 +1259,11 @@ export async function prepare(projectPackage) {
     if (configurationPlans.length > 990) {
         throw new Error("CANOE_PROJECT contains too many .cfg files for dynamic stages");
     }
+    for (const plan of configurationPlans) {
+        if (plan.testCaseNames.length > 0) {
+            publishCaseList(plan, plan.testCaseNames);
+        }
+    }
     // 首个工程提前核验，避免明知不兼容时仍启动 CANoe；后续工程到执行时再核验。
     canoe.validateProjectVersion(
         `${projectRootUri}/${configurationPlans[0].configuration}`);
@@ -1318,9 +1360,8 @@ function addProjectStage(index) {
     if (plan === undefined) {
         throw new Error("Unable to add a dynamic stage for an unknown CANoe configuration");
     }
-    const stageNumber = String(index + 1).padStart(3, "0");
     task.addStage({
-        stageId: `canoe_project_${stageNumber}`,
+        stageId: plan.configId,
         name: `执行 CANoe 工程 ${index + 1}/${configurationPlans.length}: ${plan.configuration}`,
         exportName: "executeProject",
         timeoutMs: 86400000,

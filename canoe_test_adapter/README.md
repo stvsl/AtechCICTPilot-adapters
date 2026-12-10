@@ -25,6 +25,7 @@ cmake --build --preset=dev-fast --target plugin_canoe_test_adapter
 `NEW_CANOE_WHEN_START`。任务需提供 `CANOE_PROJECT` ZIP，并在 `CANOE_REPORT_TYPE`
 中至少选择一种报告格式。需要筛选用例时，在 `TEST_CASE_IDS` 中选择平台用例树中的项目。用例树由离线提供器
 从 CANoe 工程包解析，并在 Automation 执行阶段再次核对实际用例。
+“测试详情”会在启动 CANoe 前按 CFG 列出已选用例，收到用例判定后更新通过或失败状态。
 
 清单字段、任务输入、设备配置与运行时权限见
 [PackageInfo.json 说明](docs/package-info.md)。
