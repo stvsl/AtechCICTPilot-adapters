@@ -15,7 +15,8 @@ import * as fs from "@atech/fs";
 import {
     fileNameReferences,
     parseTestEnvironment,
-    resolveProjectReference
+    resolveProjectReference,
+    referenceNameCandidates
 } from "./canoe_test_environment.js";
 import {
     caplSourceCases,
@@ -39,6 +40,11 @@ const BYTE_CHUNK_BYTES = 65536;
 const NON_ASCII = /[^\x00-\x7F]/g;
 /* 会被真正解析的测试模块后缀：与下面模块循环的分支保持一致。 */
 const PARSED_MODULE_SUFFIXES = [".vxt", ".xml", ".can", ".cin", ".c", ".cbf", ".canencr", ".cinencr"];
+/*
+ * 记录“引用了但不在包内”的模块后缀：只在界面上说明本配置枚举不完整，
+ * 不能因此把其它配置的用例并进来。.tse 也记录，便于定位断链位置。
+ */
+const MISSING_MODULE_SUFFIXES = PARSED_MODULE_SUFFIXES.concat([".tse"]);
 /* 测试模块文本单文件上限；超限按“枚举不完整”处理，不用单个模块阻断任务。 */
 /*
  * .cbf 编译产物按整文件扫描：宿主单次读取上限 64 MiB；这里取更小的值作为
@@ -334,12 +340,18 @@ function dedupeFiles(files) {
 function testEnvironmentUnits(configurationFile, content, files, cache) {
     const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
     const resolve = (fromRelative, reference) => {
-        const relative = resolveProjectReference(fromRelative, reference);
-        if (relative === null) {
-            return null;
+        // 引用可能是 latin-1 兜底解码下的 UTF-8 乱码，按候选名逐个尝试。
+        for (const candidate of referenceNameCandidates(reference)) {
+            const relative = resolveProjectReference(fromRelative, candidate);
+            if (relative === null) {
+                continue;
+            }
+            const file = byPath.get(relative.toLowerCase());
+            if (file !== undefined) {
+                return file;
+            }
         }
-        const file = byPath.get(relative.toLowerCase());
-        return file === undefined ? null : file;
+        return null;
     };
     const picked = [];
     for (const reference of fileNameReferences(content)) {
@@ -367,13 +379,11 @@ function testEnvironmentUnits(configurationFile, content, files, cache) {
             }
         }
     }
-    let environments = dedupeFiles(picked);
-    let source = "test-environment";
-    if (environments.length === 0) {
-        environments = files.filter((file) =>
-            file.relative.toLowerCase().endsWith(".vxt"));
-        source = "project-vxt";
-    }
+    // 严格按 .cfg 独立：只用本配置引用链上的测试环境。取不到就是“本配置没有可枚举
+    // 用例”，绝不借用包内其它配置的 .vxt——那样列出的名字在 CANoe 里并不属于本配置，
+    // 执行时会直接报 names do not match CANoe test cases。
+    const environments = dedupeFiles(picked);
+    const source = "test-environment";
     const units = [];
     for (const file of environments) {
         const environment = cachedStructureText(cache, file);
@@ -545,16 +555,25 @@ function hasEncryptedSibling(reference, base, files) {
 function configurationUnits(configurationFile, content, files, cache, report) {
     const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
     const locate = (fromRelative, reference) => {
+        // 先在候选名里找存在的文件；都存在不了时，再用原引用判断是否“包内相对路径缺失”。
+        for (const candidate of referenceNameCandidates(reference)) {
+            const relative = resolveProjectReference(fromRelative, candidate);
+            if (relative === null) {
+                continue;
+            }
+            const file = byPath.get(relative.toLowerCase());
+            if (file !== undefined) {
+                return { missing: false, file };
+            }
+        }
         const relative = resolveProjectReference(fromRelative, reference);
         if (relative === null) {
             return { missing: false, file: null };
         }
-        const file = byPath.get(relative.toLowerCase());
-        return { missing: file === undefined, file: file === undefined ? null : file };
+        return { missing: true, file: null };
     };
     const units = [];
     const byUnit = new Map();
-    const seenCases = new Set();
     const sources = [];
     const references = [];
     let complete = true;
@@ -584,10 +603,13 @@ function configurationUnits(configurationFile, content, files, cache, report) {
                 cachedTestReferences(cache, settings.file, settingsContent));
         }
     }
+    // 按位置保留：同名用例在不同测试组/模块里是不同位置（CANoe 逐个元素执行），
+    // 只在同一个测试组内去重，这样选择树显示的条数与 CANoe 实际执行条数一致，
+    // 也仍然满足“同一父级内 caseName 唯一”。
     const appendUnit = (name, cases) => {
         let unit = byUnit.get(name);
         for (const caseName of cases) {
-            if (caseName === "" || seenCases.has(caseName)) {
+            if (caseName === "") {
                 continue;
             }
             if (unit === undefined) {
@@ -595,7 +617,9 @@ function configurationUnits(configurationFile, content, files, cache, report) {
                 byUnit.set(name, unit);
                 units.push(unit);
             }
-            seenCases.add(caseName);
+            if (unit.cases.includes(caseName)) {
+                continue;
+            }
             unit.cases.push(caseName);
         }
     };
@@ -616,11 +640,24 @@ function configurationUnits(configurationFile, content, files, cache, report) {
         return true;
     };
     const resolved = [];
+    const missing = [];
     for (const item of references) {
         const located = locate(item.base, item.reference);
         if (located.file === null) {
-            if (located.missing && hasEncryptedSibling(item.reference, item.base, files)) {
-                complete = false;
+            if (located.missing) {
+                // 包内相对路径缺失：记入本配置的缺失模块清单，供界面提示；
+                // 严禁用其它配置或全包的用例补齐。存在同名加密源码时模块以加密形式在包内，
+                // 只记“枚举不完整”，不算“缺失”（与平台解析器同口径）。
+                const normalized = item.reference.replace(/\\/g, "/").toLowerCase();
+                const encrypted = hasEncryptedSibling(item.reference, item.base, files);
+                if (!encrypted
+                        && MISSING_MODULE_SUFFIXES.some((suffix) => normalized.endsWith(suffix))
+                        && !missing.includes(item.reference)) {
+                    missing.push(item.reference);
+                }
+                if (encrypted) {
+                    complete = false;
+                }
             }
             continue;
         }
@@ -700,7 +737,8 @@ function configurationUnits(configurationFile, content, files, cache, report) {
     }
     // associated：本配置确实引用了这批用例（测试节点链或配置链）时为真；
     // 只有“包内全部 .vxt”的兜底推断时为假，执行计划不能据此把选中用例归到本工程。
-    return { units, sources, complete, associated: !sources.includes("project-vxt") };
+    // 已无“包内全部 .vxt”兜底：本配置的用例只会来自它自己的引用链，始终 associated。
+    return { units, sources, complete, missing, associated: true };
 }
 
 /*
@@ -724,9 +762,9 @@ export function readProjectCases(project, options) {
         });
         const content = cachedStructureText(cache, file);
         const jsonUnits = parseCfgCases(content, file);
-        const { units, complete, associated } = jsonUnits === null
+        const { units, complete, missing, associated } = jsonUnits === null
             ? configurationUnits(file, content, files, cache, report)
-            : { units: jsonUnits, complete: true, associated: true };
+            : { units: jsonUnits, complete: true, missing: [], associated: true };
         const cases = [];
         for (const unit of units) {
             if (unit.name.length > MAX_GROUP_NAME_LENGTH) {
@@ -736,7 +774,7 @@ export function readProjectCases(project, options) {
                 cases.push({ name, unit: unit.name });
             }
         }
-        return { configuration, path: file.relative, cases, complete, associated };
+        return { configuration, path: file.relative, cases, complete, associated, missing };
     });
 }
 
@@ -765,9 +803,8 @@ export function projectCaseTree(configurations) {
             }
             byUnit.get(unit).push({ caseName: item.name, variant: null });
         }
-        if (unitOrder.length === 0) {
-            continue;
-        }
+        // 每个配置都要出现（哪怕 0 条用例）：CANoe 是按 cfg 独立加载与执行的，
+        // 界面必须能看出“这个 cfg 在本包里没有可枚举用例”。
         const children = [];
         for (const unit of unitOrder) {
             const leaves = byUnit.get(unit);
@@ -780,10 +817,14 @@ export function projectCaseTree(configurations) {
                 });
             }
         }
-        cases.push({
+        const node = {
             name: groupDisplayName(configuration.path),
             children
-        });
+        };
+        // 无缺失也固定输出空数组：与平台解析结果同形，消费方统一判空。
+        node.missing = Array.isArray(configuration.missing)
+            ? configuration.missing.slice() : [];
+        cases.push(node);
     }
     return { version: 1, cases };
 }

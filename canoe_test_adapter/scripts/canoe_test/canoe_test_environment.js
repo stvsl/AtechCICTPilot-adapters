@@ -41,6 +41,71 @@ export function fileNameReferences(content) {
  * 绝对路径（盘符/UNC）、协议前缀与越出工程根的 `..` 一律返回 null：
  * 这些引用指向开发机的工程目录，不属于工程包内容。
  */
+/*
+ * 工程包里的 .cfg/.tse 常混用编码：整文件按 latin-1 兜底解码后，原本是 UTF-8 的中文
+ * 文件名会变成“每字节一个字符”的乱码（例如 吉利1.0.vxt → åå©1.0.vxt），引用匹配就会失败。
+ * 这里把这类字符串的每个字符还原成字节、再严格按 UTF-8 解一次作为候选名；失败返回 null。
+ * 纯脚本层解码，不依赖任何宿主或运行时的原生解码能力。
+ */
+export function reinterpretLatin1AsUtf8(text) {
+    const source = String(text === undefined || text === null ? "" : text);
+    let out = "";
+    let index = 0;
+    while (index < source.length) {
+        const first = source.charCodeAt(index);
+        if (first > 0xFF) {
+            return null;
+        }
+        if (first < 0x80) {
+            out += source[index];
+            index += 1;
+            continue;
+        }
+        let extra;
+        let code;
+        if (first >= 0xC2 && first <= 0xDF) {
+            extra = 1;
+            code = first & 0x1F;
+        } else if (first >= 0xE0 && first <= 0xEF) {
+            extra = 2;
+            code = first & 0x0F;
+        } else if (first >= 0xF0 && first <= 0xF4) {
+            extra = 3;
+            code = first & 0x07;
+        } else {
+            return null;
+        }
+        if (index + extra >= source.length) {
+            return null;
+        }
+        for (let step = 1; step <= extra; step += 1) {
+            const next = source.charCodeAt(index + step);
+            if (next < 0x80 || next > 0xBF) {
+                return null;
+            }
+            code = (code << 6) | (next & 0x3F);
+        }
+        if (code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)
+                || (extra === 1 && code < 0x80) || (extra === 2 && code < 0x800)
+                || (extra === 3 && code < 0x10000)) {
+            return null;
+        }
+        out += String.fromCharCode(code);
+        index += extra + 1;
+    }
+    return out;
+}
+
+/* 引用候选名：原样，加上“latin-1 乱码还原为 UTF-8”一次；调用方按序尝试解析。 */
+export function referenceNameCandidates(reference) {
+    const raw = String(reference === undefined || reference === null ? "" : reference);
+    const candidates = [raw];
+    const reinterpreted = reinterpretLatin1AsUtf8(raw);
+    if (reinterpreted !== null && reinterpreted !== raw) {
+        candidates.push(reinterpreted);
+    }
+    return candidates;
+}
 export function resolveProjectReference(fromRelative, reference) {
     const base = String(fromRelative === undefined || fromRelative === null
         ? "" : fromRelative);

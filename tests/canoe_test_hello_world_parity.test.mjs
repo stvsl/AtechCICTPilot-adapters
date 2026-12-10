@@ -83,7 +83,7 @@ const FIXTURE = {
     "  </testgroup>",
     "</testmodule>"
     ].join("\n"),
-    // 没有任何测试节点的配置：触发“包内全部 .vxt”的兜底枚举（多配置包同样要兜底）。
+    // 没有任何测试节点的配置：严格按 cfg 独立就是 0 条用例，绝不能借用其它配置的 .vxt。
     "proj/plain.cfg": [
         "VModule 9 Begin_Of_Object",
         "End_Of_Object VModule 9"
@@ -153,7 +153,7 @@ test("同一工程包在两个适配器上解析出完全相同的用例树", (t
     );
 });
 
-test("单配置包的兜底枚举与多配置包一致（不再按配置数开关）", (t) => {
+test("未被引用的 .vxt 不进入任何配置（严格按 cfg 独立，无兜底）", (t) => {
     const single = writeFixture({
         "only.cfg": [
             "VCaplTestNode 7 Begin_Of_Object",
@@ -165,8 +165,12 @@ test("单配置包的兜底枚举与多配置包一致（不再按配置数开�
     const helloResult = parseWithHelloWorld();
     const canoeResult = parseWithCanoe();
     assert.deepEqual(canoeResult.tree, helloResult.tree);
+    // 配置必须出现（哪怕 0 条），但不得借用包内未被引用的 .vxt。
+    assert.equal(canoeResult.tree.cases.length, 1);
+    assert.equal(canoeResult.tree.cases[0].name, "only.cfg");
+    assert.deepEqual(canoeResult.tree.cases[0].children, []);
     assert.ok(
-        JSON.stringify(canoeResult.tree).includes("ORPHAN_1"),
-        "单配置包应枚举未被引用的 .vxt：" + JSON.stringify(canoeResult.tree)
+        !JSON.stringify(canoeResult.tree).includes("ORPHAN_1"),
+        "未被引用的 .vxt 不得进入任何配置：" + JSON.stringify(canoeResult.tree)
     );
 });

@@ -13,8 +13,8 @@
     {
       "package_id": "canoe_test_adapter",
       "base_version": "1.1.3",
-      "build_number": 6,
-      "content_sha256": "11a02d866890b2b88a0c2a9166bf131d564ae952e22097b63c1183a4701275b7"
+      "build_number": 11,
+      "content_sha256": "a217a7e41ca3f254feda6ecd7fc86e11b03f18c59db3fd5bb8929bc21a8fc053"
     },
     {
       "package_id": "atech_bootload_adapter",
@@ -37,8 +37,8 @@
     {
       "package_id": "hello_world_adapter",
       "base_version": "1.0.0",
-      "build_number": 44,
-      "content_sha256": "e1285060bc518b0d9babb3cbd223f584b54be62251de13b8c789022adb77727e"
+      "build_number": 49,
+      "content_sha256": "db95819e1f9889f3232f4fb1aeb45caecb603b1155ff403fbd6cfd1e8612c216"
     },
     {
       "package_id": "vcarea_test_adapter",
