@@ -12,9 +12,9 @@
   "builds": [
     {
       "package_id": "canoe_test_adapter",
-      "base_version": "1.0.0",
-      "build_number": 27,
-      "content_sha256": "90d14a847427deafed671232c1d0e4ac53d840ea4827e4650841fe2ce7e4ffc2"
+      "base_version": "2.0.0",
+      "build_number": 4,
+      "content_sha256": "6e2317add96f6ee13972eb42c8f6ea8d35c4d55c6657d4a8603a6be3f77d3894"
     },
     {
       "package_id": "atech_bootload_adapter",
@@ -57,6 +57,12 @@
       "base_version": "1.0.0",
       "build_number": 39,
       "content_sha256": "0a5523bed0ae152a834b0251dcd36ea61176d4aea6d32fb21e39ecd427362451"
+    },
+    {
+      "package_id": "canoe_test_adapter",
+      "base_version": "1.1.0",
+      "build_number": 1,
+      "content_sha256": "7a65190716ffdd0cac43654618b72f9899037f3c0ed272513547beadb0053a09"
     }
   ]
 }

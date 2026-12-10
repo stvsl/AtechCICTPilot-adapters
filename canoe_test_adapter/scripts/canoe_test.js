@@ -17,12 +17,9 @@ import {
     CanoeSession,
     isAutomationDisconnectFailure
 } from "./canoe_test/session.js";
-import {
-    parseTestCaseConfiguration,
-    selectCompatibleConfigurations,
-    sortConfigurationPaths,
-    validateConfigurationPaths
-} from "./canoe_test/project_plan.js";
+import { parseCaseSelectionText, planSelectedCases } from "./canoe_test/case_selection.js";
+import { readProjectCases } from "./canoe_test/project_cases.js";
+import { loadProjectPlan, relativePath } from "./canoe_test/project_plan.js";
 
 const DEFAULT_TEST_TIMEOUT_MS = 1800000;
 const CANOE_AUTOMATION_READY_TIMEOUT_MS = 120000;
@@ -64,6 +61,7 @@ let structuredResultsReported = false;
 let currentReportPrefix = "";
 let publicationTypeCounts = {};
 let requestedTestCaseNames = [];
+let unmatchedTestCaseNames = new Set();
 let results = [];
 let testMode = "";
 let communicationModules = [];
@@ -153,53 +151,6 @@ function canoeStartMode() {
     throw new Error("NEW_CANOE_WHEN_START must be true or false");
 }
 
-function readJson(uri, field) {
-    let value;
-    try {
-        value = JSON.parse(fs.readText(uri));
-    } catch (error) {
-        throw new Error(`${field} is not valid JSON: ${error.message}`);
-    }
-    if (value === null || typeof value !== "object") {
-        throw new Error(`${field} must contain a JSON object or array`);
-    }
-    return value;
-}
-
-function parentUri(uri) {
-    const index = String(uri).lastIndexOf("/");
-    if (index <= "workspace://".length) {
-        throw new Error(`Unable to determine a project directory from ${uri}`);
-    }
-    return String(uri).substring(0, index);
-}
-
-function relativePath(rootUri, uri) {
-    const root = String(rootUri).replace(/\/$/, "");
-    const prefix = `${root}/`;
-    if (!String(uri).startsWith(prefix)) {
-        throw new Error(`Project file is outside the extracted archive: ${uri}`);
-    }
-    return String(uri).substring(prefix.length);
-}
-
-function archiveFiles(rootUri) {
-    return fs.list(rootUri, true).filter((entry) => entry.type === "file");
-}
-
-function relativeFiles(rootUri, entries) {
-    return entries.map((entry) => relativePath(rootUri, entry.uri));
-}
-
-function findCanoeManifest(entries) {
-    const manifests = entries.filter((entry) =>
-        entry.name.toLowerCase() === "canoe.json");
-    if (manifests.length > 1) {
-        throw new Error("CANOE_PROJECT contains multiple canoe.json files");
-    }
-    return manifests.length === 1 ? manifests[0] : null;
-}
-
 function assignReportPrefixes(plans) {
     // 保留配置原名；Windows 目录不接受末尾的点或空格，空名使用固定回退。
     const stems = plans.map((plan) => baseName(plan.configuration)
@@ -220,64 +171,6 @@ function assignReportPrefixes(plans) {
         occupied.add(prefix.toLowerCase());
         return {...plan, reportPrefix: prefix};
     });
-}
-
-function buildConfigurationPlans(extractionRootUri, testCaseUri) {
-    const extractedFiles = archiveFiles(extractionRootUri);
-    const testCasePlans = testCaseUri
-        ? parseTestCaseConfiguration(fs.readText(testCaseUri), testCaseUri) : null;
-    const manifest = testCasePlans === null
-        ? findCanoeManifest(extractedFiles) : null;
-    let rootUri = extractionRootUri;
-    let rootFiles = extractedFiles;
-
-    if (testCasePlans === null && manifest !== null
-            && manifest.uri !== `${extractionRootUri}/canoe.json`) {
-        rootUri = parentUri(manifest.uri);
-        rootFiles = archiveFiles(rootUri);
-    }
-    const availableConfigurations = relativeFiles(rootUri, rootFiles.filter((entry) =>
-        entry.name.toLowerCase().endsWith(".cfg")));
-    if (testCasePlans !== null) {
-        const configurations = validateConfigurationPaths(
-            testCasePlans.map((plan) => plan.configuration),
-            availableConfigurations);
-        const byPath = new Map(testCasePlans.map((plan) =>
-            [plan.configuration.toLowerCase(), plan]));
-        return {
-            rootUri,
-            source: "TEST_CASES",
-            plans: configurations.map((configuration) => ({
-                configuration,
-                testCaseNames: byPath.get(configuration.toLowerCase()).testCaseNames
-            }))
-        };
-    }
-
-    let configurationPaths;
-    let source;
-    if (manifest !== null) {
-        const manifestValue = readJson(manifest.uri, "canoe.json");
-        configurationPaths = selectCompatibleConfigurations(
-            manifestValue, canoe.version);
-        source = `canoe.json (CANoe ${canoe.version} compatibility)`;
-    } else {
-        configurationPaths = sortConfigurationPaths(availableConfigurations);
-        source = "archive .cfg files (relative path order)";
-    }
-    const resolvedConfigurations = validateConfigurationPaths(
-        configurationPaths, availableConfigurations);
-    if (resolvedConfigurations.length === 0) {
-        throw new Error("CANOE_PROJECT does not contain a CANoe .cfg file");
-    }
-    return {
-        rootUri,
-        source,
-        plans: resolvedConfigurations.map((configuration) => ({
-            configuration,
-            testCaseNames: []
-        }))
-    };
 }
 
 function collectionCount(collection) {
@@ -515,13 +408,13 @@ function matchesRequestedTestCase(candidate) {
 }
 
 function validateRequestedTestCases(candidates) {
-    if (requestedTestCaseNames.length === 0) {
+    if (activeProject.TestCaseNames.length === 0) {
         return;
     }
     const available = new Set(candidates.map((candidate) => candidate.name));
-    const missing = requestedTestCaseNames.filter((name) => !available.has(name));
+    const missing = activeProject.TestCaseNames.filter((name) => !available.has(name));
     if (missing.length > 0) {
-        throw new Error("TEST_CASES names do not match CANoe test cases: "
+        throw new Error("TEST_CASE_IDS names do not match CANoe test cases: "
             + missing.join(", "));
     }
 }
@@ -643,11 +536,10 @@ function completedCaseCount(units) {
         sameTestCase(result, candidate))).length;
 }
 
-function configuredTestCases(units) {
+function configuredTestCases(units, verifySelection = false) {
     const output = [];
     for (const unit of collectionItems(units)) {
-        if (requestedTestCaseNames.length === 0
-                && optionalProperty(unit, "Enabled") === false) {
+        if (optionalProperty(unit, "Enabled") === false) {
             continue;
         }
         const unitName = String(optionalProperty(unit, "Name") || "");
@@ -656,17 +548,37 @@ function configuredTestCases(units) {
             continue;
         }
         for (const candidate of walkElements(elements, unitName)) {
-            if (matchesRequestedTestCase(candidate)
-                    && (requestedTestCaseNames.length > 0 || candidate.enabled)) {
+            if (!candidate.enabled) {
+                continue;
+            }
+            if (matchesRequestedTestCase(candidate)) {
                 output.push({
                     testUnit: candidate.testUnit,
                     id: candidate.id,
                     name: candidate.name
                 });
+            } else if (verifySelection) {
+                throw new Error("Unable to disable unselected CANoe test case: " + candidate.name);
             }
         }
     }
     return output;
+}
+
+function confirmConfiguredTestCases(selectedCount) {
+    if (requestedTestCaseNames.length > 0) {
+        if (selectedTestCases.length !== selectedCount) {
+            throw new Error("Unable to enable all matching TEST_CASE_IDS in CANoe");
+        }
+        const enabled = new Set(selectedTestCases.map((candidate) => candidate.name));
+        for (const name of enabled) {
+            unmatchedTestCaseNames.delete(name);
+        }
+        activeProject.TestCaseNames = Array.from(enabled);
+    } else if (selectedCount === 0) {
+        throw new Error("No enabled CANoe test cases");
+    }
+    expectedResultCount = selectedTestCases.length;
 }
 
 function testPassed() {
@@ -1065,10 +977,10 @@ function configureVtest() {
     }
     validateRequestedTestCases(availableCases);
     if (selected.length === 0) {
-        throw new Error("No enabled CANoe test case matches TEST_CASES");
+        throw new Error("No enabled CANoe test case matches TEST_CASE_IDS");
     }
     selectedTestCases = configuredTestCases(testUnits);
-    expectedResultCount = selectedTestCases.length;
+    confirmConfiguredTestCases(selected.length);
     testConfigurationReport = optionalProperty(testConfiguration, "Report");
 }
 
@@ -1125,13 +1037,13 @@ function configureCommunication() {
     }
     validateRequestedTestCases(availableCases);
     if (selected.length === 0) {
-        throw new Error("No enabled CANoe communication test case matches TEST_CASES");
+        throw new Error("No enabled CANoe communication test case matches TEST_CASE_IDS");
     }
     selectedTestCases = [];
     for (const module of activeCommunicationModules) {
         selectedTestCases.push(...configuredTestCases([module]));
     }
-    expectedResultCount = selectedTestCases.length;
+    confirmConfiguredTestCases(selected.length);
 }
 
 function configureProjectTests() {
@@ -1285,6 +1197,7 @@ export async function prepare(projectPackage) {
     publishedArtifactUris = [];
     testMode = "";
     requestedTestCaseNames = [];
+    unmatchedTestCaseNames = new Set();
     results = [];
     testStarted = false;
     executionCompleted = false;
@@ -1294,10 +1207,17 @@ export async function prepare(projectPackage) {
     projectTestSetupReady = false;
     debug("prepare: extracting project package");
     fs.extractZip(projectPackage, projectRootUri);
-    const plan = buildConfigurationPlans(
-        projectRootUri, optionalRequirement("TEST_CASES"));
-    projectRootUri = plan.rootUri;
-    configurationPlans = assignReportPrefixes(plan.plans);
+    const project = loadProjectPlan(projectRootUri, canoe.version);
+    projectRootUri = project.rootUri;
+    const configurations = readProjectCases(project);
+    const selectedText = optionalRequirementText("TEST_CASE_IDS");
+    const selectedNames = parseCaseSelectionText(selectedText);
+    const planned = planSelectedCases(configurations, selectedNames);
+    unmatchedTestCaseNames = planned.unmatched;
+    configurationPlans = assignReportPrefixes(planned.plans);
+    if (configurationPlans.length === 0) {
+        throw new Error("TEST_CASE_IDS 没有对应的 CANoe 工程或用例");
+    }
     testMode = "project";
     if (configurationPlans.length > 990) {
         throw new Error("CANOE_PROJECT contains too many .cfg files for dynamic stages");
@@ -1306,7 +1226,7 @@ export async function prepare(projectPackage) {
     canoe.validateProjectVersion(
         `${projectRootUri}/${configurationPlans[0].configuration}`);
     reportTypes = parseReportTypes(optionalRequirementText("CANOE_REPORT_TYPE"));
-    task.info(`CANoe project plan source: ${plan.source}`);
+    task.info(`CANoe project plan source: ${project.source}`);
     task.info(`CANoe project plan contains ${configurationPlans.length} configuration(s)`);
     configurationPlans.forEach((entry, index) => {
         task.info(`CANoe project ${index + 1}: ${entry.configuration}`

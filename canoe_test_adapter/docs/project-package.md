@@ -5,11 +5,10 @@
 
 ## 工程发现顺序
 
-任务可选提供 `TEST_CASES` 测试用例名称配置文件（`.json` 或 `.txt`）。提供后只执行该
-文件列出的配置和测试用例，配置顺序与文件中首次出现的顺序一致。同一配置可以重复
-出现，适配器会合并它们的用例名称，并且只打开该工程一次。
+任务通过 `TEST_CASE_IDS` 平台用例选择指定用例。用例树由 `OfflineCaseProvider` 从
+工程包解析，选择结果按 `{caseName, variant}` 列表传给插件。
 
-未提供 `TEST_CASES` 时，适配器在压缩包中查找唯一的 `canoe.json`：
+未提供 `TEST_CASE_IDS` 时，适配器在压缩包中查找唯一的 `canoe.json`：
 
 - 找到时，筛选 `CanoeVersion` 小于或等于设备 `CANOE_VERSION` 的版本组，取其中最高版本；
 - 版本组内的 `Configuration` 按 JSON 数组顺序执行；
@@ -49,53 +48,12 @@ canoe-project.zip
 
 ## 指定测试用例
 
-`TEST_CASES` 是插件自有的用例配置文件，支持 UTF-8 JSON 和纯文本两种格式，
-GUI 和 TUI 的文件输入同时接受 `.json` 与 `.txt`。
+`TEST_CASE_IDS` 是平台生成的用例列表 JSON。用例树由离线提供器解析 `.cfg` 引用的
+`.vxt`、CAPL 源码和 `.cbf` 模块。CANoe Automation 执行时仍会重新枚举并核对名称，
+名称不匹配会使当前工程失败。
 
-**它不是平台用例选择。** 清单把 `TEST_CASES` 声明为普通 `file`，
-`platform.type = Original`，平台任务不能把它当作 `CaseSelection` 下发；本插件
-也不声明 `OfflineCaseProvider`。CANoe 用例名只能通过 COM 枚举工程内真实的
-测试单元/用例，离线阶段尚未实现该枚举来源，因此不生成、也不伪造离线用例树。
-需要平台用例选择时，应使用具备真实用例枚举来源的适配器。
-
-### 文本格式
-
-每行一个工程，格式为 `<相对 .cfg 路径>:<用例>[,<用例>...]`。空行会被忽略：
-
-```text
-project/flash1.cfg:C01CASE,C02CASE
-project/flash2.cfg:C012CASE
-```
-
-执行时按文件行的出现顺序逐个工程打开 CANoe，只运行该工程冒号后列出的测试用例，
-完成报告收集后再进入下一行对应的工程。同一 `.cfg` 出现在多行时，用例名称合并后
-只执行一次。
-
-### JSON 格式
-
-JSON 是对象数组，字段名区分大小写。`Configuration` 是相对于压缩包根目录的 `.cfg`
-路径，`TestCaseNames` 是 CANoe 中测试用例的名称数组：
-
-```json
-[
-  {
-    "Configuration": "project/flash1.cfg",
-    "TestCaseNames": ["C01CASE", "C02CASE"]
-  },
-  {
-    "Configuration": "project/flash2.cfg",
-    "TestCaseNames": ["C012CASE"]
-  }
-]
-```
-
-两种格式都要求用例名称非空。每个名称必须匹配 CANoe 工程中的测试用例名称；未找到
-名称时该工程记为失败并继续后续工程。`TEST_CASES` 与压缩包中的 `canoe.json` 同时
-存在时，`TEST_CASES` 中列出的配置和用例优先作为执行清单。
-
-如果省略 `TEST_CASES`，适配器复用每个 `.cfg` 中现有的 `TestConfiguration` 或
+如果没有选择项，适配器复用每个 `.cfg` 中现有的 `TestConfiguration` 或
 `TestEnvironment`，执行其中启用的测试用例。
-
 ## 报告和结果
 
 `CANOE_REPORT_TYPE` 是必填多选项，至少选择 `vtestreport`、`XML`、`HTML`、`PDF` 中的一种。
@@ -108,4 +66,9 @@ JSON 是对象数组，字段名区分大小写。`Configuration` 是相对于�
 
 `NEW_CANOE_WHEN_START` 决定启动新 CANoe 进程或附加现有进程。版本和实例所有权见
 [执行说明](execution.md)，支持版本见[版本指南](version-support.md)。GUI 与 TUI 共用相同
-的工程和用例文件契约。
+的工程和用例树契约。
+
+
+
+
+\n

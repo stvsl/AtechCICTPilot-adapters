@@ -1,3 +1,5 @@
+import * as fs from "@atech/fs";
+
 function safeRelativeConfigurationPath(value, field) {
     if (typeof value !== "string") {
         throw new Error(field + " must be a relative .cfg path");
@@ -25,7 +27,7 @@ function comparePath(left, right) {
     return left < right ? -1 : left > right ? 1 : 0;
 }
 
-export function sortConfigurationPaths(paths) {
+function sortConfigurationPaths(paths) {
     if (!Array.isArray(paths)) {
         throw new Error("CANoe configuration paths must be an array");
     }
@@ -34,116 +36,13 @@ export function sortConfigurationPaths(paths) {
         .sort(comparePath);
 }
 
-function appendTestCasePlan(plans, byConfiguration, configuration, rawNames, field) {
-    const key = configuration.toLowerCase();
-    let plan = byConfiguration.get(key);
-    if (plan === undefined) {
-        plan = {configuration, testCaseNames: []};
-        byConfiguration.set(key, plan);
-        plans.push(plan);
-    }
-    for (const rawName of rawNames) {
-        if (typeof rawName !== "string" || rawName.trim() === "") {
-            throw new Error(field + " entries must be non-empty strings");
-        }
-        const name = rawName.trim();
-        if (!plan.testCaseNames.includes(name)) {
-            plan.testCaseNames.push(name);
-        }
-    }
-}
-
-function parseJsonTestCaseConfiguration(text) {
-    let entries;
-    try {
-        entries = JSON.parse(text);
-    } catch (error) {
-        throw new Error("TEST_CASES is not valid JSON: " + error.message);
-    }
-    if (!Array.isArray(entries) || entries.length === 0) {
-        throw new Error("TEST_CASES must be a non-empty JSON array");
-    }
-
-    const plans = [];
-    const byConfiguration = new Map();
-    entries.forEach((entry, index) => {
-        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-            throw new Error("TEST_CASES[" + index + "] must be an object");
-        }
-        const configuration = safeRelativeConfigurationPath(
-            entry.Configuration, "TEST_CASES[" + index + "].Configuration");
-        if (!Array.isArray(entry.TestCaseNames)
-                || entry.TestCaseNames.length === 0) {
-            throw new Error("TEST_CASES[" + index
-                + "].TestCaseNames must be a non-empty array");
-        }
-        appendTestCasePlan(plans, byConfiguration, configuration,
-            entry.TestCaseNames, "TEST_CASES[" + index + "].TestCaseNames");
-    });
-    return plans;
-}
-
-function parseTextTestCaseConfiguration(text) {
-    const plans = [];
-    const byConfiguration = new Map();
-    // 文本格式每行描述一个工程及其测试用例：<相对 .cfg 路径>:<用例>[,<用例>...]。
-    String(text).split(/\r?\n/).forEach((rawLine, index) => {
-        const lineNumber = index + 1;
-        const line = rawLine.trim();
-        if (line === "") {
-            return;
-        }
-        const separator = line.indexOf(":");
-        if (separator <= 0) {
-            throw new Error("TEST_CASES line " + lineNumber
-                + " must use <configuration>.cfg:<case>[,<case>...]");
-        }
-        const configuration = safeRelativeConfigurationPath(
-            line.substring(0, separator).trim(),
-            "TEST_CASES line " + lineNumber + " configuration");
-        const namesText = line.substring(separator + 1).trim();
-        if (namesText === "") {
-            throw new Error("TEST_CASES line " + lineNumber
-                + " must list at least one test case name");
-        }
-        appendTestCasePlan(plans, byConfiguration, configuration,
-            namesText.split(","), "TEST_CASES line " + lineNumber + " test cases");
-    });
-    if (plans.length === 0) {
-        throw new Error("TEST_CASES must contain at least one configuration and test case");
-    }
-    return plans;
-}
-
-/**
- * 解析测试用例名称配置，兼容两种输入格式。
- *
- * - JSON（`.json`）：对象数组，字段为 `Configuration` 与 `TestCaseNames`。
- * - 文本（`.txt`）：每行 `<相对 .cfg 路径>:<用例>[,<用例>...]`，空行忽略。
- *
- * 相同配置（不区分大小写）会合并用例名称，并按首次出现顺序只执行一次。
- * 无法从文件名判断格式时，以首个非空字符是否为 `[` 区分 JSON 与文本。
- */
-export function parseTestCaseConfiguration(text, sourceName = "") {
-    const content = String(text === undefined || text === null ? "" : text)
-        .replace(/^\uFEFF/, "");
-    if (content.trim() === "") {
-        throw new Error("TEST_CASES is empty");
-    }
-    const source = String(sourceName === undefined || sourceName === null
-        ? "" : sourceName).trim().toLowerCase();
-    const isJson = source.endsWith(".json")
-        || (!source.endsWith(".txt") && content.trim().startsWith("["));
-    return isJson
-        ? parseJsonTestCaseConfiguration(content) : parseTextTestCaseConfiguration(content);
-}
-
-export function selectCompatibleConfigurations(manifest, systemVersion) {
+function selectCompatibleConfigurations(manifest, systemVersion) {
     if (!Array.isArray(manifest) || manifest.length === 0) {
         throw new Error("canoe.json must contain a non-empty JSON array");
     }
-    const targetVersion = Number(String(systemVersion).trim());
-    if (!Number.isSafeInteger(targetVersion) || targetVersion < 1) {
+    const versionText = String(systemVersion ?? "").trim();
+    const targetVersion = versionText === "" ? Infinity : Number(versionText);
+    if (versionText !== "" && (!Number.isSafeInteger(targetVersion) || targetVersion < 1)) {
         throw new Error("CANOE_VERSION must be a positive integer");
     }
 
@@ -184,7 +83,7 @@ export function selectCompatibleConfigurations(manifest, systemVersion) {
         .flatMap((entry) => entry.configurations);
 }
 
-export function validateConfigurationPaths(paths, availablePaths) {
+function validateConfigurationPaths(paths, availablePaths) {
     const available = new Map(availablePaths.map((path) =>
         [path.toLowerCase(), path]));
     const seen = new Set();
@@ -201,4 +100,72 @@ export function validateConfigurationPaths(paths, availablePaths) {
         seen.add(key);
         return actualPath;
     });
+}
+
+export function relativePath(rootUri, uri) {
+    const prefix = rootUri.replace(/\/$/, "") + "/";
+    if (!uri.startsWith(prefix)) {
+        throw new Error("Project file is outside the extracted archive: " + uri);
+    }
+    return uri.substring(prefix.length);
+}
+
+// 用例提供器与执行阶段共用工程选择规则。用例文件引用以 ZIP 根目录为界，
+// CANoe 打开配置和收集报告仍以 canoe.json 所在目录为工作根。
+export function loadProjectPlan(extractionRootUri, deviceVersion) {
+    const files = fs.list(extractionRootUri, true)
+        .filter((entry) => entry.type === "file")
+        .map((entry) => ({
+            uri: entry.uri,
+            relative: relativePath(extractionRootUri, entry.uri)
+        }));
+    const manifests = files.filter((file) =>
+        file.relative.split("/").pop().toLowerCase() === "canoe.json");
+    if (manifests.length > 1) {
+        throw new Error("CANOE_PROJECT contains multiple canoe.json files");
+    }
+    const manifest = manifests[0];
+    const rootUri = manifest === undefined
+        ? extractionRootUri : manifest.uri.substring(0, manifest.uri.lastIndexOf("/"));
+    const configurationFiles = files.filter((file) => file.relative.toLowerCase().endsWith(".cfg"));
+    const available = new Map(configurationFiles
+        .filter((file) => file.uri.startsWith(rootUri + "/"))
+        .map((file) => [relativePath(rootUri, file.uri), file]));
+    const availablePaths = Array.from(available.keys());
+    let configurationPaths;
+    let source;
+    if (manifest === undefined) {
+        configurationPaths = sortConfigurationPaths(availablePaths);
+        source = "archive .cfg files (relative path order)";
+    } else {
+        let value;
+        try {
+            value = JSON.parse(fs.readText(manifest.uri).replace(/^\uFEFF/, ""));
+        } catch (error) {
+            throw new Error("canoe.json is not valid JSON: " + error.message);
+        }
+        configurationPaths = selectCompatibleConfigurations(value, deviceVersion);
+        source = deviceVersion ? `canoe.json (CANoe ${deviceVersion} compatibility)` : "canoe.json";
+    }
+    const paths = validateConfigurationPaths(configurationPaths, availablePaths);
+    if (paths.length === 0) {
+        throw new Error("CANOE_PROJECT does not contain a CANoe .cfg file");
+    }
+    const rootFiles = files
+        .filter((file) => file.uri.startsWith(rootUri + "/"))
+        .map((file) => ({
+            uri: file.uri,
+            relative: relativePath(rootUri, file.uri)
+        }));
+    return {
+        rootUri,
+        source,
+        files: rootFiles,
+        // 仅在整个压缩包只有一个配置时，包内未被引用的 .vxt 才有可推断的归属。
+        allowArchiveFallback: available.size === 1,
+        configurations: paths.map((configuration) => ({
+            configuration,
+            file: available.get(configuration)
+        }))
+    };
 }

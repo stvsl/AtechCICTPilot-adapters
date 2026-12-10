@@ -1,6 +1,6 @@
 # CANoe 测试适配器执行逻辑
 
-本文说明 `canoe_test_adapter` 1.0.0 的工程规划、动态阶段、逐工程报告和错误处理。
+本文说明 `canoe_test_adapter` 1.1.0 的工程规划、动态阶段、逐工程报告和错误处理。
 插件在 GUI 与 TUI 中运行相同的 JavaScript 工作流。
 
 ## 工作流
@@ -48,15 +48,14 @@
 
 优先级如下：
 
-1. 提供 `TEST_CASES` 时，按用例文件（`.json` 或 `.txt`）中配置的工程顺序和用例名称
-   执行。每个配置的 `.cfg` 路径相对于 ZIP 根目录；相同配置条目会合并用例名称。
-   文本格式每行为 `<相对 .cfg 路径>:<用例>[,<用例>...]`。
-2. 未提供 `TEST_CASES` 且存在唯一 `canoe.json` 时，解析版本组，筛选
+1. 提供 `TEST_CASE_IDS` 时，按离线用例树中的用例名称筛选工程。每个配置的 `.cfg` 路径
+   相对于 `canoe.json` 所在目录，同名用例按解析到的工程归属执行。
+2. 未提供 `TEST_CASE_IDS` 且存在唯一 `canoe.json` 时，解析版本组，筛选
    `CanoeVersion <= CANOE_VERSION`，选择最高兼容版本。该版本组的 `Configuration`
    数组顺序就是执行顺序；路径相对于 `canoe.json` 所在目录。
 3. 没有 `canoe.json` 时，递归查找全部 `.cfg`，以相对路径排序后执行。
 
-所有配置都必须存在且为安全相对 `.cfg` 路径。用例文件和清单均在开始 CANoe 执行前
+所有配置都必须存在且为安全相对 `.cfg` 路径。用例树和清单均在开始 CANoe 执行前
 验证路径；准备阶段提前核验首个 `.cfg` 的文件头版本，避免不兼容时启动 CANoe。
 后续 `.cfg` 在该工程即将执行时核验，因此前序工程已完成后，才会遇到后续配置的
 版本不兼容并停止。
@@ -71,7 +70,7 @@
 
 1. 核验 `.cfg` 版本，并调用 `Application.Open` 打开配置；配置切换前停止旧工程的
    Measurement，释放旧 Configuration / Measurement COM 句柄。
-2. 检测当前工程的 `TestConfiguration` 或 `TestEnvironment`。用例文件存在时，按测试
+2. 检测当前工程的 `TestConfiguration` 或 `TestEnvironment`。用例树存在时，按测试
    用例名称启用匹配项；未指定用例时复用工程内已有的启用项。
 3. 保存报告文件基线、设置所选原生报告格式并启动 Measurement。
 4. 串行运行配置中的测试，轮询用例 Verdict、记录结果和进度。
@@ -118,7 +117,7 @@
 | 输入 | 要求 |
 | --- | --- |
 | `CANOE_PROJECT` | 必填 `.zip`，含一个或多个 `.cfg`，可含 `canoe.json` |
-| `TEST_CASES` | 可选 `.json` 或 `.txt` 插件自有用例配置文件，列出配置路径和测试用例名称；不是平台用例选择 |
+| `TEST_CASE_IDS` | 可选平台用例选择列表，由离线用例树生成 |
 | `CANOE_REPORT_TYPE` | 必填多选：`vtestreport`、`XML`、`HTML`、`PDF` |
 | `CANOE_VERSION` | 必填 CANoe 主版本 15、16、17、18、19 或 20 |
 | `NEW_CANOE_WHEN_START` | 必填布尔值：启动新实例或附加当前实例 |
@@ -133,9 +132,16 @@
 - [工作流](../StepConfig.groovy)
 - [插件清单](../PackageInfo.json)
 - [入口和逐工程执行](../scripts/canoe_test.js)
-- [工程规划和用例文件校验](../scripts/canoe_test/project_plan.js)
+- [工程规划和用例树校验](../scripts/canoe_test/project_plan.js)
 - [CANoe 会话和配置切换](../scripts/canoe_test/session.js)
 - [报告自动化](../scripts/canoe_test/report_automation.js)
 - [报告文件跟踪](../scripts/canoe_test/report_files.js)
 - [工程包格式](project-package.md)
 - [版本支持维护](version-support.md)
+
+
+
+
+\n
+
+\n

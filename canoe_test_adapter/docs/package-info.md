@@ -3,7 +3,7 @@
 本文说明 [PackageInfo.json](../PackageInfo.json) 的字段、任务输入、设备配置和
 运行时权限，供插件维护者、平台对接人员和测试设备配置人员使用。说明对应当前
 源码清单：`ManifestVersion = 2`、`PackageId = canoe_test_adapter`、基础版本
-`PackageVersion = 1.0.0`。
+`PackageVersion = 1.1.0`。
 
 清单描述插件“提供什么能力、需要什么输入、允许调用什么工具”；执行阶段由
 [StepConfig.groovy](../StepConfig.groovy) 定义，具体行为由
@@ -35,7 +35,7 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 | `PackageId` | 字符串 | `canoe_test_adapter` | 插件唯一标识；构建目标为 `plugin_canoe_test_adapter` |
 | `PackageNameCN` | 字符串 | `CANoe 测试适配器` | 中文显示名称 |
 | `PackageNameEN` | 字符串 | `CANoe Test Adapter` | 英文显示名称 |
-| `PackageVersion` | 字符串 | `1.0.0` | 源清单中的基础版本 |
+| `PackageVersion` | 字符串 | `1.1.0` | 源清单中的基础版本 |
 | `DescriptionCN` | 字符串 | `按压缩包工程清单顺序执行 CANoe 测试并逐工程发布报告` | 中文功能简介 |
 | `DescriptionEN` | 字符串 | `Execute CANoe projects in archive order and publish each project report` | 英文功能简介 |
 | `Author` | 字符串 | `DOTRUST` | 作者或维护组织 |
@@ -49,7 +49,7 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 `PackageVersion`、`Runtime.ApiVersion`、`CANOE_VERSION` 是三个独立概念：分别是
 插件基础版本、宿主脚本 API 版本、设备安装的 CANoe 主版本。
 
-完整版本由基础版本加四位构建轮次组成，例如 `1.0.0_0001`；源码清单里只写基础版本 `1.0.0`，
+完整版本由基础版本加四位构建轮次组成，例如 `1.0.0_0001`；源码清单里只写基础版本 `1.1.0`，
 不要手工附加轮次。轮次由打包器按内容摘要推进：内容变化才加一轮，未变化保持原版本。
 内容摘要与变更标记记录在插件仓库的 `plugin_version_status.md`，对外变更记录在各插件的
 `CHANGELOG.md`。
@@ -143,7 +143,7 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 | `id` | 显示名称 | `type` | 必填 | `fileExtension` / 可选值 | `platform.type` | `platform.tags` |
 | --- | --- | --- | --- | --- | --- | --- |
 | `CANOE_PROJECT` | CANoe 工程文件 | `file` | 是 | `.zip` | `EngineeringPackage` | 两个工程包 ID，见第 3 节 |
-| `TEST_CASES` | 测试用例名称配置 | `file` | 否 | `.json|.txt` | `Original` | 空数组 |
+| `TEST_CASE_IDS` | 平台测试用例选择 | `case_selection` | 否 | — | `CaseSelection` | 空数组 |
 | `CANOE_REPORT_TYPE` | CANoe 测试报告类型 | `enum_multi` | 是 | `vtestreport`、`XML`、`HTML`、`PDF` | `Original` | 空数组 |
 
 ### 6.1 CANOE_PROJECT
@@ -151,27 +151,14 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 必填 ZIP 文件，包含一个或多个 CANoe `.cfg` 工程及其依赖资源，可附带 `canoe.json`
 工程清单。这里应提供工程压缩包，而不是直接提供 `.cfg`。
 
-工程执行计划依次采用：`TEST_CASES` 中的工程与用例、唯一 `canoe.json` 中的最高
+工程执行计划依次采用：`TEST_CASE_IDS` 中的工程与用例、唯一 `canoe.json` 中的最高
 兼容版本组、递归扫描并排序的 `.cfg` 文件。具体路径约束和示例见
 [工程包说明](project-package.md)。
 
-### 6.2 TEST_CASES
+### 6.2 TEST_CASE_IDS
 
-可选 UTF-8 JSON 或文本文件，用于指定配置路径及测试用例名称。
-`fileExtension = ".json|.txt"` 中的 `|` 表示允许两种扩展名。
-
-未提供时执行工程中现有的启用项；提供时优先采用该文件指定的工程和用例，
-同一工程的重复条目合并后执行一次。文件内容格式见
-[指定测试用例](project-package.md#指定测试用例)。
-
-**该字段是插件自有的用例配置文件，不是平台用例选择。** 清单把它声明为普通
-`file`，`platform.type = Original`，因此平台任务不能把它当作 `CaseSelection`
-下发，离线表单也不会为它弹出平台用例选择器。CANoe 测试用例名称只能通过 COM
-枚举工程内实际的测试单元/用例，离线阶段没有可靠的枚举来源；在实现真实枚举
-之前，本插件不声明 `OfflineCaseProvider`，也不伪造平台用例树。需要平台用例
-选择时，应由具备真实用例枚举来源的适配器声明 `case_selection`。
-
-### 6.3 CANOE_REPORT_TYPE
+平台用例选择列表由 `OfflineCaseProvider` 从 `CANOE_PROJECT` 解析的用例树生成。
+空列表表示沿用工程中启用的测试项，执行阶段仍通过 CANoe Automation 核对名称。`n`n### 6.3 CANOE_REPORT_TYPE
 
 必填多选，至少选择一种报告类型。选项对象的 `id` 是脚本接收的值，
 `nameCN` / `nameEN` 仅用于显示。
@@ -259,7 +246,7 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 | 属性 | 示例值 |
 | --- | --- |
 | `CANOE_PROJECT` | `canoe-project.zip` 文件 |
-| `TEST_CASES` | 可选 `cases.json` 或 `cases.txt` 插件自有用例配置文件（不是平台用例选择） |
+| `TEST_CASE_IDS` | 可选平台用例选择列表 |
 | `CANOE_REPORT_TYPE` | 同时选择 `vtestreport` 和 `HTML` |
 
 这组配置表示：在 CANoe 19 环境中新建实例，依工程计划执行任务，并逐工程发布
@@ -292,3 +279,13 @@ cmake --build --preset=dev-fast --target plugin_canoe_test_adapter
 构建会执行清单契约校验、编译工作流并生成插件包。打包成功可能更新源码中的
 构建版本账本；产物路径和版本规则见[插件开发约定](https://github.com/stvsl/AtechCICTPilot/blob/master/docs/development/plugin-development.md)。
 不要手工修改生成的 `workflow.json` 和 `.cictplugin` 文件。
+
+
+
+
+
+
+\n
+
+\n
+\n
