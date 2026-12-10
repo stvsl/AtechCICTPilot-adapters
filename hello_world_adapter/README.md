@@ -56,13 +56,12 @@ Communication_Test.vxt  <testgroup ident="TG0"><capltestcase name="TG0_TC1_SC01"
   `.can/.cin/.c/.vxt/.xml/.cbf/.canencr/.cinencr`，加密源码回退同目录同名 `.cbf`，
   CAPL 用例按 `TG{n}_` 前缀分组；报告来源为 `test-environment`、`capl`、`compiled`
   的组合（JSON .cfg 为 `cfg-json`）。
-- 单个模块读不到、文本超过 2 MiB，或 `.cbf` 超过 4 MiB 扫描上限（宿主单次读取
-  上限 64 MiB）时，该配置标记为「枚举不完整」（`projectSummary.enumerationComplete`
+- 单个模块读不到时，该配置标记为「枚举不完整」（`projectSummary.enumerationComplete`
   为 false）。此时平台用例树里已选中、但本地枚举不到的用例按 `task.warning` 告警
   执行并归入「未枚举用例」组，不再阻断任务。
 - 解析实现：对象树按行解析（与平台 `parseObjectTree` 同口径），`.cbf` 字节流按 8 KiB 分块转
-  latin-1 字符串后整体扫描；上面的字节上限是**输入规模边界**（限定单次解析的内存与时间），
-  不是解释器缺陷规避——脚本层曾用于绕开 Boa `indexOf`/`split` 二次复杂度的分块正则扫描已在
+  latin-1 字符串后整体扫描；文件大小与条目数不设上限（内部系统要求全量接受），
+  解析按模块分块进行，规模由工程本身决定；这不是解释器缺陷规避——脚本层曾用于绕开 Boa `indexOf`/`split` 二次复杂度的分块正则扫描已在
   引擎修复后移除（见 CHANGELOG 2026-12-08）。
 - 枚举完整时保持严格失败：选中工程包外的用例仍明确报
   `TEST_CASE_IDS 中的用例不在工程包内`。

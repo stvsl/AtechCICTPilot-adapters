@@ -19,9 +19,7 @@ export function modifyWorkbook(inputUri) {
     if (typeof sourceUri !== "string" || !sourceUri.endsWith(".xlsx")) {
         throw new Error("ExcelModifyTest: 请输入有效的 XLSX 虚拟 URI");
     }
-    if (fs.stat(sourceUri).size > 16 * 1024 * 1024) {
-        throw new Error("ExcelModifyTest: 工作簿超过 16 MiB 上限");
-    }
+    // 内部系统全量接受：不再按 16 MiB 拒绝工作簿，工作簿结构改由 xlsx.js 校验。
     task.checkCancelled();
     const timestamp = currentTimestamp();
     task.info("使用插件自带的 fflate / xmldom 修改 FlashPath.CfgDriverFile");

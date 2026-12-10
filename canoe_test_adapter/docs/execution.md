@@ -1,6 +1,6 @@
 # CANoe 测试适配器执行逻辑
 
-本文说明 `canoe_test_adapter` 1.1.0 的工程规划、动态阶段、逐工程报告和错误处理。
+本文说明 `canoe_test_adapter` 1.1.3 的工程规划、动态阶段、逐工程报告和错误处理。
 插件在 GUI 与 TUI 中运行相同的 JavaScript 工作流。
 
 ## 工作流

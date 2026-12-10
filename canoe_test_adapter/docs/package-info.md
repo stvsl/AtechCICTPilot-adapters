@@ -3,7 +3,7 @@
 本文说明 [PackageInfo.json](../PackageInfo.json) 的字段、任务输入、设备配置和
 运行时权限，供插件维护者、平台对接人员和测试设备配置人员使用。说明对应当前
 源码清单：`ManifestVersion = 2`、`PackageId = canoe_test_adapter`、基础版本
-`PackageVersion = 1.1.0`。
+`PackageVersion = 1.1.3`。
 
 清单描述插件“提供什么能力、需要什么输入、允许调用什么工具”；执行阶段由
 [StepConfig.groovy](../StepConfig.groovy) 定义，具体行为由
@@ -35,7 +35,7 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 | `PackageId` | 字符串 | `canoe_test_adapter` | 插件唯一标识；构建目标为 `plugin_canoe_test_adapter` |
 | `PackageNameCN` | 字符串 | `CANoe 测试适配器` | 中文显示名称 |
 | `PackageNameEN` | 字符串 | `CANoe Test Adapter` | 英文显示名称 |
-| `PackageVersion` | 字符串 | `1.1.0` | 源清单中的基础版本 |
+| `PackageVersion` | 字符串 | `1.1.3` | 源清单中的基础版本 |
 | `DescriptionCN` | 字符串 | `按压缩包工程清单顺序执行 CANoe 测试并逐工程发布报告` | 中文功能简介 |
 | `DescriptionEN` | 字符串 | `Execute CANoe projects in archive order and publish each project report` | 英文功能简介 |
 | `Author` | 字符串 | `DOTRUST` | 作者或维护组织 |
@@ -49,7 +49,7 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 `PackageVersion`、`Runtime.ApiVersion`、`CANOE_VERSION` 是三个独立概念：分别是
 插件基础版本、宿主脚本 API 版本、设备安装的 CANoe 主版本。
 
-完整版本由基础版本加四位构建轮次组成，例如 `1.0.0_0001`；源码清单里只写基础版本 `1.1.0`，
+完整版本由基础版本加四位构建轮次组成，例如 `1.0.0_0001`；源码清单里只写基础版本 `1.1.3`，
 不要手工附加轮次。轮次由打包器按内容摘要推进：内容变化才加一轮，未变化保持原版本。
 内容摘要与变更标记记录在插件仓库的 `plugin_version_status.md`，对外变更记录在各插件的
 `CHANGELOG.md`。

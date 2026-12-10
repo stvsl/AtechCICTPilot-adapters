@@ -74,7 +74,8 @@ pnpm --dir tools/excel_modify_test_vendor run build
 仅支持普通 XLSX，不支持加密文件、数字签名或 VBA 工作簿。
 对缺少工作表、字段不唯一、右侧值单元格缺失、目标参与合并、损坏 XML/ZIP 等情况
 直接失败，不猜测或静默修改其它位置。
-输入/输出上限为 16 MiB，展开总量 32 MiB、单部件 8 MiB、最多 512 个部件；
+内部系统全量接受：输入/输出字节数、解压展开量、单部件大小与部件数量都不再设上限，
+只保留结构校验（输入必须是字节数组、ZIP 部件名安全、部件不重复）；
 XML 不允许 DTD/实体声明。使用同步纯 JS API，不依赖浏览器定时器、Node fs 或 Worker。
 
 回归使用生产 `PluginExecutionThread` 和 QuickJS，以及独立的 ZIP/XML 解析核对，

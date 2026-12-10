@@ -17,7 +17,7 @@ const SUPPORTED_CONNECTION_KEYS = ["VCarEA", "VCarEA.Executor"];
 const CONNECT_PROBE_TIMEOUT_MS = 30000;
 const CONNECT_QUERY_TIMEOUT_MS = 15000;
 const QUERY_TIMEOUT_MS = 20000;
-const READINESS_TIMEOUT_MS = 120000;
+const READINESS_TIMEOUT_MS = 1800000;
 const READINESS_POLL_MS = 1000;
 const READINESS_REPORT_ATTEMPTS = 10;
 
@@ -267,9 +267,9 @@ function normalizeConnectionInfo(info, key) {
         UserName: typeof info.UserName === "string" ? info.UserName : "",
         Password: typeof info.Password === "string" ? info.Password : "",
         TimeoutSeconds:
-            requireInteger(info.TimeoutSeconds, "TimeoutSeconds", 0, 86400),
+            requireInteger(info.TimeoutSeconds, "TimeoutSeconds", 0, 604800),
         KeepAliveSeconds:
-            requireInteger(info.KeepAliveSeconds, "KeepAliveSeconds", 0, 86400),
+            requireInteger(info.KeepAliveSeconds, "KeepAliveSeconds", 0, 604800),
         ServerUri: `mqtt://${host}:${port}`,
     };
 }

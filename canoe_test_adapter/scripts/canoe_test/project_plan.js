@@ -161,8 +161,6 @@ export function loadProjectPlan(extractionRootUri, deviceVersion) {
         rootUri,
         source,
         files: rootFiles,
-        // 仅在整个压缩包只有一个配置时，包内未被引用的 .vxt 才有可推断的归属。
-        allowArchiveFallback: available.size === 1,
         configurations: paths.map((configuration) => ({
             configuration,
             file: available.get(configuration)

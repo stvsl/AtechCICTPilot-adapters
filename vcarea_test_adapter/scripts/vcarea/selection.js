@@ -6,8 +6,8 @@
  * ids/testPlanIds/TestPlanIds/plans 字段都不再兼容。
  */
 
+// 内部系统全量接受：不再限制 TEST_PLAN_IDS 的选择项数量。
 const MAXIMUM_CASE_NAME_LENGTH = 4096;
-const MAXIMUM_SELECTED_CASES = 4096;
 
 function isObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -30,9 +30,6 @@ export function parseSelectedPlanNames(text) {
     }
     if (!Array.isArray(parsed)) {
         throw new Error("TEST_PLAN_IDS 必须是平台用例列表 JSON 数组");
-    }
-    if (parsed.length > MAXIMUM_SELECTED_CASES) {
-        throw new Error(`TEST_PLAN_IDS 超过 ${MAXIMUM_SELECTED_CASES} 项`);
     }
     const seen = new Set();
     const names = [];

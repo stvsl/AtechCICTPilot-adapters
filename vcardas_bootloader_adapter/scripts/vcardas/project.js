@@ -179,9 +179,7 @@ export function createExecutionPlan(rootUri, appUris, driverUris) {
         throw new Error("未匹配到可执行的刷写目标");
     }
     // 每个目标生成打包、编译、执行三个阶段，另有六个公共阶段。
-    if (inventory.targets.length > 331) {
-        throw new Error("目标数量超过单任务 1000 个阶段上限，请拆分任务");
-    }
+    // 内部系统全量接受：不再限制单任务目标数量（用户口径），任务总时限按目标数设置。
 
     const names = new Set();
     const appInputs = new Set();

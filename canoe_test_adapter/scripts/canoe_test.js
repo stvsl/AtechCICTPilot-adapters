@@ -46,8 +46,6 @@ const SUPPORTED_REPORT_TYPES = [
     REPORT_TYPE_HTML,
     REPORT_TYPE_PDF
 ];
-// 宿主单个任务最多保留 5000 条与用例明细；统计仍覆盖全部执行结果。
-const REPORTED_TEST_CASE_LIMIT = 5000;
 
 let testConfiguration = null;
 let testConfigurationReport = null;
@@ -1760,7 +1758,7 @@ function reportStructuredResults() {
             }
             const id = String(result.id === undefined || result.id === null
                 ? "" : result.id);
-            if (cases.length >= REPORTED_TEST_CASE_LIMIT || id === "") {
+            if (id === "") {
                 continue;
             }
             cases.push({

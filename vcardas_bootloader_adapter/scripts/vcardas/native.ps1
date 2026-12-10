@@ -297,7 +297,8 @@ function Invoke-Pack($Request) {
         $process.StandardInput.Close()
         $copyOut = $process.StandardOutput.BaseStream.CopyToAsync($stdout)
         $copyErr = $process.StandardError.BaseStream.CopyToAsync($stderr)
-        if (-not $process.WaitForExit(300000)) { throw 'put_pkg.cmd 执行超过 300 秒' }
+        # 生成分片可能耗时较长（大 App），等待放宽到 1 小时仍不返回才判失败。
+        if (-not $process.WaitForExit(3600000)) { throw 'put_pkg.cmd 执行超过 3600 秒' }
         $null = $copyOut.GetAwaiter().GetResult()
         $null = $copyErr.GetAwaiter().GetResult()
         if ($process.ExitCode -ne 0) { throw "put_pkg.cmd 退出码：$($process.ExitCode)" }
@@ -414,7 +415,7 @@ function Copy-Report($Request) {
         if ($_.PSIsContainer) { Get-TreeFiles $_.FullName } else { $_ }
     })
     $total = ($files | Measure-Object -Property Length -Sum).Sum
-    if ($files.Count -gt 5000 -or $total -gt 256MB) { throw '报告超过 5000 文件或 256 MB 限额' }
+    # 报告文件数与总字节不设上限（内部系统全量接受），只统计并随回执返回。
     $null = [IO.Directory]::CreateDirectory($output)
     foreach ($part in $sources) {
         $destination = Join-SafePath $output $part.Name

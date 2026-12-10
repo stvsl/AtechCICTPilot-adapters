@@ -13,11 +13,11 @@ const CLIENT_NAME = "AtechCICTPilot";
 
 // TODO: 接口文档没有定义连接、接入就绪、应答及清理超时，以下为适配器假设值。
 const DEFAULT_CONNECT_TIMEOUT_MS = 10000;
-const DEFAULT_ACCESS_READY_TIMEOUT_MS = 120000;
+const DEFAULT_ACCESS_READY_TIMEOUT_MS = 1800000;
 const DEFAULT_ACCESS_RESPONSE_TIMEOUT_MS = 3000;
 const DEFAULT_RESPONSE_TIMEOUT_MS = 30000;
-const DEFAULT_EXECUTION_TIMEOUT_MS = 1800000;
-const DEFAULT_REPORT_TIMEOUT_MS = 600000;
+const DEFAULT_EXECUTION_TIMEOUT_MS = 86400000;
+const DEFAULT_REPORT_TIMEOUT_MS = 7200000;
 const DEFAULT_CLEANUP_TIMEOUT_MS = 5000;
 const DEFAULT_REPORT_EVENT_SETTLE_MS = 500;
 const ACCESS_RETRY_INTERVAL_MS = 1000;
@@ -43,9 +43,8 @@ const DEFAULT_CONFIGURE_RESPONSE_TIMEOUT_MS = 60000;
 // `Execution/MqttPort` 查询完全不产生应答，因此只做一次有界观察。
 const DEFAULT_EXECUTION_PORT_PROBE_MS = 3000;
 
-// TODO: 文档没有规定单次执行可产生的报告事件上限，暂限制为 10000 条，
-// 并在执行结果中记录被丢弃的数量，避免异常服务耗尽脚本内存。
-const MAX_REPORT_EVENTS = 10000;
+// 内部系统全量接受正常输入：不再限制单次执行可产生的报告事件条数，
+// 也不再因超出上限丢弃事件（用户口径：内部系统全量接受）。
 
 class ProtocolResponseTimeoutError extends Error {
     constructor(message) {
@@ -158,7 +157,6 @@ let connectionHandle = null;
 let currentClientId = "";
 let subscriptions = [];
 let reportEvents = [];
-let droppedReportEvents = 0;
 let brokerConfiguration = {...DEFAULT_BROKER_CONFIGURATION};
 
 function optionInteger(name, fallback, minimum, maximum) {
@@ -255,10 +253,7 @@ function compactEventValue(value, key = "", depth = 0) {
 }
 
 function appendReportEvent(topic, payload) {
-    if (reportEvents.length >= MAX_REPORT_EVENTS) {
-        reportEvents.shift();
-        droppedReportEvents += 1;
-    }
+    // 内部系统全量接受：报告事件全部保留，不再按条数上限丢弃最旧事件。
     reportEvents.push({
         Topic: topic,
         ReceivedAt: Date.now(),
@@ -351,7 +346,6 @@ export function cleanupTimeout() {
 export function initializeProtocol() {
     currentClientId = createClientId();
     reportEvents = [];
-    droppedReportEvents = 0;
 }
 
 /** 使用 Connector SDK 返回的宿主实际 MQTT 参数覆盖文档默认值。 */
@@ -948,16 +942,17 @@ export function isConnected() {
 }
 
 export function reportEventCount() {
-    return droppedReportEvents + reportEvents.length;
+    // 事件不再丢弃，计数就是缓冲区长度。
+    return reportEvents.length;
 }
 
 export function reportEventsSince(index) {
     const requestedIndex = Math.max(0, Number(index) || 0);
+    // 不再丢弃事件，索引即数组下标；保留 DroppedEventCount 字段及其恒定 0 值，
+    // 既有的执行结果消费者（vcarea_test.js）无需改动。
     return {
-        Events: reportEvents.slice(
-            Math.max(0, requestedIndex - droppedReportEvents)),
-        DroppedEventCount: Math.max(
-            0, droppedReportEvents - requestedIndex),
+        Events: reportEvents.slice(requestedIndex),
+        DroppedEventCount: 0,
     };
 }
 
@@ -977,7 +972,7 @@ export function waitForPlanStop(startIndex, timeoutMs) {
     let scanned = startIndex;
     const scanBufferedEvents = () => {
         const snapshot = reportEventsSince(scanned);
-        scanned += snapshot.DroppedEventCount + snapshot.Events.length;
+        scanned += snapshot.Events.length;
         for (const event of snapshot.Events) {
             if (event.Topic === REPORT_TOPICS.caseStop && stopObservedAt === 0) {
                 deadline = Date.now() + executionTimeout();
@@ -1026,6 +1021,5 @@ export function resetProtocol() {
     currentClientId = "";
     subscriptions = [];
     reportEvents = [];
-    droppedReportEvents = 0;
     brokerConfiguration = {...DEFAULT_BROKER_CONFIGURATION};
 }

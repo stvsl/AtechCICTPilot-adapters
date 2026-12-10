@@ -18,9 +18,7 @@ import {
 } from "./protocol.js";
 import {sha256Hex} from "./sha256.js";
 
-// TODO: 接口文档没有规定报告包上限，以下限制用于避免无界内存占用。
-const MAX_REPORT_PACKETS = 100000;
-const MAX_REPORT_BYTES = 512 * 1024 * 1024;
+// 内部系统全量接受：报告包数量与报告总字节数不再设上限（用户口径）。
 const RECEIVE_POLL_INTERVAL_MS = 250;
 
 /** 旧版报告格式对应的产物媒体类型。 */
@@ -85,11 +83,12 @@ function reportMetadata(response) {
     const packetCount = Number(data.PushPackCount);
     const byteCount = Number(data.ReportBytesSize);
     const format = Number(data.FileFormatType);
+    // 内部系统全量接受：不再校验报告包数量与总字节数上限，只保留结构校验
+    // （主题/凭据非空、包数与字节数为整数且非负、格式类型为 ZIP）。
     if (topic === "" || voucher === ""
             || !Number.isInteger(packetCount) || packetCount < 1
-            || packetCount > MAX_REPORT_PACKETS
             || !Number.isInteger(byteCount) || byteCount < 0
-            || byteCount > MAX_REPORT_BYTES || format !== 0) {
+            || format !== 0) {
         throw new Error("报告下载应答包含无效的推送元数据");
     }
     return {

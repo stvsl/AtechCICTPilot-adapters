@@ -35,9 +35,7 @@ export function prepareConfiguration() {
     if (files.length !== 1 || !/\.ya?ml$/i.test(files[0].name)) {
         throw new Error("配置 ZIP 内必须只包含一份 .yaml 或 .yml 文件");
     }
-    if (files[0].size > 64 * 1024) {
-        throw new Error("YAML 配置不能超过 64 KiB");
-    }
+    // 内部系统全量接受：YAML 配置字节数不再设上限，只保留“ZIP 内唯一 YAML”校验。
     const config = parseConfiguration(fs.readText(files[0].uri));
     for (const [input, option] of Object.entries(FIRMWARE)) {
         const value = requirement(input, input !== "APP_FILE");

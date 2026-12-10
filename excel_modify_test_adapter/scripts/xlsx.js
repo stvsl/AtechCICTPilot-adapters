@@ -12,10 +12,6 @@ const strictNamespace = "http://purl.oclc.org/ooxml/spreadsheetml/main";
 const officeRelations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const strictRelations = "http://purl.oclc.org/ooxml/officeDocument/relationships";
 const packageRelations = "http://schemas.openxmlformats.org/package/2006/relationships";
-const maximumFileBytes = 16 * 1024 * 1024;
-const maximumExpandedBytes = 32 * 1024 * 1024;
-const maximumPartBytes = 8 * 1024 * 1024;
-const maximumParts = 512;
 
 function fail(message) {
     throw new Error("ExcelModifyTest: " + message);
@@ -70,10 +66,10 @@ function resolveWorkbookTarget(target) {
 }
 
 function openParts(bytes) {
-    if (!(bytes instanceof Uint8Array) || bytes.length > maximumFileBytes) {
-        fail("输入不是字节数组，或超过 16 MiB 上限");
+    // 内部系统全量接受：输入字节数不再设上限，只保留“必须是字节数组”的结构校验。
+    if (!(bytes instanceof Uint8Array)) {
+        fail("输入不是字节数组");
     }
-    let expandedBytes = 0;
     const names = new Set();
     const parts = unzipSync(bytes, {
         filter: function (part) {
@@ -81,11 +77,6 @@ function openParts(bytes) {
                 fail("ZIP 存在重复部件: " + part.name);
             }
             names.add(part.name);
-            expandedBytes += part.originalSize;
-            if (names.size > maximumParts || part.originalSize > maximumPartBytes
-                || expandedBytes > maximumExpandedBytes) {
-                fail("工作簿解压资源超过上限");
-            }
             if (/^\/|\\|:|\u0000/.test(part.name)
                 || part.name.split("/").some(function (segment) {
                     return segment === ".." || segment === ".";
@@ -98,16 +89,7 @@ function openParts(bytes) {
             return true;
         }
     });
-    // 额外检查实际展开长度，不将归档元数据当作可信输入。
-    const actualSize = Object.values(parts).reduce(function (sum, part) {
-        if (part.length > maximumPartBytes) {
-            fail("工作簿部件超过上限");
-        }
-        return sum + part.length;
-    }, 0);
-    if (actualSize > maximumExpandedBytes) {
-        fail("工作簿解压资源超过上限");
-    }
+    // 内部系统全量接受：不再按部件大小与解压展开量拒绝工作簿。
     return parts;
 }
 
@@ -277,9 +259,7 @@ export function modifyCfgDriverFile(bytes, timestamp) {
     parts[modifiedPart] = strToU8(modifiedSource);
     // 重新封装 ZIP，但其它部件的展开字节完全复用，外部链接不会丢失或访问。
     const output = zipSync(parts, { level: 6 });
-    if (output.length > maximumFileBytes) {
-        fail("输出超过 16 MiB 上限");
-    }
+    // 内部系统全量接受：输出字节数不再设上限。
     return {
         bytes: output,
         report: {

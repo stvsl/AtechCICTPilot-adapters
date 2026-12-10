@@ -21,8 +21,8 @@ export const CENTRAL_SERVICE_RELATIVE_PATH =
 /** 已知不包含 VCarEA 主程序的子服务目录名。 */
 const SERVICE_DIRECTORIES = ["centralservices", "drivers", "executor"];
 
-/** 向上回退的最大层数，避免异常配置导致路径被无限裁剪。 */
-const MAXIMUM_PARENT_STEPS = 4;
+/** 向上回退的最大层数；放宽到 64 层以适配较深的安装目录，仍防无限裁剪。 */
+const MAXIMUM_PARENT_STEPS = 64;
 
 function asText(value) {
     return value === undefined || value === null ? "" : String(value).trim();

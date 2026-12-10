@@ -12,7 +12,6 @@ const PROJECT_FIELD = "VCAR_EA_PROJECT";
 // 每次请求都有独立的 temp:// 根；直接解压到根下的固定目录，无需预先创建父目录。
 const PROJECT_ROOT_URI = "temp://case-selection-project";
 const MAXIMUM_GROUP_NAME_LENGTH = 256;
-const MAXIMUM_CASE_TREE_LEAVES = 4096;
 
 function text(value) {
     return value === undefined || value === null ? "" : String(value).trim();
@@ -91,10 +90,7 @@ export function provideCases(input) {
     if (planPaths.length === 0) {
         return emptyTree();
     }
-    if (planPaths.length > MAXIMUM_CASE_TREE_LEAVES) {
-        throw new Error(`工程内 .plan 文件超过平台用例树上限 `
-                        + `${MAXIMUM_CASE_TREE_LEAVES} 个`);
-    }
+    // 内部系统全量接受：不再限制工程内 .plan 数量（用户口径）。
     // 稳定排序：按工程内相对路径字典序，选择树与后续执行选择器一致。
     planPaths.sort();
     return planTree(planPaths);

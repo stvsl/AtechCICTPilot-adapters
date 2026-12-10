@@ -15,10 +15,8 @@
  *
  * 本模块只做工程包解析与纯结构投影，不写工作区、不产生任务事件。
  *
- * 用例条数不设上限：真实诊断工程（6 个配置共享一批测试环境）单个包就有数千条
- * 唯一用例、数万个“配置×单元×用例”位置，任何按条数拒绝的做法都会让选择对话框
- * 直接失败。保留的上限只针对单个文件字节数、名称/路径长度与配置解析深度，
- * 它们约束的是单次解析的资源占用，不是工程的规模。
+ * 用例条数、工程包与单个文件大小都不设上限（内部系统要求全量接受，规模由工程本身
+ * 决定）。这里只保留名称/路径这类结构校验：它们防的是畸形输入，不按数量或字节拒绝。
  */
 import * as fs from "@atech/fs";
 
@@ -41,8 +39,6 @@ import {
 const CANOE_MANIFEST_NAME = "canoe.json";
 const MAX_CASE_NAME_LENGTH = 4096;
 const MAX_GROUP_NAME_LENGTH = 256;
-const MAX_PATH_LENGTH = 512;
-const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 /*
  * 字节→字符串的分块字节数：String.fromCharCode 只接受参数列表，必须分块调用。
  * 该值同时决定单次批量转换的规模（过大在部分解释器里会触顶参数上限）。
@@ -50,14 +46,8 @@ const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 const BYTE_CHUNK_BYTES = 65536;
 /* 非 ASCII 字节定位：原生正则扫描，避免脚本层逐字节判断。 */
 const NON_ASCII = /[^\x00-\x7F]/g;
-/* 测试模块文本单文件上限；超限按“枚举不完整”处理，不用单个模块阻断任务。 */
-const MAX_MODULE_TEXT_BYTES = 2 * 1024 * 1024;
-/*
- * .cbf 编译产物按整文件扫描：宿主单次读取上限 64 MiB；这里取更小的值作为
- * 输入规模边界（限制单次解析的内存占用），超过即记为“枚举不完整”，不做部分解析。
- */
-const MAX_COMPILED_SCAN_BYTES = 4 * 1024 * 1024;
-const MAXIMUM_TEST_MODULES = 256;
+/* 会被真正解析的测试模块后缀：与下面模块循环的分支保持一致。 */
+const PARSED_MODULE_SUFFIXES = [".vxt", ".xml", ".can", ".cin", ".c", ".cbf", ".canencr", ".cinencr"];
 /* 平台用例树中存在、但本插件枚举不到的用例，在执行树里单独成组。 */
 const UNENUMERATED_UNIT_NAME = "未枚举用例";
 
@@ -105,7 +95,7 @@ function safeRelativeConfigurationPath(value, field) {
         fail(field + " 必须是相对 .cfg 路径字符串");
     }
     const path = value.trim();
-    if (path === "" || path.length > MAX_PATH_LENGTH
+    if (path === ""
             || path.includes("\\") || path.startsWith("/") || path.includes(":")
             || path.split("/").some((part) =>
                 part === "" || part === "." || part === "..")
@@ -164,9 +154,6 @@ function readProjectText(file) {
     if (typeof content !== "string") {
         return null;
     }
-    if (content.length > MAX_TEXT_BYTES) {
-        fail("工程文件过大: " + file.relative);
-    }
     return content;
 }
 
@@ -181,9 +168,6 @@ function readProjectBytes(file) {
         const bytes = fs.readBytes(file.uri);
         if (bytes !== null && bytes !== undefined
                 && typeof bytes.length === "number") {
-            if (bytes.length > MAX_TEXT_BYTES * 2) {
-                fail("工程文件过大: " + file.relative);
-            }
             return bytes;
         }
     } catch (error) {
@@ -322,11 +306,7 @@ function readProjectStructureText(file) {
     if (bytes === null) {
         return null;
     }
-    const content = decodeProjectBytes(bytes);
-    if (content.length > MAX_TEXT_BYTES) {
-        fail("工程文件过大: " + file.relative);
-    }
-    return content;
+    return decodeProjectBytes(bytes);
 }
 
 function findCanoeManifest(files) {
@@ -603,10 +583,10 @@ function testEnvironmentUnits(configurationFile, content, files, cache) {
 }
 
 /*
- * 读取测试模块字节：状态未知、超过上限或读取失败返回 null。
+ * 读取测试模块字节：状态未知或读取失败返回 null。
  * 调用方把 null 记为“枚举不完整”，不因为单个模块阻断整个工程包。
  */
-function readModuleBytes(file, maximum) {
+function readModuleBytes(file) {
     let size = null;
     try {
         const info = fs.stat(file.uri);
@@ -616,11 +596,11 @@ function readModuleBytes(file, maximum) {
     } catch (error) {
         return null;
     }
-    if (size === null || size > maximum) {
+    if (size === null) {
         return null;
     }
     try {
-        const bytes = fs.readBytes(file.uri, maximum);
+        const bytes = fs.readBytes(file.uri);
         if (bytes === null || bytes === undefined || typeof bytes.length !== "number") {
             return null;
         }
@@ -631,8 +611,8 @@ function readModuleBytes(file, maximum) {
 }
 
 /* 读取测试模块文本；解码口径与 .cfg/.tse 一致（BOM → UTF-8 → latin-1）。 */
-function readModuleText(file, maximum) {
-    const bytes = readModuleBytes(file, maximum);
+function readModuleText(file) {
+    const bytes = readModuleBytes(file);
     return bytes === null ? null : decodeProjectBytes(bytes);
 }
 
@@ -642,7 +622,7 @@ function readModuleText(file, maximum) {
  * 同一个工程包的多个配置通常引用同一批测试模块（真实工程 6 个配置共用同一批
  * .tse/.vxt/.cbf）。没有缓存时每个配置都要重新读取、解码并解析全部模块，工作量
  * 按配置数线性放大；缓存按包内相对路径（小写）保存解码文本与解析结果，键与去重
- * 口径一致，保证与逐次重算完全同源。结构文本与模块文本的上限不同，分开保存。
+ * 口径一致，保证与逐次重算完全同源。结构文本与模块文本分开保存。
  */
 function newParseCache() {
     return {
@@ -665,11 +645,11 @@ function cachedStructureText(cache, file) {
     return cache.structure.get(key);
 }
 
-/* 测试模块文本：超过模块上限或读取失败返回 null，并按同一结论缓存。 */
+/* 测试模块文本：读取失败返回 null，并按同一结论缓存。 */
 function cachedModuleText(cache, file) {
     const key = file.relative.toLowerCase();
     if (!cache.module.has(key)) {
-        cache.module.set(key, readModuleText(file, MAX_MODULE_TEXT_BYTES));
+        cache.module.set(key, readModuleText(file));
     }
     return cache.module.get(key);
 }
@@ -710,11 +690,11 @@ function cachedEnvironment(cache, file, text) {
     return cache.environments.get(key);
 }
 
-/* 编译产物符号名；超过扫描上限或读取失败返回 null，并按同一结论缓存。 */
+/* 编译产物符号名；读取失败返回 null，并按同一结论缓存。 */
 function cachedCompiledCases(cache, file) {
     const key = file.relative.toLowerCase();
     if (!cache.compiled.has(key)) {
-        const bytes = readModuleBytes(file, MAX_COMPILED_SCAN_BYTES);
+        const bytes = readModuleBytes(file);
         cache.compiled.set(key, bytes === null ? null : compiledModuleCases(bytes));
     }
     return cache.compiled.get(key);
@@ -759,7 +739,7 @@ function hasEncryptedSibling(reference, base, files) {
  * 并对 .canencr/.cinencr 回退同目录同名 .cbf；同一配置内同名用例只在首次出现处保留。
  * 返回 { units, sources, complete }；complete=false 表示存在无法枚举的模块。
  */
-function configurationUnits(configurationFile, content, files, cache) {
+function configurationUnits(configurationFile, content, files, cache, report) {
     const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
     const locate = (fromRelative, reference) => {
         const relative = resolveProjectReference(fromRelative, reference);
@@ -777,10 +757,6 @@ function configurationUnits(configurationFile, content, files, cache) {
     let complete = true;
     const collect = (base, values) => {
         for (const value of values) {
-            if (references.length >= MAXIMUM_TEST_MODULES) {
-                complete = false;
-                return;
-            }
             references.push({ base, reference: value });
         }
     };
@@ -854,6 +830,14 @@ function configurationUnits(configurationFile, content, files, cache) {
     const vxtPrefixes = modules.filter((file) => isVxtModule(file.relative)).length > 1;
     for (const file of modules) {
         const suffix = moduleSuffix(file.relative);
+        // 只对真正要解析的测试模块上报：配置里还会引用 DLL 等无关文件。
+        if (PARSED_MODULE_SUFFIXES.includes(suffix)) {
+            notify(report, {
+                stage: "module",
+                configuration: configurationFile.relative,
+                module: file.relative
+            });
+        }
         if (suffix === ".vxt" || suffix === ".xml") {
             const parsed = cachedEnvironment(cache, file, cachedModuleText(cache, file));
             if (parsed === null) {
@@ -924,21 +908,29 @@ function configurationUnits(configurationFile, content, files, cache) {
  * 返回 { configurations, source, complete }；source 记录实际生效的来源，
  * complete=false 表示存在无法枚举的模块，供执行阶段区分“枚举不到”与“确实没有”。
  */
-function configurationsFromCfgFiles(chosen, files, cache) {
+function configurationsFromCfgFiles(chosen, files, cache, report) {
     const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
     const configurations = [];
     const sources = [];
     let complete = true;
-    for (const path of chosen) {
+    for (let index = 0; index < chosen.length; ++index) {
+        const path = chosen[index];
         const file = byPath.get(path.toLowerCase());
         if (file === undefined) {
             fail("工程包缺少 .cfg 文件: " + path);
         }
+        // 逐个配置上报：界面据此显示“正在解析哪个 cfg”，宿主据此按 cfg 分别计时。
+        notify(report, {
+            stage: "configuration",
+            index: index + 1,
+            total: chosen.length,
+            configuration: file.relative
+        });
         const content = cachedStructureText(cache, file);
         let units = content === null ? null : parseCfgCases(content, file);
         let configurationComplete = content !== null;
         if (units === null) {
-            const modules = configurationUnits(file, content, files, cache);
+            const modules = configurationUnits(file, content, files, cache, report);
             units = modules.units;
             configurationComplete = modules.complete;
             for (const source of modules.sources) {
@@ -972,9 +964,6 @@ function limitProject(configurations) {
     const names = [];
     const seen = new Set();
     for (const configuration of configurations) {
-        if (configuration.path.length > MAX_PATH_LENGTH) {
-            fail("工程配置路径过长: " + configuration.path);
-        }
         for (const item of configuration.cases) {
             if (item.unit.length > MAX_GROUP_NAME_LENGTH) {
                 fail("测试单元名过长: " + item.unit);
@@ -1038,8 +1027,10 @@ export function loadProjectCases(projectUri, options) {
         }
     }
     // 用例来源：JSON .cfg 的 TestUnits/TestCases，或 .cfg/.tse 测试节点引用的测试模块。
+    // onProgress 是可选的旁路回调：宿主据此显示当前 cfg 并按 cfg 计时，缺省不影响解析。
+    const report = typeof settings.onProgress === "function" ? settings.onProgress : null;
     const cache = newParseCache();
-    const fromCfg = configurationsFromCfgFiles(chosen, files, cache);
+    const fromCfg = configurationsFromCfgFiles(chosen, files, cache, report);
     let configurations = fromCfg.configurations;
     const source = fromCfg.source;
     // 用例文件路径已经相对于工程根；统一成 available 中的真实大小写路径。
@@ -1072,20 +1063,17 @@ function groupDisplayName(path) {
 
 /*
  * 生成离线选择树：每个配置一个分组；有 TestUnit 时再分单元组。
- * 平台树要求 caseName 唯一，因此同名用例只在首次出现处保留叶子；
- * 执行阶段仍会把它展开到所有配置/单元（见 buildExecutionCases）。
+ *
+ * 不对配置之间做去重：同一个用例名会出现在多个 cfg（真实工程 6 个配置共享同一批
+ * 测试环境），只保留首次出现会让界面看起来“只解析了一个 cfg”。选择语义仍按用例名
+ * （平台列表只带 caseName），执行阶段会把同名用例展开到所有配置/单元。
  */
 export function projectCaseTree(project) {
-    const seen = new Set();
     const cases = [];
     for (const configuration of project.configurations) {
         const unitOrder = [];
         const byUnit = new Map();
         for (const item of configuration.cases) {
-            if (seen.has(item.name)) {
-                continue;
-            }
-            seen.add(item.name);
             const unit = item.unit;
             if (!byUnit.has(unit)) {
                 byUnit.set(unit, []);

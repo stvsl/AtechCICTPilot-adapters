@@ -28,8 +28,12 @@ function integerInput(key, fallback, minimum, maximum) {
         throw new Error(key + " 必须为非负整数");
     }
     const number = Number(value);
-    if (!Number.isSafeInteger(number) || number < minimum || number > maximum) {
-        throw new Error(key + " 必须位于 " + minimum + " 到 " + maximum + " 之间");
+    // 内部系统全量接受：省略 maximum 时不设数量上限，只要求是非负安全整数。
+    if (!Number.isSafeInteger(number) || number < minimum
+        || (maximum !== undefined && number > maximum)) {
+        throw new Error(maximum === undefined
+            ? key + " 必须是不小于 " + minimum + " 的整数"
+            : key + " 必须位于 " + minimum + " 到 " + maximum + " 之间");
     }
     return number;
 }
@@ -71,9 +75,11 @@ function publishStageArtifacts(index) {
 
 export function seedStages() {
     state.config = {
-        stageCount: integerInput("STAGE_COUNT", 3, 1, 100),
+        // STAGE_COUNT 与 FAIL_AT_STAGE 不再设上限：内部系统全量接受；
+        // FAIL_AT_STAGE 仍由紧随其后的 failAtStage <= stageCount 约束。
+        stageCount: integerInput("STAGE_COUNT", 3, 1),
         delayMs: integerInput("STAGE_DELAY_MS", 500, 0, 10000),
-        failAtStage: integerInput("FAIL_AT_STAGE", 0, 0, 100)
+        failAtStage: integerInput("FAIL_AT_STAGE", 0, 0)
     };
     if (state.config.failAtStage > state.config.stageCount) {
         throw new Error("FAIL_AT_STAGE 不能超过 STAGE_COUNT");

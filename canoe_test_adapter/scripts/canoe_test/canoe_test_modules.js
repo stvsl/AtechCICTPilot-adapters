@@ -141,14 +141,16 @@ export function caplSourceCases(content) {
     return names;
 }
 
-/* 字节按 latin-1 转字符串：与平台 ISO_8859_1 读取口径一致。 */
+/*
+ * 字节按 latin-1 转字符串：与平台 ISO_8859_1 读取口径一致。
+ * 直接用字节视图分块批量转换；逐字节 push 成数组再 apply 的写法在解释器里是
+ * 每字节一次脚本层操作，数 MiB 的编译产物会直接吃掉提供器预算。
+ */
 function latin1Text(bytes) {
     const pieces = [];
-    const slice = Function.prototype.call.bind(Array.prototype.slice);
     for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
         const end = Math.min(offset + CHUNK_BYTES, bytes.length);
-        const chunk = slice(bytes.subarray(offset, end));
-        pieces.push(String.fromCharCode.apply(null, chunk));
+        pieces.push(String.fromCharCode.apply(null, bytes.subarray(offset, end)));
     }
     return pieces.join("");
 }

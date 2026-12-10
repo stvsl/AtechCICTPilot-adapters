@@ -1,5 +1,4 @@
 const MAX_CASE_NAME_LENGTH = 4096;
-const MAX_SELECTED_CASES = 4096;
 
 // GUI 和平台均写回 {caseName, variant}。CANoe 按 caseName 匹配。
 export function parseCaseSelectionText(source) {
@@ -13,8 +12,8 @@ export function parseCaseSelectionText(source) {
     } catch (error) {
         throw new Error("TEST_CASE_IDS 不是有效 JSON: " + error.message);
     }
-    if (!Array.isArray(items) || items.length > MAX_SELECTED_CASES) {
-        throw new Error(`TEST_CASE_IDS 必须为最多 ${MAX_SELECTED_CASES} 项的用例数组`);
+    if (!Array.isArray(items)) {
+        throw new Error("TEST_CASE_IDS 必须为用例数组");
     }
     const names = new Set();
     for (const [index, item] of items.entries()) {
@@ -39,7 +38,7 @@ export function parseCaseSelectionText(source) {
     return Array.from(names);
 }
 
-// 同名用例只在选择树中去重，执行时保留已确认归属的各个工程。
+// 平台列表本身按 caseName 唯一；执行时按归属展开到各个工程（树不再跨配置去重）。
 export function planSelectedCases(configurations, selectedNames) {
     const selected = new Set(selectedNames);
     const unmatched = new Set(selected);

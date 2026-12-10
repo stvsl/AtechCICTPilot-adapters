@@ -8,11 +8,31 @@
  *
  * 只读取宿主暂存的只读 input:// 工程包，不访问 CLI/COM/网络，无顶层副作用。
  * 工程包缺失或无可用例时返回合法空树，让选择对话框显示空态。
+ *
+ * 解析过程经 task.info 上报结构化进度标记（见 PROGRESS_MARKER）：界面据此显示当前
+ * 正在解析的 cfg，宿主据此按 cfg 分别计算停滞超时。上报失败不影响解析结果。
  */
+import * as task from "@atech/task";
+
 import { loadProjectCases, projectCaseTree } from "./hello_world/project_cases.js";
+
+/* 进度标记前缀：与宿主 src/service/application/offline/provider.rs 的常量必须一致。 */
+const PROGRESS_MARKER = "__offline_case_progress__";
 
 function text(value) {
     return value === undefined || value === null ? "" : String(value).trim();
+}
+
+/*
+ * 把解析进度交给宿主：载荷是紧凑 JSON，宿主按前缀识别后投影到快照。
+ * 基座（非任务）环境没有 task 模块时静默跳过，绝不让进度影响解析。
+ */
+function reportProgress(update) {
+    try {
+        task.info(PROGRESS_MARKER + JSON.stringify(update));
+    } catch (error) {
+        // 进度是旁路信息；上报失败不应打断工程解析。
+    }
 }
 
 export function provideCases(input) {
@@ -27,7 +47,8 @@ export function provideCases(input) {
     const project = loadProjectCases(projectUri, {
         deviceVersion: text(devices.CANOE_VERSION),
         extractionRoot: "temp://hello-offline-cases-" + Date.now() + "-"
-            + Math.floor(Math.random() * 1000000000)
+            + Math.floor(Math.random() * 1000000000),
+        onProgress: reportProgress
     });
     return projectCaseTree(project);
 }
