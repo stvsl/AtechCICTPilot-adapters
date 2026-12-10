@@ -578,10 +578,15 @@ function caseNodeId(plan, position) {
 }
 
 function publishCaseList(plan, names) {
+    const file = baseName(plan.configuration);
+    const sameName = configurationPlans.some((other) => other !== plan
+        && normalize(baseName(other.configuration)) === normalize(file));
     taskCase.publish({
         configId: plan.configId,
-        name: baseName(plan.configuration),
-        nodes: names.map((name, index) => ({nodeId: caseNodeId(plan, index), type: "case", name}))
+        name: sameName ? plan.configuration : file,
+        nodes: names.map((name, index) => ({
+            nodeId: caseNodeId(plan, index), type: "case", name, status: "none"
+        }))
     });
 }
 
