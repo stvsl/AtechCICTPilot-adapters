@@ -1,5 +1,8 @@
+import {configurationValues, readFields} from "../scripts/bootload/fields.js";
+import {normalizeConfiguration} from "./configuration.mjs";
+
 const encoder = new TextEncoder();
-const filename = encoder.encode("bootload.yaml");
+
 
 export function configurationYaml(configuration) {
     const newline = String.fromCharCode(10);
@@ -15,8 +18,14 @@ function crc32(data) {
     return (crc ^ 0xffffffff) >>> 0;
 }
 
-// 示例归档固定为单个 STORE 成员、UTF-8 文本；不接受路径或任意文件。
-export function taskArchive(yaml) {
+// 只生成一个 UTF-8 YAML 成员；编辑时保留用户原包内的成员名。
+export function taskArchive(yaml, member = "bootload.yaml") {
+    if (typeof member !== "string" || /[\\:\x00-\x1f]/.test(member)
+            || member.split("/").some((part) => !part || part === "." || part === "..")) {
+        throw new Error("配置 ZIP 成员路径无效。");
+    }
+    const filename = encoder.encode(member);
+    if (filename.length > 65535) throw new Error("配置 ZIP 成员路径过长。");
     const data = encoder.encode(yaml);
     if (!data.length || data.length > 64 * 1024) throw new Error("任务 YAML 大小超出允许范围。");
     const central = 30 + filename.length + data.length;
@@ -29,6 +38,7 @@ export function taskArchive(yaml) {
     const checksum = crc32(data);
     u32(0, 0x04034b50);
     u16(4, 20);
+    u16(6, 0x800);
     u16(12, 33); // DOS 日期 1980-01-01。
     u32(14, checksum);
     u32(18, data.length);
@@ -39,6 +49,7 @@ export function taskArchive(yaml) {
     u32(central, 0x02014b50);
     u16(central + 4, 20);
     u16(central + 6, 20);
+    u16(central + 8, 0x800);
     u16(central + 14, 33);
     u32(central + 16, checksum);
     u32(central + 20, data.length);
@@ -53,6 +64,26 @@ export function taskArchive(yaml) {
     return bytes;
 }
 
-export function configurationArchive(configuration) {
-    return taskArchive(configurationYaml(configuration));
+export function readSelection(entries) {
+    if (!Array.isArray(entries) || entries.length !== 1 || !/\.ya?ml$/i.test(entries[0].path)) {
+        throw new Error("配置 ZIP 内必须只包含一份 .yaml 或 .yml 文件");
+    }
+    const {path, bytes} = entries[0];
+    if (!(bytes instanceof ArrayBuffer) || bytes.byteLength > 64 * 1024) throw new Error("无效的 YAML 配置大小");
+    const fields = readFields(new TextDecoder("utf-8", {fatal: true}).decode(bytes));
+    return {member: path, fields, form: normalizeConfiguration(configurationValues(fields))};
+}
+
+export function configurationArchive(configuration, selection) {
+    const fields = normalizeConfiguration(configuration);
+    if (selection) {
+        for (const [key, value] of Object.entries(selection.fields)) {
+            if (key === "force" || key === "verbose"
+                    || (fields.mode === selection.fields.mode && !Object.hasOwn(fields, key))) {
+                fields[key] = value;
+            }
+        }
+    }
+    configurationValues(fields);
+    return taskArchive(configurationYaml(fields), selection?.member);
 }

@@ -1,3 +1,5 @@
+import {configurationArchive, readSelection} from "./task-archive.mjs";
+
 const PROTOCOL = "atech.plugin-ui";
 const VERSION = 1;
 const MESSAGE_LIMIT = 1024 * 1024;
@@ -62,6 +64,7 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
     let sendSeq = 0;
     let requestId = 0;
     let init;
+    let selection;
     const pending = new Map();
     let readyResolve;
     let readyReject;
@@ -101,6 +104,10 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
             if (!message.body.capabilities.includes("save_archive")) {
                 throw new Error("宿主未签发配置归档能力。");
             }
+            if (message.body.selection != null) {
+                if (!message.body.capabilities.includes("read_selection")) throw new Error("宿主未授权读取所选配置。");
+                selection = readSelection(message.body.selection);
+            }
             session = message.session;
             receiveSeq = message.seq;
             init = message.body;
@@ -113,7 +120,7 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
         } catch (error) { fail(error); }
     };
     windowRef.addEventListener("message", onWindowMessage);
-    const hello = envelope("ui.ready", "pending", 1, "ready-1", {schemaVersion: 1});
+    const hello = envelope("ui.ready", "pending", 1, "ready-1", {schemaVersion: 1, readSelection: true});
     try { parent.postMessage(hello, "*", []); } catch (error) { fail(error); }
     readyTimer = setTimeout(() => fail(new Error("连接宿主超时；请在宿主页面中打开此插件。")), timeoutMs);
     const request = async (kind, body, transfer = [], responseKinds = []) => {
@@ -135,7 +142,7 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
                 id: init.source?.packageId,
                 name: init.source?.packageName || init.source?.packageId,
                 filename: init.source?.configFileName || "configuration.zip",
-                configuration: init.config,
+                configuration: selection?.form ?? init.config,
             }];
             return records.filter((item) => item && typeof item.id === "string").map((item) => ({
                 id: item.id, name: item.name || item.id, filename: item.filename || "configuration.zip",
@@ -145,8 +152,7 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
         async stageConfiguration({packageId, configuration}) {
             await ready;
             const selectedPackageId = String(packageId || "");
-            const {configurationArchive} = await import("./task-archive.mjs");
-            const bytes = archiveBuffer(configurationArchive(configuration));
+            const bytes = archiveBuffer(configurationArchive(configuration, selection));
             const digest = await sha256(bytes);
             const configArchive = {format: "atech-bootload-config/v1", byteLength: bytes.byteLength, sha256: digest, bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)};
             const body = await request("ui.config_archive", {mode: init.mode, packageId: selectedPackageId, archive: configArchive.bytes, sha256: digest, size: bytes.byteLength}, [configArchive.bytes], ["host.config_archive_result"]);

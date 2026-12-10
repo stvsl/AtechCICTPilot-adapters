@@ -6,7 +6,7 @@
     "PackageId": "atech_bootload_adapter",
     "PackageNameCN": "埃泰克BootLoader刷写工具适配器",
     "PackageNameEN": "ATECH Bootloader Flash Tool Adapter",
-    "PackageVersion": "1.0.1",
+    "PackageVersion": "1.0.2",
     "DescriptionCN": "埃泰克BootLoader刷写工具",
     "DescriptionEN": "ATECH BootLoader Flash Tool",
     "Author": "DOTRUST",

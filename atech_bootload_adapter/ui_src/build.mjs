@@ -9,6 +9,8 @@ const assets = [
     "lib/components.css", "lib/components.mjs", "lib/spin.mjs",
     "src/page.mjs", "src/host-api.mjs", "src/protocol-transport.mjs", "src/mock-host.mjs", "src/configuration.mjs", "src/task-archive.mjs",
 ];
+const shared = ["scripts/bootload/fields.js", "scripts/vendor/js-yaml.js", "scripts/vendor/js-yaml.LICENSE"];
+assets.push(...shared);
 const flags = process.argv.slice(2);
 const check = flags.length === 1 && flags[0] === "--check";
 if (flags.length && !check) throw new Error("用法：node ui_src/build.mjs [--check]");
@@ -25,7 +27,10 @@ async function checkInventory(directory, prefix = "") {
 }
 if (check) await checkInventory(fileURLToPath(new URL("../ui/", import.meta.url)));
 for (const path of assets) {
-    const source = await readFile(new URL(path, import.meta.url));
+    let source = await readFile(new URL(shared.includes(path) ? "../" + path : path, import.meta.url));
+    if (path === "src/task-archive.mjs") {
+        source = Buffer.from(source.toString("utf8").replace("../../scripts/bootload/", "../scripts/bootload/"));
+    }
     const destination = new URL(`../ui/${path}`, import.meta.url);
     if (check) {
         if (!source.equals(await readFile(destination))) throw new Error(`静态产物已过期：${path}`);

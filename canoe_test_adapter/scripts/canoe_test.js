@@ -577,13 +577,17 @@ function caseNodeId(plan, position) {
     return plan.configId + "_case_" + (position + 1);
 }
 
-function publishCaseList(plan, names) {
+function configurationName(plan) {
     const file = baseName(plan.configuration);
     const sameName = configurationPlans.some((other) => other !== plan
         && normalize(baseName(other.configuration)) === normalize(file));
+    return sameName ? plan.configuration : file;
+}
+
+function publishCaseList(plan, names) {
     taskCase.publish({
         configId: plan.configId,
-        name: sameName ? plan.configuration : file,
+        name: configurationName(plan),
         nodes: names.map((name, index) => ({
             nodeId: caseNodeId(plan, index), type: "case", name, status: "none"
         }))
@@ -1367,7 +1371,7 @@ function addProjectStage(index) {
     }
     task.addStage({
         stageId: plan.configId,
-        name: `执行 CANoe 工程 ${index + 1}/${configurationPlans.length}: ${plan.configuration}`,
+        name: configurationName(plan),
         exportName: "executeProject",
         timeoutMs: 86400000,
         arguments: [index]
@@ -1543,8 +1547,16 @@ export function summarizeExecution() {
     const failures = projectOutcomes.filter((project) => project.Status !== "passed");
     task.progress(100);
     if (failures.length > 0) {
-        const failedNames = failures.map((project) => project.Configuration).join(", ");
-        throw new Error(`CANoe execution failed for ${failures.length} project(s): ${failedNames}`);
+        const reasons = failures.map((project) => {
+            const reason = [project.ExecutionError, ...project.ReportErrors].filter(Boolean).join("; ")
+                || project.Results.filter((item) => !item.passed)
+                    .map((item) => (item.name || item.id) + " · " + item.verdict).join(", ")
+                || "测试未完成";
+            const license = reason.includes("Function is only available with valid application license.")
+                ? "CANoe 需要有效的应用许可证 · " : "";
+            return project.Configuration + " · " + license + reason;
+        });
+        throw new Error("CANoe 工程执行失败\n" + reasons.join("\n"));
     }
 }
 

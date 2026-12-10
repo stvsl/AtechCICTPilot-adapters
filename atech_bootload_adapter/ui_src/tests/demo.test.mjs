@@ -9,8 +9,54 @@ import {fileURLToPath} from "node:url";
 import {ENGINEERING_PACKAGE_TYPE, normalizeConfiguration} from "../src/configuration.mjs";
 import {createHostApi, mockRequested} from "../src/host-api.mjs";
 import {createMockHost} from "../src/mock-host.mjs";
-import {taskArchive} from "../src/task-archive.mjs";
+import {configurationArchive, readSelection, taskArchive} from "../src/task-archive.mjs";
 import {createProtocolTransport, validateEnvelope} from "../src/protocol-transport.mjs";
+
+const selected = (yaml, path = "参数/客户.YmL") => [{path, bytes: new TextEncoder().encode(yaml).buffer}];
+function savedEntry(bytes) {
+    const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const length = header.getUint16(26, true);
+    assert.ok(header.getUint16(6, true) & 0x800);
+    return {path: new TextDecoder().decode(bytes.subarray(30, 30 + length)),
+        bytes: bytes.slice(30 + length, 30 + length + header.getUint32(18, true)).buffer};
+}
+
+test("编辑时保留原成员名、隐藏参数和缺省语义", () => {
+    const source = readSelection(selected("mode: can-download\nproject: A\ndriver: D\nfd-baud: 2000000\nforce: true\n"));
+    assert.equal(source.form.baud, 500000);
+    assert.equal(source.form.force, undefined);
+    const edited = readSelection([savedEntry(configurationArchive({...source.form, project:"B"}, source))]);
+    assert.equal(edited.member, source.member);
+    assert.equal(edited.fields["fd-baud"], 2000000);
+    assert.equal(edited.fields.verbose, undefined);
+    assert.equal(edited.fields.force, true);
+    assert.equal(edited.form.project, "B");
+    const other = readSelection(selected("mode: doip-download\nproject: P\nentity: 192.0.2.2\nsource: '0001'\nversion: '02'\nverbose: true\n"));
+    const same = readSelection([savedEntry(configurationArchive(other.form, other))]);
+    assert.equal(same.fields.source, "0001");
+    assert.equal(same.fields.version, "02");
+    for (const [original, replacement] of [[source, other], [other, source]]) {
+        const changed = readSelection([savedEntry(configurationArchive(replacement.form, original))]);
+        assert.equal(changed.fields.force, original.fields.force);
+        assert.equal(changed.fields.verbose, original.fields.verbose);
+        for (const key of ["fd-baud","source","version"]) assert.equal(changed.fields[key], undefined);
+    }
+});
+
+test("拒绝多成员、无效编码和不能按当前传输模式执行的参数", () => {
+    const prefix = "mode: can-download\nproject: A\ndriver: D\n";
+    for (const yaml of ["project: misplaced\n" + prefix, prefix + "project: duplicate",
+        prefix + "---\n" + prefix, prefix + "extra: &loop [*loop]", prefix + "force: 1",
+        prefix + "channel: -1", prefix + "timeout: 20", prefix + "fd-baud: .inf",
+        "mode: doip-download\nproject: A\nentity: 192.0.2.1\nsource: 0xAA",
+        "mode: doip-download\nproject: A\nentity: 192.0.2.1\nmulticast: 256.0.0.1",
+        "mode: doip-download\nproject: A\nentity: 192.0.2.1\nfd: false"]) {
+        assert.throws(() => readSelection(selected(yaml)));
+    }
+    assert.throws(() => readSelection([...selected(prefix), ...selected(prefix, "b.yml")]));
+    assert.throws(() => readSelection(selected(prefix, "a.txt")));
+    assert.throws(() => readSelection([{path:"a.yml", bytes: Uint8Array.of(255).buffer}]));
+});
 
 test("发包界面与通过测试的源界面一致", () => {
     const build = fileURLToPath(new URL("../build.mjs", import.meta.url));

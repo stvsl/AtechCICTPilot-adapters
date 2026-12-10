@@ -3,6 +3,7 @@ import * as cli from "@atech/cli";
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 
+import {openFaultDiagnostic} from "./open_diagnostics.js";
 import {Poller, errorMessage} from "./poller.js";
 
 const CANOE_PROG_ID = "CANoe.Application";
@@ -128,10 +129,6 @@ function isTransientActivationFailure(error) {
         || isTransientComFailure(error) || isAutomationDisconnectFailure(error)
         || /0x80080005|server execution failed|服务器运行失败/i
             .test(errorMessage(error));
-}
-
-function isTransientOpenFailure(error) {
-    return /COM invocation failed/i.test(errorMessage(error));
 }
 
 function normalizeNativePath(value) {
@@ -841,18 +838,25 @@ export class CanoeSession {
                 release(this.measurement);
                 this.measurement = null;
                 this.debug(`openConfiguration: calling Application.Open (${configurationUri})`);
-                const result = this.application.call(
-                    "Open", fs.nativePath(configurationUri), true, false);
+                const nativePath = fs.nativePath(configurationUri);
+                const startedAt = Date.now();
+                let result;
+                try {
+                    result = this.application.call("Open", nativePath, true, false);
+                } catch (error) {
+                    const failure = contextualError("CANoe Application.Open failed", error);
+                    try {
+                        const message = await openFaultDiagnostic(error, configurationUri, this.version,
+                            this.process && this.process.pid, startedAt, cli, task);
+                        if (message) task.warning(message);
+                    } finally {
+                        // 诊断不可用或记录被取消时仍交回原始 COM 回执。
+                        throw failure;
+                    }
+                }
                 this.checkOpenResult(result);
                 this.configurationUri = requestedUri;
             } catch (error) {
-                if (isTransientOpenFailure(error)) {
-                    const disconnected = contextualError(
-                        "CANoe Application became unavailable after initialization",
-                        error);
-                    disconnected.canoeFatal = true;
-                    throw disconnected;
-                }
                 if (error && typeof error === "object") {
                     error.canoeFatal = true;
                 }
