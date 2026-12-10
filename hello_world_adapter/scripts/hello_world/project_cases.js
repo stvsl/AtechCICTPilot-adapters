@@ -14,6 +14,11 @@
  *    只依赖其中的 ASCII 结构与路径，绝不猜测二进制内容。
  *
  * 本模块只做工程包解析与纯结构投影，不写工作区、不产生任务事件。
+ *
+ * 用例条数不设上限：真实诊断工程（6 个配置共享一批测试环境）单个包就有数千条
+ * 唯一用例、数万个“配置×单元×用例”位置，任何按条数拒绝的做法都会让选择对话框
+ * 直接失败。保留的上限只针对单个文件字节数、名称/路径长度与配置解析深度，
+ * 它们约束的是单次解析的资源占用，不是工程的规模。
  */
 import * as fs from "@atech/fs";
 
@@ -34,13 +39,17 @@ import {
 } from "./canoe_test_modules.js";
 
 const CANOE_MANIFEST_NAME = "canoe.json";
-const MAX_CONFIGURATIONS = 64;
-const MAX_CASE_OCCURRENCES = 10000;
-const MAX_UNIQUE_CASES = 4096;
 const MAX_CASE_NAME_LENGTH = 4096;
 const MAX_GROUP_NAME_LENGTH = 256;
 const MAX_PATH_LENGTH = 512;
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
+/*
+ * 字节→字符串的分块字节数：String.fromCharCode 只接受参数列表，必须分块调用。
+ * 该值同时决定单次批量转换的规模（过大在部分解释器里会触顶参数上限）。
+ */
+const BYTE_CHUNK_BYTES = 65536;
+/* 非 ASCII 字节定位：原生正则扫描，避免脚本层逐字节判断。 */
+const NON_ASCII = /[^\x00-\x7F]/g;
 /* 测试模块文本单文件上限；超限按“枚举不完整”处理，不用单个模块阻断任务。 */
 const MAX_MODULE_TEXT_BYTES = 2 * 1024 * 1024;
 /*
@@ -63,6 +72,23 @@ function text(value) {
 function directoryOf(path) {
     const separator = path.lastIndexOf("/");
     return separator < 0 ? "" : path.substring(0, separator);
+}
+
+/*
+ * 解析进度上报：只在调用方提供了 report 时调用，异常一律吞掉。
+ *
+ * 进度是给界面和宿主看门狗用的旁路信息，任何解释器差异都不能让工程解析失败；
+ * 报文字段由 offline_cases.js 组装成宿主认识的标记。
+ */
+function notify(report, update) {
+    if (report === null) {
+        return;
+    }
+    try {
+        report(update);
+    } catch (error) {
+        // 进度上报失败不影响解析结果。
+    }
 }
 
 function baseName(path) {
@@ -166,26 +192,50 @@ function readProjectBytes(file) {
     return null;
 }
 
-function decodeUtf8(bytes, offset) {
+/*
+ * 把字节批量转成同长的 latin-1 字符串：每个字节恰好对应一个字符。
+ * 逐字节 push 再 apply 的写法在解释器里是每个字节一次脚本层操作，25 MiB 级工程包
+ * 会直接吃掉阶段预算；批量 apply 把同样的转换降为按块的原生调用。
+ */
+function bytesToLatin1(bytes, offset) {
     const pieces = [];
-    let codes = [];
-    const flush = () => {
-        if (codes.length > 0) {
-            pieces.push(String.fromCharCode.apply(null, codes));
-            codes = [];
+    for (let index = offset; index < bytes.length; index += BYTE_CHUNK_BYTES) {
+        const end = Math.min(index + BYTE_CHUNK_BYTES, bytes.length);
+        pieces.push(String.fromCharCode.apply(null, bytes.subarray(index, end)));
+    }
+    return pieces.join("");
+}
+
+/* 从 UTF-16 码点生成字符串；代理对按 JS 字符串语义拆成两个码元。 */
+function fromCodePoint(code) {
+    if (code > 0xFFFF) {
+        const value = code - 0x10000;
+        return String.fromCharCode(0xD800 + (value >> 10), 0xDC00 + (value & 0x3FF));
+    }
+    return String.fromCharCode(code);
+}
+
+/*
+ * 严格 UTF-8 解码：合法返回字符串，非法/不完整返回 null（由调用方按 latin-1 兜底）。
+ *
+ * 先用批量转换得到逐字节视图，再用一次原生正则定位非 ASCII 位置：纯 ASCII 文件
+ * （工程里绝大多数 .cfg/.tse）整块直接返回，只有多字节序列周围才走脚本层循环。
+ */
+function decodeUtf8(bytes, offset) {
+    if (offset >= bytes.length) {
+        return "";
+    }
+    const raw = bytesToLatin1(bytes, offset);
+    const pieces = [];
+    let copied = 0;
+    NON_ASCII.lastIndex = 0;
+    let found = NON_ASCII.exec(raw);
+    while (found !== null) {
+        const at = found.index;
+        if (at > copied) {
+            pieces.push(raw.substring(copied, at));
         }
-    };
-    let index = offset;
-    while (index < bytes.length) {
-        const first = bytes[index] & 0xFF;
-        if (first < 0x80) {
-            codes.push(first);
-            index += 1;
-            if (codes.length >= 4096) {
-                flush();
-            }
-            continue;
-        }
+        const first = raw.charCodeAt(at);
         let count;
         let code;
         if (first >= 0xC2 && first <= 0xDF) {
@@ -200,11 +250,11 @@ function decodeUtf8(bytes, offset) {
         } else {
             return null;
         }
-        if (index + count >= bytes.length) {
+        if (at + count >= raw.length) {
             return null;
         }
         for (let step = 1; step <= count; ++step) {
-            const next = bytes[index + step] & 0xFF;
+            const next = raw.charCodeAt(at + step);
             if (next < 0x80 || next > 0xBF) {
                 return null;
             }
@@ -215,15 +265,14 @@ function decodeUtf8(bytes, offset) {
                 || (code >= 0xD800 && code <= 0xDFFF) || code > 0x10FFFF) {
             return null;
         }
-        if (code > 0xFFFF) {
-            const value = code - 0x10000;
-            codes.push(0xD800 + (value >> 10), 0xDC00 + (value & 0x3FF));
-        } else {
-            codes.push(code);
-        }
-        index += count + 1;
+        pieces.push(fromCodePoint(code));
+        copied = at + count + 1;
+        NON_ASCII.lastIndex = copied;
+        found = NON_ASCII.exec(raw);
     }
-    flush();
+    if (copied < raw.length) {
+        pieces.push(raw.substring(copied));
+    }
     return pieces.join("");
 }
 
@@ -242,19 +291,7 @@ function decodeUtf16(bytes, offset, littleEndian) {
 }
 
 function decodeLatin1(bytes, offset) {
-    let out = "";
-    const chunk = [];
-    for (let index = offset; index < bytes.length; ++index) {
-        chunk.push(bytes[index] & 0xFF);
-        if (chunk.length >= 4096) {
-            out += String.fromCharCode.apply(null, chunk);
-            chunk.length = 0;
-        }
-    }
-    if (chunk.length > 0) {
-        out += String.fromCharCode.apply(null, chunk);
-    }
-    return out;
+    return bytesToLatin1(bytes, offset);
 }
 
 /*
@@ -500,7 +537,7 @@ function dedupeFiles(files) {
  * 测试设置再引用 .vxt。引用里的绝对路径属于开发机工程目录，一律忽略；配置链
  * 不到任何 .vxt 时退回工程内全部 .vxt，并在来源里标注，便于排查。
  */
-function testEnvironmentUnits(configurationFile, content, files) {
+function testEnvironmentUnits(configurationFile, content, files, cache) {
     const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
     const resolve = (fromRelative, reference) => {
         const relative = resolveProjectReference(fromRelative, reference);
@@ -524,7 +561,7 @@ function testEnvironmentUnits(configurationFile, content, files) {
         if (!lower.endsWith(".tse")) {
             continue;
         }
-        const settings = readProjectStructureText(file);
+        const settings = cachedStructureText(cache, file);
         if (settings === null) {
             fail("无法读取测试设置 " + file.relative);
         }
@@ -545,11 +582,11 @@ function testEnvironmentUnits(configurationFile, content, files) {
     }
     const units = [];
     for (const file of environments) {
-        const environment = readProjectStructureText(file);
+        const environment = cachedStructureText(cache, file);
         if (environment === null) {
             fail("无法读取测试环境 " + file.relative);
         }
-        const parsed = parseTestEnvironment(environment);
+        const parsed = cachedEnvironment(cache, file, environment);
         // 一个配置引用多个测试环境时用文件名区分同名测试组。
         const prefix = environments.length > 1
             ? baseName(file.relative) + " / " : "";
@@ -600,6 +637,102 @@ function readModuleText(file, maximum) {
 }
 
 /*
+ * 一次提供器调用的解析缓存。
+ *
+ * 同一个工程包的多个配置通常引用同一批测试模块（真实工程 6 个配置共用同一批
+ * .tse/.vxt/.cbf）。没有缓存时每个配置都要重新读取、解码并解析全部模块，工作量
+ * 按配置数线性放大；缓存按包内相对路径（小写）保存解码文本与解析结果，键与去重
+ * 口径一致，保证与逐次重算完全同源。结构文本与模块文本的上限不同，分开保存。
+ */
+function newParseCache() {
+    return {
+        structure: new Map(),
+        module: new Map(),
+        references: new Map(),
+        setups: new Map(),
+        environments: new Map(),
+        compiled: new Map(),
+        capl: new Map()
+    };
+}
+
+/* 结构文本（.cfg/.tse/.vxt）：失败（null）也缓存，避免重复读取与重复告警。 */
+function cachedStructureText(cache, file) {
+    const key = file.relative.toLowerCase();
+    if (!cache.structure.has(key)) {
+        cache.structure.set(key, readProjectStructureText(file));
+    }
+    return cache.structure.get(key);
+}
+
+/* 测试模块文本：超过模块上限或读取失败返回 null，并按同一结论缓存。 */
+function cachedModuleText(cache, file) {
+    const key = file.relative.toLowerCase();
+    if (!cache.module.has(key)) {
+        cache.module.set(key, readModuleText(file, MAX_MODULE_TEXT_BYTES));
+    }
+    return cache.module.get(key);
+}
+
+/* 测试节点子树的模块引用；同一份文本只解析一次。 */
+function cachedTestReferences(cache, file, text) {
+    if (text === null) {
+        return [];
+    }
+    const key = file.relative.toLowerCase();
+    if (!cache.references.has(key)) {
+        cache.references.set(key, testNodeModuleReferences(text));
+    }
+    return cache.references.get(key);
+}
+
+/* 测试设置（.tse）引用；同一份文本只解析一次。 */
+function cachedTestSetups(cache, file, text) {
+    if (text === null) {
+        return [];
+    }
+    const key = file.relative.toLowerCase();
+    if (!cache.setups.has(key)) {
+        cache.setups.set(key, testSetupReferences(text));
+    }
+    return cache.setups.get(key);
+}
+
+/* 测试环境（.vxt/.xml）分组；同一份文本只解析一次。 */
+function cachedEnvironment(cache, file, text) {
+    if (text === null) {
+        return null;
+    }
+    const key = file.relative.toLowerCase();
+    if (!cache.environments.has(key)) {
+        cache.environments.set(key, parseTestEnvironment(text));
+    }
+    return cache.environments.get(key);
+}
+
+/* 编译产物符号名；超过扫描上限或读取失败返回 null，并按同一结论缓存。 */
+function cachedCompiledCases(cache, file) {
+    const key = file.relative.toLowerCase();
+    if (!cache.compiled.has(key)) {
+        const bytes = readModuleBytes(file, MAX_COMPILED_SCAN_BYTES);
+        cache.compiled.set(key, bytes === null ? null : compiledModuleCases(bytes));
+    }
+    return cache.compiled.get(key);
+}
+
+/* CAPL 源码里的 testcase 定义名；同一份文本只解析一次。 */
+function cachedCaplCases(cache, file, text) {
+    if (text === null) {
+        return null;
+    }
+    const key = file.relative.toLowerCase();
+    if (!cache.capl.has(key)) {
+        cache.capl.set(key, caplSourceCases(text));
+    }
+    return cache.capl.get(key);
+}
+
+/*
  * 引用指向包内相对路径但文件不存在时，判断包内是否存在同名加密源码：
  * 有则说明存在无法离线解析的模块，枚举结果必须标记为不完整。
  */
@@ -626,7 +759,7 @@ function hasEncryptedSibling(reference, base, files) {
  * 并对 .canencr/.cinencr 回退同目录同名 .cbf；同一配置内同名用例只在首次出现处保留。
  * 返回 { units, sources, complete }；complete=false 表示存在无法枚举的模块。
  */
-function configurationUnits(configurationFile, content, files) {
+function configurationUnits(configurationFile, content, files, cache) {
     const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
     const locate = (fromRelative, reference) => {
         const relative = resolveProjectReference(fromRelative, reference);
@@ -639,7 +772,6 @@ function configurationUnits(configurationFile, content, files) {
     const units = [];
     const byUnit = new Map();
     const seenCases = new Set();
-    const compiledNames = new Map();
     const sources = [];
     const references = [];
     let complete = true;
@@ -653,8 +785,9 @@ function configurationUnits(configurationFile, content, files) {
         }
     };
     if (content !== null) {
-        collect(configurationFile.relative, testNodeModuleReferences(content));
-        for (const reference of testSetupReferences(content)) {
+        collect(configurationFile.relative,
+            cachedTestReferences(cache, configurationFile, content));
+        for (const reference of cachedTestSetups(cache, configurationFile, content)) {
             const settings = locate(configurationFile.relative, reference);
             if (settings.file === null) {
                 // 开发机绝对路径属正常引用；只有包内相对路径缺失才算枚举不完整。
@@ -663,12 +796,13 @@ function configurationUnits(configurationFile, content, files) {
                 }
                 continue;
             }
-            const settingsContent = readModuleText(settings.file, MAX_MODULE_TEXT_BYTES);
+            const settingsContent = cachedModuleText(cache, settings.file);
             if (settingsContent === null) {
                 complete = false;
                 continue;
             }
-            collect(settings.file.relative, testNodeModuleReferences(settingsContent));
+            collect(settings.file.relative,
+                cachedTestReferences(cache, settings.file, settingsContent));
         }
     }
     const appendUnit = (name, cases) => {
@@ -692,12 +826,7 @@ function configurationUnits(configurationFile, content, files) {
         }
     };
     const compiledCases = (file) => {
-        const key = file.relative.toLowerCase();
-        if (!compiledNames.has(key)) {
-            const bytes = readModuleBytes(file, MAX_COMPILED_SCAN_BYTES);
-            compiledNames.set(key, bytes === null ? null : compiledModuleCases(bytes));
-        }
-        return compiledNames.get(key);
+        return cachedCompiledCases(cache, file);
     };
     const appendCompiled = (file) => {
         const names = compiledCases(file);
@@ -726,12 +855,11 @@ function configurationUnits(configurationFile, content, files) {
     for (const file of modules) {
         const suffix = moduleSuffix(file.relative);
         if (suffix === ".vxt" || suffix === ".xml") {
-            const environment = readModuleText(file, MAX_MODULE_TEXT_BYTES);
-            if (environment === null) {
+            const parsed = cachedEnvironment(cache, file, cachedModuleText(cache, file));
+            if (parsed === null) {
                 complete = false;
                 continue;
             }
-            const parsed = parseTestEnvironment(environment);
             for (const group of parsed.groups) {
                 const cases = dedupeNames(group.cases.filter((name) => name !== ""));
                 if (cases.length === 0) {
@@ -746,12 +874,12 @@ function configurationUnits(configurationFile, content, files) {
             continue;
         }
         if (suffix === ".can" || suffix === ".cin" || suffix === ".c") {
-            const source = readModuleText(file, MAX_MODULE_TEXT_BYTES);
-            if (source === null) {
+            const cases = cachedCaplCases(cache, file, cachedModuleText(cache, file));
+            if (cases === null) {
                 complete = false;
                 continue;
             }
-            appendGroups(groupModuleCases(caplSourceCases(source)));
+            appendGroups(groupModuleCases(cases));
             if (!sources.includes("capl")) {
                 sources.push("capl");
             }
@@ -777,7 +905,7 @@ function configurationUnits(configurationFile, content, files) {
     if (units.length === 0) {
         // 没有可用的测试节点模块：退回测试环境链路（配置 → 测试设置 → .vxt，
         // 以及工程内全部 .vxt）。该链路不是平台口径，枚举结果记为不完整。
-        const fallback = testEnvironmentUnits(configurationFile, content, files);
+        const fallback = testEnvironmentUnits(configurationFile, content, files, cache);
         for (const unit of fallback.units) {
             appendUnit(unit.name, unit.cases);
         }
@@ -796,7 +924,7 @@ function configurationUnits(configurationFile, content, files) {
  * 返回 { configurations, source, complete }；source 记录实际生效的来源，
  * complete=false 表示存在无法枚举的模块，供执行阶段区分“枚举不到”与“确实没有”。
  */
-function configurationsFromCfgFiles(chosen, files) {
+function configurationsFromCfgFiles(chosen, files, cache) {
     const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
     const configurations = [];
     const sources = [];
@@ -806,11 +934,11 @@ function configurationsFromCfgFiles(chosen, files) {
         if (file === undefined) {
             fail("工程包缺少 .cfg 文件: " + path);
         }
-        const content = readProjectStructureText(file);
+        const content = cachedStructureText(cache, file);
         let units = content === null ? null : parseCfgCases(content, file);
         let configurationComplete = content !== null;
         if (units === null) {
-            const modules = configurationUnits(file, content, files);
+            const modules = configurationUnits(file, content, files, cache);
             units = modules.units;
             configurationComplete = modules.complete;
             for (const source of modules.sources) {
@@ -840,10 +968,7 @@ function configurationsFromCfgFiles(chosen, files) {
 }
 
 function limitProject(configurations) {
-    if (configurations.length > MAX_CONFIGURATIONS) {
-        fail("工程配置超过 " + MAX_CONFIGURATIONS + " 个");
-    }
-    let occurrences = 0;
+    // 只做结构校验与唯一用例名收集：条数不再设上限，规模由工程本身决定。
     const names = [];
     const seen = new Set();
     for (const configuration of configurations) {
@@ -851,10 +976,6 @@ function limitProject(configurations) {
             fail("工程配置路径过长: " + configuration.path);
         }
         for (const item of configuration.cases) {
-            occurrences += 1;
-            if (occurrences > MAX_CASE_OCCURRENCES) {
-                fail("工程用例出现次数超过 " + MAX_CASE_OCCURRENCES);
-            }
             if (item.unit.length > MAX_GROUP_NAME_LENGTH) {
                 fail("测试单元名过长: " + item.unit);
             }
@@ -864,9 +985,6 @@ function limitProject(configurations) {
             if (!seen.has(item.name)) {
                 seen.add(item.name);
                 names.push(item.name);
-                if (names.length > MAX_UNIQUE_CASES) {
-                    fail("工程用例超过 " + MAX_UNIQUE_CASES + " 条");
-                }
             }
         }
     }
@@ -920,7 +1038,8 @@ export function loadProjectCases(projectUri, options) {
         }
     }
     // 用例来源：JSON .cfg 的 TestUnits/TestCases，或 .cfg/.tse 测试节点引用的测试模块。
-    const fromCfg = configurationsFromCfgFiles(chosen, files);
+    const cache = newParseCache();
+    const fromCfg = configurationsFromCfgFiles(chosen, files, cache);
     let configurations = fromCfg.configurations;
     const source = fromCfg.source;
     // 用例文件路径已经相对于工程根；统一成 available 中的真实大小写路径。

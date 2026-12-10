@@ -83,6 +83,44 @@ test('编译产物符号按 name()\\0\\0name\\0 校验并去重', () => {
     assert.deepEqual(compiledModuleCases(null), []);
 });
 
+
+test('字节批量转换按 64 KiB 分块且逐字节保真（含分块边界与高位字节）', () => {
+    // 覆盖新的分块批量转换路径：长度跨越 64 KiB 边界，符号恰好落在边界两侧，
+    // 并包含 0x80–0xFF 的字节，确认每个字节映射到同码点字符（与 ISO-8859-1 一致）。
+    const size = 65536 + 4096;
+    const bytes = new Uint8Array(size);
+    // 填充字节全部取 0x80–0xFF：它们不属于 name 字符集，避免与签名拼成更长的候选名。
+    for (let index = 0; index < size; ++index) {
+        bytes[index] = 0x80 + (index % 0x80);
+    }
+    const boundary = 65536;
+    bytes[boundary - 'A()\u0000\u0000A\u0000'.length] = 0;
+    const signature = 'A()\u0000\u0000A\u0000';
+    for (let index = 0; index < signature.length; ++index) {
+        bytes[boundary - signature.length + index] = signature.charCodeAt(index);
+    }
+    const shifted = 'B()\u0000\u0000B\u0000';
+    for (let index = 0; index < shifted.length; ++index) {
+        bytes[boundary + index] = shifted.charCodeAt(index);
+    }
+    assert.deepEqual(compiledModuleCases(bytes).sort(), ['A', 'B']);
+});
+
+test('高位字节按一一映射保真，不破坏符号定位', () => {
+    // latin-1 一一映射保证字节索引与字符索引一致：0x80–0xFF 的噪声既不会触发符号
+    // 匹配，也不会让后续合法符号错位（若改成 UTF-8 猜测或多字节折叠就会错位）。
+    const noise = [];
+    for (let index = 0; index < 512; ++index) {
+        noise.push(0x80 + (index % 0x80));
+    }
+    const filler = String.fromCharCode.apply(null, noise);
+    const text = filler + 'Valid()\u0000\u0000Valid\u0000' + filler;
+    const bytes = new Uint8Array(text.length);
+    for (let index = 0; index < text.length; ++index) {
+        bytes[index] = text.charCodeAt(index) & 0xFF;
+    }
+    assert.deepEqual(compiledModuleCases(bytes), ['Valid']);
+});
 test('用例分组与后缀判定与平台口径一致', () => {
     assert.deepEqual(
         groupModuleCases(['TG1_a', 'TG1_b', 'TG2_c', 'plain', 'TG1_a']),
