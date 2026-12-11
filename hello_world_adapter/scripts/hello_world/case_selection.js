@@ -2,7 +2,8 @@
  * 平台用例选择（case_selection）写回的 JSON 文本解析与校验。
  *
  * 只接受平台用例列表结构：[{"caseName": "...", "variant": null | "..."}]。
- * caseName 是工程包中的用例名；variant 目前只保留给平台扩展，不参与匹配。
+ * caseName 是工程包中的用例名；variant 是叶子所属配置路径，执行阶段据此把同名
+ * 用例只派给该配置（不带 variant 的旧列表按工程顺序落到第一个列出该名字的配置）。
  * 旧 .json/.txt 自定义用例格式、ids/testPlanIds/plans 等字段都不再兼容。
  */
 

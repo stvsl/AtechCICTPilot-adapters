@@ -162,8 +162,7 @@ export async function validateInput(testCaseDurationUri) {
     }
 
     const selection = parseCaseSelectionText(optionalRequirementText("TEST_CASE_IDS"));
-    const selectedNames = selection.map((item) => item.caseName);
-    const execution = buildExecutionCases(project, selectedNames);
+    const execution = buildExecutionCases(project, selection);
     if (execution.cases.length === 0) {
         throw new Error("工程包与 TEST_CASE_IDS 没有可执行用例");
     }

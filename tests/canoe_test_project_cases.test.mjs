@@ -30,6 +30,8 @@ const { loadProjectPlan } = await import(
     "../canoe_test_adapter/scripts/canoe_test/project_plan.js");
 const { projectCaseTree, readProjectCases } = await import(
     "../canoe_test_adapter/scripts/canoe_test/project_cases.js");
+const { parseCaseSelectionText, planSelectedCases } = await import(
+    "../canoe_test_adapter/scripts/canoe_test/case_selection.js");
 const modules = await import(
     "../canoe_test_adapter/scripts/canoe_test/canoe_test_modules.js");
 
@@ -278,4 +280,61 @@ test("VXmlTestNode 只枚举 .vxt/.xml，子树里的编译产物不计用例也
         tree.cases[0].children.map((child) => child.children.map((leaf) => leaf.caseName)),
         [["C1", "C2"], ["CAPL_KEPT"]]
     );
+});
+
+/* 两个 cfg 共享同一份测试环境：同名用例必须按 variant 归属，而不是展开到所有工程。 */
+function sharedEnvironmentProject(t) {
+    const root = fixture({
+        "a.cfg": CFG_REFERENCING_SETUP,
+        "b.cfg": CFG_REFERENCING_SETUP,
+        "shared.vxt": SHARED_ENVIRONMENT
+    });
+    cleanup(t, root);
+    const project = loadProjectPlan(FIXTURE_ROOT_URI, "");
+    return readProjectCases(project);
+}
+
+test("用例树叶子把所属配置路径写进 variant", (t) => {
+    const configurations = sharedEnvironmentProject(t);
+    const tree = projectCaseTree(configurations);
+    assert.deepEqual(tree.cases.map((group) =>
+        group.children[0].children.map((leaf) => leaf.variant)), [
+        ["a.cfg", "a.cfg"],
+        ["b.cfg", "b.cfg"]
+    ]);
+});
+
+test("选中一个 cfg 的用例时只派发该工程", (t) => {
+    const configurations = sharedEnvironmentProject(t);
+    const selection = parseCaseSelectionText(JSON.stringify([
+        { caseName: "C1", variant: "b.cfg" }
+    ]));
+    assert.deepEqual(selection, [{ caseName: "C1", variant: "b.cfg" }]);
+    const { plans, unmatched } = planSelectedCases(configurations, selection);
+    assert.equal(unmatched.size, 0);
+    assert.deepEqual(plans.map((plan) => plan.configuration), ["b.cfg"]);
+    assert.deepEqual(plans[0].testCaseNames, ["C1"]);
+});
+
+test("不带 variant 的旧列表落到第一个列出该名字的配置", (t) => {
+    const configurations = sharedEnvironmentProject(t);
+    const selection = parseCaseSelectionText('[{"caseName":"C1"}]');
+    assert.deepEqual(selection, [{ caseName: "C1", variant: null }]);
+    const { plans } = planSelectedCases(configurations, selection);
+    assert.deepEqual(plans.map((plan) => plan.configuration), ["a.cfg"]);
+    assert.deepEqual(plans[0].testCaseNames, ["C1"]);
+});
+
+test("variant 指向工程计划外的配置时失败", (t) => {
+    const configurations = sharedEnvironmentProject(t);
+    const selection = parseCaseSelectionText(
+        '[{"caseName":"C1","variant":"gone.cfg"}]');
+    assert.throws(() => planSelectedCases(configurations, selection), /variant/);
+});
+
+test("没有选择时执行每个配置现有的启用用例", (t) => {
+    const configurations = sharedEnvironmentProject(t);
+    const { plans } = planSelectedCases(configurations, []);
+    assert.deepEqual(plans.map((plan) => plan.configuration), ["a.cfg", "b.cfg"]);
+    assert.ok(plans.every((plan) => plan.testCaseNames.length === 0));
 });

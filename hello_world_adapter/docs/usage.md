@@ -137,8 +137,8 @@ TestUnits[].TestCases / TestCaseNames 的每一项可以是字符串或 {"Name":
     {
       "name": "project/flash1.cfg",
       "children": [
-        {"name": "通信层", "children": [{"caseName": "C01", "variant": null}]},
-        {"name": "应用层", "children": [{"caseName": "C02", "variant": null}]}
+        {"name": "通信层", "children": [{"caseName": "C01", "variant": "project/flash1.cfg"}]},
+        {"name": "应用层", "children": [{"caseName": "C02", "variant": "project/flash1.cfg"}]}
       ]
     }
   ]
@@ -150,8 +150,8 @@ TestUnits[].TestCases / TestCaseNames 的每一项可以是字符串或 {"Name":
 - 解析过程经 `task.info` 上报进度标记（当前 cfg 与序号、正在解析的测试模块），宿主据此在界面显示当前 cfg，并按 cfg 分别计算停滞超时；
 - 每个 cfg 各出一个分组，跨分组不去重：真实诊断工程的 6 个配置共享同一批用例名，
   只在同一分组内要求 caseName 唯一（宿主与界面同口径），否则界面看起来“只解析了一个 cfg”；
-- 选择按名称生效：同一个 caseName 出现在多个配置时，执行阶段会展开到所有位置，
-  与 CANoe 按用例名筛选的行为一致；
+- 选择按 `variant` 归属：叶子把所属配置路径写进 variant，同一个 caseName 出现在多个
+  配置时只执行该配置内的位置；不带 variant 的旧列表按工程顺序落到第一个列出该名字的配置；
 - 工程包没有可枚举用例时返回空树，选择对话框显示空态。
 
 ## 离线用例选择（case_selection）
@@ -172,12 +172,13 @@ input:// 后传给 provideCases。provider 先解析工程包，再用上面的�
 平台列表值由 GUI 写回：
 
 ~~~
-[{"caseName":"C01","variant":null},{"caseName":"C02","variant":null}]
+[{"caseName":"C01","variant":"project/flash1.cfg"},{"caseName":"C02","variant":"project/flash1.cfg"}]
 ~~~
 
 任务运行时插件通过 task.requirement("TEST_CASE_IDS") 取得输入文件 URI，再
 fs.readText 后 JSON.parse；只接受这一种结构。留空或空数组表示执行工程内全部
-可枚举用例；选中名称不存在时任务在校验阶段明确失败，不回退全量。
+可枚举用例；variant 是叶子所属配置路径，同名用例只在该配置内执行，variant 指向
+工程包外的配置时任务在校验阶段明确失败；选中名称不存在时同样失败，不回退全量。
 
 ## 产物（模拟测试报告）
 
@@ -235,7 +236,7 @@ scripts/offline_cases.js。
 
 可用短任务核对阶段、日志、报告、清理，再用长任务核对暂停、继续、取消与超时。
 根仓库测试会真实构建本插件包，并用 CANoe 风格工程包验证 provider 选择树、
-同名用例展开、版本组选择与执行统计。
+同名用例按 variant 派单、版本组选择与执行统计。
 
 GUI 操作效果由用户验证。全体适配器共用的开发规范见
 [插件开发约定](https://github.com/stvsl/AtechCICTPilot/blob/master/docs/development/plugin-development.md)。

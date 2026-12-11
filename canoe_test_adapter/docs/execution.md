@@ -48,8 +48,9 @@
 
 优先级如下：
 
-1. 提供 `TEST_CASE_IDS` 时，按离线用例树中的用例名称筛选工程。每个配置的 `.cfg` 路径
-   相对于 `canoe.json` 所在目录，同名用例按解析到的工程归属执行。
+1. 提供 `TEST_CASE_IDS` 时，按用例叶子的 `variant`（所属配置路径）只打开这些工程；
+   不带 `variant` 的旧列表按工程顺序落到第一个列出该名字的配置。
+   每个配置的 `.cfg` 路径相对于 `canoe.json` 所在目录。
 2. 未提供 `TEST_CASE_IDS` 且存在唯一 `canoe.json` 时，解析版本组，筛选
    `CanoeVersion <= CANOE_VERSION`，选择最高兼容版本。该版本组的 `Configuration`
    数组顺序就是执行顺序；路径相对于 `canoe.json` 所在目录。

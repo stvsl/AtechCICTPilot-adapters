@@ -202,3 +202,44 @@ test("未被引用的 .vxt 不进入任何配置（严格按 cfg 独立，无兜
         "未被引用的 .vxt 不得进入任何配置：" + JSON.stringify(canoeResult.tree)
     );
 });
+
+test("hello_world 按 variant 只执行所属配置的同名用例", (t) => {
+    const root = writeFixture({
+        "pkg/one.cfg": [
+            "VCaplTestNode 7 Begin_Of_Object",
+            "  <VFileName V9 QL> 1 \"shared.vxt\"",
+            "End_Of_Object VCaplTestNode 7"
+        ].join("\n"),
+        "pkg/two.cfg": [
+            "VCaplTestNode 7 Begin_Of_Object",
+            "  <VFileName V9 QL> 1 \"shared.vxt\"",
+            "End_Of_Object VCaplTestNode 7"
+        ].join("\n"),
+        "pkg/shared.vxt": [
+            "<testmodule ident=\"TM\">",
+            "  <testgroup ident=\"TG\" title=\"组\">",
+            "    <capltestcase name=\"C1\"/>",
+            "  </testgroup>",
+            "</testmodule>"
+        ].join("\n")
+    });
+    cleanup(t, root);
+    const project = hello.loadProjectCases("temp://root", {
+        extractionRoot: "temp://hello-plan"
+    });
+    // 同名用例只出现在两个配置的树里；variant 决定派给哪一个。
+    const selected = hello.buildExecutionCases(project, [
+        { caseName: "C1", variant: "pkg/two.cfg" }
+    ]);
+    assert.deepEqual(selected.cases.map((item) => item.configName), ["pkg/two.cfg"]);
+    // 不带 variant 的旧列表按工程顺序落到第一个列出该名字的配置。
+    const legacy = hello.buildExecutionCases(project, [{ caseName: "C1" }]);
+    assert.deepEqual(legacy.cases.map((item) => item.configName), ["pkg/one.cfg"]);
+    // 未选择时仍执行全部配置。
+    const all = hello.buildExecutionCases(project, []);
+    assert.deepEqual(all.cases.map((item) => item.configName),
+        ["pkg/one.cfg", "pkg/two.cfg"]);
+    assert.throws(() => hello.buildExecutionCases(project, [
+        { caseName: "C1", variant: "pkg/gone.cfg" }
+    ]), /variant/);
+});

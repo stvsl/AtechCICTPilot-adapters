@@ -1255,8 +1255,8 @@ export async function prepare(projectPackage) {
     projectRootUri = project.rootUri;
     const configurations = readProjectCases(project);
     const selectedText = optionalRequirementText("TEST_CASE_IDS");
-    const selectedNames = parseCaseSelectionText(selectedText);
-    const planned = planSelectedCases(configurations, selectedNames);
+    const selection = parseCaseSelectionText(selectedText);
+    const planned = planSelectedCases(configurations, selection);
     unmatchedTestCaseNames = planned.unmatched;
     configurationPlans = assignReportPrefixes(planned.plans);
     if (configurationPlans.length === 0) {

@@ -787,8 +787,8 @@ function groupDisplayName(path) {
  * 生成离线选择树：每个配置一个分组；有 TestUnit 时再分单元组。
  *
  * 不对配置之间做去重：同一个用例名会出现在多个 cfg（真实工程 6 个配置共享同一批
- * 测试环境），只保留首次出现会让界面看起来“只解析了一个 cfg”。选择语义仍按用例名
- * （平台列表只带 caseName），执行计划会把同名用例展开到列出该用例的各个工程。
+ * 测试环境），只保留首次出现会让界面看起来“只解析了一个 cfg”。叶子把所属配置路径
+ * 写进 variant，界面按 (caseName, variant) 记录勾选，执行计划也只打开选中的配置。
  */
 export function projectCaseTree(configurations) {
     const cases = [];
@@ -801,7 +801,7 @@ export function projectCaseTree(configurations) {
                 byUnit.set(unit, []);
                 unitOrder.push(unit);
             }
-            byUnit.get(unit).push({ caseName: item.name, variant: null });
+            byUnit.get(unit).push({ caseName: item.name, variant: configuration.path });
         }
         // 每个配置都要出现（哪怕 0 条用例）：CANoe 是按 cfg 独立加载与执行的，
         // 界面必须能看出“这个 cfg 在本包里没有可枚举用例”。

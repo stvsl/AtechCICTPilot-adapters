@@ -65,6 +65,11 @@ function text(value) {
     return value === undefined || value === null ? "" : String(value).trim();
 }
 
+// 配置身份按“不区分大小写、/ 分隔”比较：variant 与配置路径来自同一份解析结果。
+function configurationKey(value) {
+    return text(value).replace(/\\/g, "/").toLowerCase();
+}
+
 function directoryOf(path) {
     const separator = path.lastIndexOf("/");
     return separator < 0 ? "" : path.substring(0, separator);
@@ -1106,8 +1111,8 @@ function groupDisplayName(path) {
  * 生成离线选择树：每个配置一个分组；有 TestUnit 时再分单元组。
  *
  * 不对配置之间做去重：同一个用例名会出现在多个 cfg（真实工程 6 个配置共享同一批
- * 测试环境），只保留首次出现会让界面看起来“只解析了一个 cfg”。选择语义仍按用例名
- * （平台列表只带 caseName），执行阶段会把同名用例展开到所有配置/单元。
+ * 测试环境），只保留首次出现会让界面看起来“只解析了一个 cfg”。叶子把所属配置路径
+ * 写进 variant，界面按 (caseName, variant) 记录勾选，执行计划也只打开选中的配置。
  */
 export function projectCaseTree(project) {
     const cases = [];
@@ -1120,7 +1125,7 @@ export function projectCaseTree(project) {
                 byUnit.set(unit, []);
                 unitOrder.push(unit);
             }
-            byUnit.get(unit).push({ caseName: item.name, variant: null });
+            byUnit.get(unit).push({ caseName: item.name, variant: configuration.path });
         }
         // 每个配置都要出现（哪怕 0 条用例）：CANoe 是按 cfg 独立加载与执行的，
         // 界面必须能看出“这个 cfg 在本包里没有可枚举用例”。
@@ -1161,18 +1166,26 @@ function unitOf(entry, name) {
 }
 
 /*
- * 把平台用例列表展开为执行位置。selectedNames 为空时执行全部位置；
- * 同名用例出现在多个配置/单元时，会展开为多个内部 caseId。
+ * 把平台用例列表展开为执行位置。
+ *
+ * selection 是平台写回的 {caseName, variant} 列表：variant 是叶子所属配置路径，
+ * 同名用例只在该配置内执行；不带 variant 的旧列表按工程顺序落到第一个列出该名字的
+ * 配置。列表为空时执行全部位置。
  *
  * 工程包枚举不完整时（.cbf 超出扫描上限、加密源码缺同名 .cbf 等），平台用例树
  * 才是权威来源：本地枚举不到的用例不再判为错误，而是按告警执行并单独成组；
  * 枚举完整时保持严格失败，避免把选错工程包的用例静默执行。
  */
-export function buildExecutionCases(project, selectedNames) {
-    const selected = new Set((selectedNames || [])
-        .map((name) => text(name)).filter((name) => name !== ""));
+export function buildExecutionCases(project, selection) {
+    const selected = new Map();
+    for (const item of selection || []) {
+        const name = text(item.caseName);
+        if (name !== "") {
+            selected.set(name, item.variant == null ? null : text(item.variant));
+        }
+    }
     const available = new Set(project.caseNames);
-    const missing = Array.from(selected).filter((name) => !available.has(name));
+    const missing = Array.from(selected.keys()).filter((name) => !available.has(name));
     const unenumerated = [];
     const warnings = [];
     if (missing.length > 0) {
@@ -1182,6 +1195,30 @@ export function buildExecutionCases(project, selectedNames) {
         unenumerated.push(...missing);
         warnings.push("工程包用例枚举不完整（存在无法解析的 CAPL 编译产物或加密源码），"
                       + "以下用例按平台用例树执行: " + missing.join(", "));
+    }
+    const byVariant = new Map();
+    for (const configuration of project.configurations) {
+        const key = configurationKey(configuration.path);
+        if (!byVariant.has(key)) {
+            byVariant.set(key, configuration);
+        }
+    }
+    const owners = new Map();
+    for (const [name, variant] of selected) {
+        if (variant === null) {
+            const owner = project.configurations.find((configuration) =>
+                configuration.cases.some((item) => item.name === name));
+            if (owner !== undefined) {
+                owners.set(name, owner);
+            }
+            continue;
+        }
+        const owner = byVariant.get(configurationKey(variant));
+        if (owner === undefined) {
+            fail("TEST_CASE_IDS 中的用例 variant 不属于工程包配置: "
+                 + name + " (" + variant + ")");
+        }
+        owners.set(name, owner);
     }
     const planned = project.configurations.map((configuration, configurationIndex) => ({
         configId: "CONFIG_" + String(configurationIndex + 1).padStart(2, "0"),
@@ -1193,7 +1230,7 @@ export function buildExecutionCases(project, selectedNames) {
     const executionCases = [];
     for (const entry of planned) {
         for (const item of entry.configuration.cases) {
-            if (selected.size > 0 && !selected.has(item.name)) {
+            if (selected.size > 0 && owners.get(item.name) !== entry.configuration) {
                 continue;
             }
             const unit = unitOf(entry, item.unit);
@@ -1214,23 +1251,27 @@ export function buildExecutionCases(project, selectedNames) {
     if (unenumerated.length > 0) {
         const index = planned.findIndex(
             (entry) => entry.configuration.complete === false);
-        const target = planned[index < 0 ? 0 : index];
-        if (target !== undefined) {
-            const unit = unitOf(target, UNENUMERATED_UNIT_NAME);
-            for (const name of unenumerated) {
-                const caseId = target.configId
-                    + "_U" + String(target.unitNumbers.get(UNENUMERATED_UNIT_NAME))
-                        .padStart(2, "0")
-                    + "_C" + String(unit.cases.length + 1).padStart(3, "0");
-                unit.cases.push({ caseId, name });
-                executionCases.push({
-                    caseId,
-                    name,
-                    configId: target.configId,
-                    configName: target.configuration.path,
-                    unit: UNENUMERATED_UNIT_NAME
-                });
+        const fallback = planned[index < 0 ? 0 : index];
+        for (const name of unenumerated) {
+            const owner = owners.get(name);
+            const target = owner === undefined ? fallback
+                : planned.find((entry) => entry.configuration === owner);
+            if (target === undefined) {
+                continue;
             }
+            const unit = unitOf(target, UNENUMERATED_UNIT_NAME);
+            const caseId = target.configId
+                + "_U" + String(target.unitNumbers.get(UNENUMERATED_UNIT_NAME))
+                    .padStart(2, "0")
+                + "_C" + String(unit.cases.length + 1).padStart(3, "0");
+            unit.cases.push({ caseId, name });
+            executionCases.push({
+                caseId,
+                name,
+                configId: target.configId,
+                configName: target.configuration.path,
+                unit: UNENUMERATED_UNIT_NAME
+            });
         }
     }
     const configurations = [];
