@@ -2,11 +2,11 @@
  * CANoe 测试模块解析（纯文本，不访问文件系统）。
  *
  * 与平台侧工程包解析器（dotrust-module-asset CanoeEngineeringPackageParser）同口径：
- * 用例来自 .cfg/.tse 测试节点引用的模块——
- *   .vxt/.xml   → testgroup/capltestcase（由 canoe_test_environment.js 解析）；
- *   .can/.cin/.c → CAPL 源码里的 testcase 定义；
- *   .cbf        → 编译产物符号 name()\0\0name\0；
- *   .canencr/.cinencr → 加密源码，回退同目录同名 .cbf。
+ * 用例来自 .cfg/.tse 测试节点引用的模块，并按最近的测试节点类型区分——
+ *   VXmlTestNode：只取 .vxt/.xml 的 testgroup/capltestcase；子树里的 CAPL 源码与
+ *                 .cbf 是该 XML 测试模块的组成/编译产物，不单独枚举；
+ *   VCaplTestNode：CAPL 测试模块，取 .can/.cin/.c 的 testcase 定义、.cbf 编译产物
+ *                 符号 name()\0\0name\0，.canencr/.cinencr 回退同目录同名 .cbf。
  * 本模块只做文本/字节解析，文件读取与错误策略由 project_cases.js 决定；
  * 对象转储按行解析成对象树（与平台 parseObjectTree 一致），不做逐行多次扫描。
  */
@@ -332,29 +332,35 @@ function fileReferencePath(body, start, end) {
     return null;
 }
 
-function walk(node, visit) {
-    visit(node);
-    for (const child of node.children) {
-        walk(child, visit);
-    }
-}
-
 /*
- * 测试节点（VCaplTestNode/VXmlTestNode）及其后代引用的模块路径；
- * 与平台 collectModulePaths 一致，只认测试节点子树里的 <VFileName>。
+ * 测试节点（VCaplTestNode/VXmlTestNode）及其后代引用的模块路径。
+ *
+ * 按最近的测试节点类型区分用例来源（与平台 collectModulePaths 同口径）：
+ * - VXmlTestNode：用例来自它自己的 .vxt/.xml 测试环境；子树里的 .can/.cin/.c/
+ *   .cbf 是该 XML 测试模块的 CAPL 组成/编译产物，不是独立测试节点，不枚举，
+ *   也不计入缺失；
+ * - VCaplTestNode：CAPL 测试模块，保留 .can/.cin/.c/.cbf（加密源码回退同名 .cbf）。
  */
 export function testNodeModuleReferences(content) {
     const references = [];
-    walk(parseObjectTree(content), (node) => {
-        if (!TEST_NODE_TYPES.includes(node.type)) {
-            return;
+    const collect = (node, context) => {
+        let type = context;
+        if (TEST_NODE_TYPES.includes(node.type)) {
+            type = node.type;
         }
-        walk(node, (descendant) => {
-            for (const reference of descendant.fileReferences) {
+        if (type !== null) {
+            for (const reference of node.fileReferences) {
+                if (type === "VXmlTestNode" && !isVxtModule(reference)) {
+                    continue;
+                }
                 pushReference(references, reference);
             }
-        });
-    });
+        }
+        for (const child of node.children) {
+            collect(child, type);
+        }
+    };
+    collect(parseObjectTree(content), null);
     return references;
 }
 

@@ -57,6 +57,10 @@ Communication_Test.vxt  <testgroup ident="TG0"><capltestcase name="TG0_TC1_SC01"
 
 - 只登记 `VCaplTestNode`/`VXmlTestNode` 子树里的 `<VFileName>` 引用（与平台解析器
   一致），.cfg 正文里的 .tse 引用会继续展开到测试设置里的测试节点；
+- 引用按**最近的测试节点类型**过滤：`VXmlTestNode` 只取 `.vxt/.xml`，其子树里的
+  CAPL 源码与 `.cbf` 是该 XML 测试模块的组成/编译产物，不单独枚举、也不计入缺失；
+  `VCaplTestNode` 才取 `.can/.cin/.c/.cbf`。嵌套测试节点按自身类型重新判定：外层
+  VCapl 的 `.cbf` 保留，内层 VXml 的 `.cbf` 忽略、内层 `.vxt` 保留；
 - 模块按后缀解析：`.vxt/.xml` 取 testgroup/capltestcase；`.can/.cin/.c` 取 CAPL 源码的
   `testcase` 定义；`.cbf` 取编译产物里的 `name()\0\0name\0` 符号；
   `.canencr/.cinencr` 回退同目录同名 `.cbf`。CAPL 用例按 `TG{n}_` 前缀分组，

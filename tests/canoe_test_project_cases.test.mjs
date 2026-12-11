@@ -3,7 +3,8 @@
  *
  * 运行：node --test tests/canoe_test_project_cases.test.mjs
  * 锁定：跨配置不去重（每个 cfg 一个分组）、按相对路径缓存（同一模块只读一次）、
- * 逐配置/逐模块的进度上报，以及“配置数与用例条数不再设上限”。
+ * 逐配置/逐模块的进度上报、“配置数与用例条数不再设上限”，以及按最近的测试节点类型
+ * 过滤模块（VXmlTestNode 只取 .vxt/.xml，子树里的编译产物不计用例也不计缺失）。
  *
  * 脚本依赖 @atech/fs 与 @atech/task 两个基座模块；测试用 support/atech_hooks.mjs
  * 把解析请求重定向到 Node 测试替身，再用 temp://root 指向临时工程目录。
@@ -234,3 +235,47 @@ test("非解析模块不进进度上报，解析模块按后缀上报", (t) => {
     assert.deepEqual(reported, ["shared.vxt"]);
 });
 
+/*
+ * 回归：用例来源按“最近的测试节点类型”区分（与 hello_world/平台解析器同口径）。
+ * 同一份 cfg 里 VXmlTestNode 只取 .vxt/.xml；其子树里的 .cbf 是 XML 测试模块的
+ * 编译产物，既不出用例，也不登记缺失。VCaplTestNode 才取 .cbf 的编译符号。
+ */
+test("VXmlTestNode 只枚举 .vxt/.xml，子树里的编译产物不计用例也不计缺失", (t) => {
+    const root = fixture({
+        "nodes.cfg": [
+            "VModule 1 Begin_Of_Object",
+            "  VXmlTestNode 2 Begin_Of_Object",
+            "    <VFileName V9 QL> 1 \"env.vxt\"",
+            "    <VFileName V9 QL> 1 \"xml.cbf\"",
+            "  End_Of_Object VXmlTestNode 2",
+            "  VCaplTestNode 3 Begin_Of_Object",
+            "    <VFileName V9 QL> 1 \"capl.cbf\"",
+            "  End_Of_Object VCaplTestNode 3",
+            "End_Of_Object VModule 1"
+        ].join("\n"),
+        "env.vxt": SHARED_ENVIRONMENT,
+        "capl.cbf": Buffer.from("CAPL_KEPT()\u0000\u0000CAPL_KEPT\u0000", "latin1")
+    });
+    cleanup(t, root);
+    const project = loadProjectPlan(FIXTURE_ROOT_URI, "");
+    const parsed = readProjectCases(project);
+    assert.equal(parsed.length, 1);
+    const [configuration] = parsed;
+    // capl.cbf 的符号保留；xml.cbf 在包内并不存在，但引用位于 VXmlTestNode 子树，
+    // 既不算用例也不计缺失——missing 为空、complete 保持 true。
+    assert.deepEqual(configuration.cases, [
+        { name: "C1", unit: "组1" },
+        { name: "C2", unit: "组1" },
+        { name: "CAPL_KEPT", unit: "-" }
+    ]);
+    assert.deepEqual(configuration.missing, []);
+    assert.equal(configuration.complete, true);
+    const tree = projectCaseTree(parsed);
+    assert.equal(tree.cases.length, 1);
+    assert.deepEqual(
+        tree.cases[0].children.map((child) => child.name), ["组1", "-"]);
+    assert.deepEqual(
+        tree.cases[0].children.map((child) => child.children.map((leaf) => leaf.caseName)),
+        [["C1", "C2"], ["CAPL_KEPT"]]
+    );
+});

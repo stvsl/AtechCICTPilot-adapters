@@ -5,6 +5,19 @@
 
 ## 1.0.0 - 2026-12-01
 
+### 修正（2026-12-11 之四，VXmlTestNode 只取 .vxt/.xml）
+- 测试节点引用的用例来源按**最近的测试节点类型**区分（两个适配器同口径）：
+  `VXmlTestNode` 只枚举自身子树里的 `.vxt/.xml`；子树里的 CAPL 源码（.can/.cin/.c）
+  与 `.cbf` 是该 XML 测试模块的组成/编译产物，不再当作独立测试模块枚举，也不计入
+  `missing`。`VCaplTestNode` 仍保留 `.can/.cin/.c/.cbf`（加密源码回退同名 `.cbf`）。
+- 真实工程包实测：`加密诊断工程-问题.zip` 全包合计 11566 → **10692**，其中两个
+  `PlatformofDiag(15.0版本)`/`(15版本)` 配置各 2294 → **1857**；正常包
+  `加密诊断工程.zip` 保持 **9818**。
+- 回归夹具覆盖：`VXmlTestNode` 的 env.vxt/env.xml 保留、deps.cbf/deps.can 忽略；
+  `VCaplTestNode` 的 caps.can/caps.cbf 保留；嵌套 VCapl > VXml 时外层 cbf 保留、
+  内层 cbf 忽略、内层 vxt 保留。两个适配器的工程解析一致性夹具加入 VXml 节点
+  （xml.vxt + xml.cbf），断言树一致且 `.cbf` 编译产物不产生用例。
+
 ### 变更
 - 产物改为随包 CANoe 报告，移除等待与报告类型输入。
 - 新增离线用例提供器，支持从 CANoe 工程包解析用例。

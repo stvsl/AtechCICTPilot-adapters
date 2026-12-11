@@ -5,10 +5,12 @@ hello_world_adapter 用于验证多阶段执行、模拟长时任务、日志、
 
 本插件的用例选择模仿 CANoe 测试插件，并与平台侧工程包解析器同口径：从
 CANOE_PROJECT 工程包解析 canoe.json 配置，再读取 .cfg/.tse 测试节点引用的测试
-模块——.vxt/.xml 的 testgroup/capltestcase、CAPL 源码（.can/.cin/.c）的 testcase
-定义、编译产物（.cbf）的 testcase 符号（加密源码 .canencr/.cinencr 回退同目录同名
-.cbf），以及 JSON .cfg 的 TestUnit/TestCase。不再按计数生成模拟用例树，也不支持
-旧的自定义用例文件格式。
+模块，并按最近的测试节点类型区分——VXmlTestNode 只取 .vxt/.xml 的
+testgroup/capltestcase（子树里的 CAPL 源码与 .cbf 是该 XML 测试模块的组成/编译
+产物，不单独枚举）；VCaplTestNode 才取 CAPL 源码（.can/.cin/.c）的 testcase 定义、
+编译产物（.cbf）的 testcase 符号（加密源码 .canencr/.cinencr 回退同目录同名 .cbf）。
+另外解析 JSON .cfg 的 TestUnit/TestCase。不再按计数生成模拟用例树，也不支持旧的自定义
+用例文件格式。
 
 ## 快速开始
 
@@ -22,8 +24,9 @@ cmake --build --preset=dev-fast --target plugin_hello_world_adapter
 在 GUI 或 TUI 中导入并启用生成的插件包，然后创建离线任务：
 
 1. 选择 CANOE_PROJECT ZIP。工程包至少包含一个 .cfg；用例来自 .cfg/.tse 测试
-   节点引用的测试模块（.vxt/.xml、.can/.cin/.c、.cbf）或 JSON .cfg 的
-   TestUnit/TestCase；可带 canoe.json 声明版本组与配置列表。
+   节点引用的测试模块（VXmlTestNode 只取 .vxt/.xml，VCaplTestNode 取
+   .can/.cin/.c/.cbf）或 JSON .cfg 的 TestUnit/TestCase；可带 canoe.json 声明版本组
+   与配置列表。
 2. 点击 TEST_CASE_IDS 的「选择用例」，树来自工程包解析结果；留空执行工程内
    全部可枚举用例。
 3. 填写单条执行时长（短任务可用 0 毫秒）并提交。
@@ -52,10 +55,11 @@ Communication_Test.vxt  <testgroup ident="TG0"><capltestcase name="TG0_TC1_SC01"
 
 ## 枚举口径与降级
 
-- 枚举与平台 `CanoeEngineeringPackageParser` 同口径：模块后缀覆盖
-  `.can/.cin/.c/.vxt/.xml/.cbf/.canencr/.cinencr`，加密源码回退同目录同名 `.cbf`，
-  CAPL 用例按 `TG{n}_` 前缀分组；报告来源为 `test-environment`、`capl`、`compiled`
-  的组合（JSON .cfg 为 `cfg-json`）。
+- 枚举与平台 `CanoeEngineeringPackageParser` 同口径，并按**最近的测试节点类型**取模块：
+  `VXmlTestNode` 只取 `.vxt/.xml`，子树里的 CAPL 源码与 `.cbf` 是该 XML 测试模块的
+  组成/编译产物，不单独枚举、也不计入缺失；`VCaplTestNode` 才取
+  `.can/.cin/.c/.cbf`，加密源码回退同目录同名 `.cbf`。CAPL 用例按 `TG{n}_` 前缀分组；
+  报告来源为 `test-environment`、`capl`、`compiled` 的组合（JSON .cfg 为 `cfg-json`）。
 - 单个模块读不到时，该配置标记为「枚举不完整」（`projectSummary.enumerationComplete`
   为 false）。此时平台用例树里已选中、但本地枚举不到的用例按 `task.warning` 告警
   执行并归入「未枚举用例」组，不再阻断任务。

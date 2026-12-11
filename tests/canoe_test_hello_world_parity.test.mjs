@@ -83,6 +83,23 @@ const FIXTURE = {
     "  </testgroup>",
     "</testmodule>"
     ].join("\n"),
+    // VXmlTestNode 只取 .vxt/.xml：xml.cbf 是该 XML 测试模块的编译产物，
+    // 即使包内存在也不得产生用例（旧实现会把它当独立 .cbf 模块枚举）。
+    "proj/xml.cfg": [
+        "VXmlTestNode 11 Begin_Of_Object",
+        "  <VFileName V9 QL> 1 \"xml.vxt\"",
+        "  <VFileName V9 QL> 1 \"xml.cbf\"",
+        "End_Of_Object VXmlTestNode 11"
+    ].join("\n"),
+    "proj/xml.vxt": [
+        "<testmodule ident=\"TM4\">",
+        "  <testgroup ident=\"TG4\" title=\"XML 测试组\">",
+        "    <capltestcase name=\"XML_1\"/>",
+    "  </testgroup>",
+    "</testmodule>"
+    ].join("\n"),
+    "proj/xml.cbf": Buffer.from(
+        "XML_CBF_ONLY()\u0000\u0000XML_CBF_ONLY\u0000", "latin1"),
     // 没有任何测试节点的配置：严格按 cfg 独立就是 0 条用例，绝不能借用其它配置的 .vxt。
     "proj/plain.cfg": [
         "VModule 9 Begin_Of_Object",
@@ -134,6 +151,17 @@ test("同一工程包在两个适配器上解析出完全相同的用例树", (t
     const canoeResult = parseWithCanoe();
     // 顶层树必须逐字段一致：分组名、单元名、叶子名与顺序。
     assert.deepEqual(canoeResult.tree, helloResult.tree);
+    // VXmlTestNode 只取 .vxt/.xml：其 .vxt 用例必须保留，
+    // .cbf 编译产物（XML_CBF_ONLY 符号）不得在任何适配器上产生用例。
+    const treeJson = JSON.stringify(canoeResult.tree);
+    assert.ok(
+        treeJson.includes("XML_1"),
+        "VXmlTestNode 引用的 .vxt 用例必须保留：" + treeJson
+    );
+    assert.ok(
+        !treeJson.includes("XML_CBF_ONLY"),
+        "VXmlTestNode 的 .cbf 编译产物不得产生用例：" + treeJson
+    );
     // 逐配置的用例列表与完整性标记也要一致。
     assert.deepEqual(
         canoeResult.configurations.map((entry) => ({

@@ -3,6 +3,7 @@
  *
  * 运行：node --test tests/hello_world_canoe_test_modules.test.mjs
  * 锁定平台口径：只认测试节点子树里的 <VFileName>（缩进的 End_Of_Object 不得泄漏后续引用）。
+ * 并按最近的测试节点类型过滤：VXmlTestNode 只取 .vxt/.xml，VCaplTestNode 才保留 .cbf。
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -55,6 +56,53 @@ test('只收集测试节点子树里的引用，缩进的 End_Of_Object 不泄�
 
 test('CRLF 行尾与 LF 得到相同结果', () => {
     assert.deepEqual(testNodeModuleReferences(CFG.replace(/\n/g, '\r\n')), EXPECTED_TEST_NODE_REFS);
+});
+
+// VXmlTestNode 的 .cbf/.can 是 XML 测试模块的组成/编译产物，不是独立的 CAPL 测试模块。
+const VXML_CFG = [
+    'VXmlTestNode 11 Begin_Of_Object',
+    '  <VFileName V9 QL> 1 "env.vxt"',
+    '  <VFileName V9 QL> 1 "env.xml"',
+    '  <VFileName V9 QL> 1 "deps.cbf"',
+    '  <VFileName V9 QL> 1 "deps.can"',
+    'End_Of_Object VXmlTestNode 11'
+].join('\n');
+
+test('VXmlTestNode 只保留 .vxt/.xml，忽略子树里的 .cbf/.can 组成模块', () => {
+    assert.deepEqual(testNodeModuleReferences(VXML_CFG), ['env.vxt', 'env.xml']);
+});
+
+const VCAPL_CFG = [
+    'VCaplTestNode 12 Begin_Of_Object',
+    '  <VFileName V9 QL> 1 "caps.can"',
+    '  <VFileName V9 QL> 1 "caps.cbf"',
+    'End_Of_Object VCaplTestNode 12'
+].join('\n');
+
+test('VCaplTestNode 保留 .can 源码与 .cbf 编译产物', () => {
+    assert.deepEqual(testNodeModuleReferences(VCAPL_CFG), ['caps.can', 'caps.cbf']);
+});
+
+const NESTED_VXML_CFG = [
+    'VCaplTestNode 20 Begin_Of_Object',
+    '  <VFileName V9 QL> 1 "outer/outer.cbf"',
+    '  VXmlTestNode 21 Begin_Of_Object',
+    '    <VFileName V9 QL> 1 "inner/inner.cbf"',
+    '    <VFileName V9 QL> 1 "inner/inner.vxt"',
+    '    VCaplTestNode 22 Begin_Of_Object',
+    '      <VFileName V9 QL> 1 "deep/deep.cbf"',
+    '    End_Of_Object VCaplTestNode 22',
+    '  End_Of_Object VXmlTestNode 21',
+    'End_Of_Object VCaplTestNode 20'
+].join('\n');
+
+test('嵌套时按最近的测试节点类型过滤：外层 VCapl 保留 cbf，内层 VXml 只保留 vxt', () => {
+    assert.deepEqual(testNodeModuleReferences(NESTED_VXML_CFG), [
+        'outer/outer.cbf',
+        'inner/inner.vxt',
+        // 更内层的 VCaplTestNode 重新按 CAPL 测试模块口径保留 .cbf。
+        'deep/deep.cbf'
+    ]);
 });
 
 test('没有测试节点时返回空数组', () => {

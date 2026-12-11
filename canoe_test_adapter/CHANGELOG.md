@@ -5,6 +5,22 @@
 
 ## 1.1.3 - 2026-12-10
 
+### 修正（2026-12-11 之四，按测试节点类型过滤）
+- 与 hello_world/平台解析器同口径：测试节点引用的模块按**最近的测试节点类型**过滤。
+  `VXmlTestNode` 只取 `.vxt`/`.xml`；其子树里的 `.can/.cin/.c` 与 `.cbf` 是该 XML 测试
+  模块的组成/编译产物，不再单独枚举，也不再登记缺失。`VCaplTestNode` 仍取
+  `.can/.cin/.c/.cbf`（`.canencr/.cinencr` 回退同目录同名 `.cbf`）；嵌套测试节点按自身
+  类型重新判定。
+- 真实诊断工程包实测：正常情况下 6 个配置合计 **9818** 条（逐配置 0/0/1857/1857/1862/4242），
+  两个 `PlatformofDiag` 配置各 **1857** 条为基础；VXml 子树里的
+  `Platform.cbf`/`Platform2.cbf`/`Platform3.cbf`/`Platform4.cbf` 不再计入 `missing`。
+- 含 `04_TestNodes/Platform.cbf` 的变体包为 **10692** 条：该文件在
+  `PlatformofDiagETH(15版本)` 与 `PlatformofDiagETH(15版本)V1.0` 的 `VCaplTestNode`
+  子树里正常枚举（各 +437），在两个 `PlatformofDiag` 配置的 `VXmlTestNode` 子树里被过滤
+  （仍 1857）。修复前该变体为 11566 条（多算 2×437）。
+- 与 hello_world 适配器逐配置逐用例一致；Node 夹具新增“VXmlTestNode 只枚举 .vxt/.xml”
+  的端到端用例。
+
 ### 修正（2026-12-11 之三，按位置显示）
 - 与 hello_world 同口径：同名用例跨测试组/模块不再合并（仅同组内去重），显示条数 = CANoe 执行条数；
   真实包 V1.0 配置 3301 → 4242，合计 8877 → 9818。
