@@ -194,16 +194,16 @@ test("未被引用的 .vxt 不进入任何配置（严格按 cfg 独立，无兜
     const canoeResult = parseWithCanoe();
     assert.deepEqual(canoeResult.tree, helloResult.tree);
     // 配置必须出现（哪怕 0 条），但不得借用包内未被引用的 .vxt。
-    assert.equal(canoeResult.tree.cases.length, 1);
-    assert.equal(canoeResult.tree.cases[0].name, "only.cfg");
-    assert.deepEqual(canoeResult.tree.cases[0].children, []);
+    assert.equal(canoeResult.tree.nodes.length, 1);
+    assert.equal(canoeResult.tree.nodes[0].name, "only.cfg");
+    assert.deepEqual(canoeResult.tree.nodes[0].children, []);
     assert.ok(
         !JSON.stringify(canoeResult.tree).includes("ORPHAN_1"),
         "未被引用的 .vxt 不得进入任何配置：" + JSON.stringify(canoeResult.tree)
     );
 });
 
-test("hello_world 按 variant 只执行所属配置的同名用例", (t) => {
+test("hello_world 按 ID 只执行所属配置的同名用例", (t) => {
     const root = writeFixture({
         "pkg/one.cfg": [
             "VCaplTestNode 7 Begin_Of_Object",
@@ -227,19 +227,15 @@ test("hello_world 按 variant 只执行所属配置的同名用例", (t) => {
     const project = hello.loadProjectCases("temp://root", {
         extractionRoot: "temp://hello-plan"
     });
-    // 同名用例只出现在两个配置的树里；variant 决定派给哪一个。
-    const selected = hello.buildExecutionCases(project, [
-        { caseName: "C1", variant: "pkg/two.cfg" }
-    ]);
+    const allCases = hello.buildExecutionCases(project, []).cases;
+    const selected = hello.buildExecutionCases(project, [allCases[1].caseId]);
     assert.deepEqual(selected.cases.map((item) => item.configName), ["pkg/two.cfg"]);
-    // 不带 variant 的旧列表按工程顺序落到第一个列出该名字的配置。
-    const legacy = hello.buildExecutionCases(project, [{ caseName: "C1" }]);
-    assert.deepEqual(legacy.cases.map((item) => item.configName), ["pkg/one.cfg"]);
+    assert.throws(() => hello.buildExecutionCases(project, [{caseName:"C1"}]));
     // 未选择时仍执行全部配置。
     const all = hello.buildExecutionCases(project, []);
     assert.deepEqual(all.cases.map((item) => item.configName),
         ["pkg/one.cfg", "pkg/two.cfg"]);
     assert.throws(() => hello.buildExecutionCases(project, [
         { caseName: "C1", variant: "pkg/gone.cfg" }
-    ]), /variant/);
+    ]), /ID/);
 });

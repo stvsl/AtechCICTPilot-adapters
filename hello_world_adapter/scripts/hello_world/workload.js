@@ -156,13 +156,13 @@ export async function validateInput(testCaseDurationUri) {
     const project = loadProjectCases(projectUri, {
         extractionRoot: projectExtractionUriPrefix + "-" + Date.now()
     });
+    const selection = parseCaseSelectionText(optionalRequirementText("TEST_CASE_IDS"));
+    const execution = buildExecutionCases(project, selection);
     if (project.configurations.length === 0 || project.caseNames.length === 0) {
         throw new Error("工程包没有可枚举的测试用例：请提供配置引用的测试环境 "
                         + "（.tse/.vxt）或 JSON .cfg（TestUnits/TestCases）");
     }
 
-    const selection = parseCaseSelectionText(optionalRequirementText("TEST_CASE_IDS"));
-    const execution = buildExecutionCases(project, selection);
     if (execution.cases.length === 0) {
         throw new Error("工程包与 TEST_CASE_IDS 没有可执行用例");
     }

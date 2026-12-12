@@ -57,6 +57,9 @@ const SHARED_ENVIRONMENT = [
 ].join("\n");
 
 /* 把 {相对路径: 文本} 落成临时工程目录，并让测试替身指向它。 */
+function leaves(node) {
+    return node.type === "case" ? [node] : node.children.flatMap(leaves);
+}
 function fixture(files) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "canoe-cases-"));
     for (const [relative, content] of Object.entries(files)) {
@@ -86,12 +89,12 @@ test("每个 cfg 各出一个分组，跨分组同名用例都保留且模块只
     });
     const tree = projectCaseTree(parsed);
     // 回归：旧实现按全局 caseName 去重，第二个 cfg 的叶子会被整条丢掉。
-    assert.equal(tree.cases.length, 2, JSON.stringify(tree.cases));
-    assert.deepEqual(tree.cases.map((group) => group.name), ["a.cfg", "b.cfg"]);
-    for (const group of tree.cases) {
-        const unit = group.children[0];
+    assert.equal(tree.nodes.length, 2, JSON.stringify(tree.nodes));
+    assert.deepEqual(tree.nodes.map((group) => group.name), ["a.cfg", "b.cfg"]);
+    for (const group of tree.nodes) {
+        const unit = group.children[0].children[0];
         assert.equal(unit.name, "组1");
-        assert.deepEqual(unit.children.map((leaf) => leaf.caseName), ["C1", "C2"]);
+        assert.deepEqual(unit.children.map((leaf) => leaf.name), ["C1", "C2"]);
     }
     // 解析缓存：两个配置共享同一份 .vxt，读取次数必须是 1 次。
     assert.equal(readCount("shared.vxt"), 1, "共享测试环境应只读一次");
@@ -130,7 +133,7 @@ test("配置数与用例条数不再设上限", (t) => {
     const leaves = parsed.reduce((total, entry) => total + entry.cases.length, 0);
     assert.equal(parsed.length, CONFIGURATIONS);
     assert.equal(leaves, CONFIGURATIONS * CASES_PER_CONFIGURATION);
-    assert.equal(projectCaseTree(parsed).cases.length, CONFIGURATIONS);
+    assert.equal(projectCaseTree(parsed).nodes.length, CONFIGURATIONS);
     // 旧上限：配置 64、出现次数 10000、唯一用例 4096——本夹具三者都会触发。
     assert.ok(CONFIGURATIONS * CASES_PER_CONFIGURATION > 10000);
 });
@@ -207,12 +210,12 @@ test("UTF-16 BOM、非法 UTF-8 兜底与 UTF-8 中文名都保持原口径", (t
     cleanup(t, root);
     const project = loadProjectPlan(FIXTURE_ROOT_URI, "");
     const tree = projectCaseTree(readProjectCases(project));
-    const names = tree.cases.map((group) => group.name);
+    const names = tree.nodes.map((group) => group.name);
     assert.ok(names.includes("utf16.cfg"), JSON.stringify(names));
     assert.ok(names.includes("latin1.cfg"), JSON.stringify(names));
-    for (const group of tree.cases) {
-        assert.equal(group.children[0].name, "诊断组");
-        assert.deepEqual(group.children[0].children.map((leaf) => leaf.caseName),
+    for (const group of tree.nodes) {
+        assert.equal(group.children[0].children[0].name, "诊断组");
+        assert.deepEqual(leaves(group).map((leaf) => leaf.name),
             ["用例甲"]);
     }
 });
@@ -265,7 +268,7 @@ test("VXmlTestNode 只枚举 .vxt/.xml，子树里的编译产物不计用例也
     const [configuration] = parsed;
     // capl.cbf 的符号保留；xml.cbf 在包内并不存在，但引用位于 VXmlTestNode 子树，
     // 既不算用例也不计缺失——missing 为空、complete 保持 true。
-    assert.deepEqual(configuration.cases, [
+    assert.deepEqual(configuration.cases.map(({name, unit}) => ({name, unit})), [
         { name: "C1", unit: "组1" },
         { name: "C2", unit: "组1" },
         { name: "CAPL_KEPT", unit: "-" }
@@ -273,13 +276,8 @@ test("VXmlTestNode 只枚举 .vxt/.xml，子树里的编译产物不计用例也
     assert.deepEqual(configuration.missing, []);
     assert.equal(configuration.complete, true);
     const tree = projectCaseTree(parsed);
-    assert.equal(tree.cases.length, 1);
-    assert.deepEqual(
-        tree.cases[0].children.map((child) => child.name), ["组1", "-"]);
-    assert.deepEqual(
-        tree.cases[0].children.map((child) => child.children.map((leaf) => leaf.caseName)),
-        [["C1", "C2"], ["CAPL_KEPT"]]
-    );
+    assert.equal(tree.nodes.length, 1);
+    assert.deepEqual(leaves(tree.nodes[0]).map(leaf => leaf.name), ["C1", "C2", "CAPL_KEPT"]);
 });
 
 /* 两个 cfg 共享同一份测试环境：同名用例必须按 variant 归属，而不是展开到所有工程。 */
@@ -294,42 +292,48 @@ function sharedEnvironmentProject(t) {
     return readProjectCases(project);
 }
 
-test("用例树叶子把所属配置路径写进 variant", (t) => {
+test("V2 同名用例按叶子 ID 分发到唯一 CFG", (t) => {
     const configurations = sharedEnvironmentProject(t);
     const tree = projectCaseTree(configurations);
-    assert.deepEqual(tree.cases.map((group) =>
-        group.children[0].children.map((leaf) => leaf.variant)), [
-        ["a.cfg", "a.cfg"],
-        ["b.cfg", "b.cfg"]
-    ]);
-});
-
-test("选中一个 cfg 的用例时只派发该工程", (t) => {
-    const configurations = sharedEnvironmentProject(t);
-    const selection = parseCaseSelectionText(JSON.stringify([
-        { caseName: "C1", variant: "b.cfg" }
-    ]));
-    assert.deepEqual(selection, [{ caseName: "C1", variant: "b.cfg" }]);
-    const { plans, unmatched } = planSelectedCases(configurations, selection);
-    assert.equal(unmatched.size, 0);
-    assert.deepEqual(plans.map((plan) => plan.configuration), ["b.cfg"]);
-    assert.deepEqual(plans[0].testCaseNames, ["C1"]);
-});
-
-test("不带 variant 的旧列表落到第一个列出该名字的配置", (t) => {
-    const configurations = sharedEnvironmentProject(t);
-    const selection = parseCaseSelectionText('[{"caseName":"C1"}]');
-    assert.deepEqual(selection, [{ caseName: "C1", variant: null }]);
+    assert.equal(tree.version, 2);
+    const first = leaves(tree.nodes[0])[0];
+    const second = leaves(tree.nodes[1])[0];
+    assert.notEqual(first.id, second.id);
+    assert.deepEqual(Object.keys(second).sort(), ["id", "name", "type"]);
+    const selection = parseCaseSelectionText(JSON.stringify({version: 2, caseIds: [second.id]}));
     const { plans } = planSelectedCases(configurations, selection);
-    assert.deepEqual(plans.map((plan) => plan.configuration), ["a.cfg"]);
+    assert.deepEqual(plans.map(item => item.configuration), ["b.cfg"]);
     assert.deepEqual(plans[0].testCaseNames, ["C1"]);
+    assert.equal(leaves({children: plans[0].nodes})[0].nodeId, second.id);
+    assert.throws(() => planSelectedCases(configurations, [tree.nodes[0].id]));
+    assert.throws(() => planSelectedCases(configurations, ["gone"]));
 });
 
-test("variant 指向工程计划外的配置时失败", (t) => {
-    const configurations = sharedEnvironmentProject(t);
-    const selection = parseCaseSelectionText(
-        '[{"caseName":"C1","variant":"gone.cfg"}]');
-    assert.throws(() => planSelectedCases(configurations, selection), /variant/);
+test("拒绝旧格式、空选择和重复 ID", () => {
+    for (const invalid of [[{caseName:"x"}], [], {version:2,caseIds:[]},
+        {version:2,caseIds:["c","c"]}, {version:2,caseIds:["c"],variant:"A"}]) {
+        assert.throws(() => parseCaseSelectionText(JSON.stringify(invalid)));
+    }
+});
+
+test("XML Variant 继承组条件，公共用例按变体独立分批，同名同级保留身份", t => {
+    const root = fixture({"a.cfg": CFG_REFERENCING_SETUP,
+        "shared.vxt": '<testmodule title="M"><variants><variant name="A">甲</variant>'
+            + '<variant name="B">乙</variant></variants><testgroup ident="outer">'
+            + '<testcase ident="same"/><testgroup title="nested" variants="A">'
+            + '<capltestcase name="C" ident="1"/><capltestcase name="C" ident="2"/>'
+            + '<testcase ident="excluded" variants="B"/></testgroup></testgroup></testmodule>'});
+    cleanup(t,root);
+    const configurations = readProjectCases(loadProjectPlan(FIXTURE_ROOT_URI, ""));
+    const tree = projectCaseTree(configurations);
+    const variants = tree.nodes[0].children[0].children;
+    assert.deepEqual(variants.map(v => v.name), ["A","B"]);
+    assert.deepEqual(leaves(variants[0]).map(v => v.name), ["same","C","C"]);
+    assert.deepEqual(leaves(variants[1]).map(v => v.name), ["same"]);
+    const ids = leaves(tree.nodes[0]).map(item => item.id);
+    assert.equal(new Set(ids).size,4);
+    const {plans} = planSelectedCases(configurations, [ids[0],ids[3]]);
+    assert.deepEqual(plans.map(plan => plan.targets[0].variant), ["A","B"]);
 });
 
 test("没有选择时执行每个配置现有的启用用例", (t) => {
@@ -337,4 +341,31 @@ test("没有选择时执行每个配置现有的启用用例", (t) => {
     const { plans } = planSelectedCases(configurations, []);
     assert.deepEqual(plans.map((plan) => plan.configuration), ["a.cfg", "b.cfg"]);
     assert.ok(plans.every((plan) => plan.testCaseNames.length === 0));
+});
+
+test("vTESTstudio 导出清单保留 TestConfiguration、Profile 和 TestUnit", t => {
+    const root = fixture({"a.cfg":";CANoe Version",
+        "a.cfg.cases.json": JSON.stringify({TestConfigurations:[{Name:"Seat",VariantProfiles:
+            ["Basis","Comfort"].map(Name=>({Name,TestUnits:[{Name:"U",TestCases:["C"]}]}))}]})});
+    cleanup(t,root);
+    const configs = readProjectCases(loadProjectPlan(FIXTURE_ROOT_URI, ""));
+    const cfg = projectCaseTree(configs).nodes[0];
+    assert.equal(cfg.children[0].name,"Seat");
+    assert.deepEqual(cfg.children[0].children.map(node=>node.name),["Basis","Comfort"]);
+    assert.equal(cfg.children[0].children[1].children[0].name,"U");
+    const {plans} = planSelectedCases(configs, leaves(cfg).map(node=>node.id));
+    assert.deepEqual(plans.map(batch=>batch.targets[0].profile),["Basis","Comfort"]);
+});
+
+test("独立包共用 V2 索引，昆易同名计划按目录 ID 精确选择", async () => {
+    const files=["canoe_test_adapter","hello_world_adapter","vcarea_test_adapter"]
+        .map(dir=>fs.readFileSync(new URL("../"+dir+"/scripts/case_tree.js",import.meta.url),"utf8"));
+    assert.equal(new Set(files).size,1);
+    const {planIndex}=await import("../vcarea_test_adapter/scripts/vcarea/selection.js");
+    const paths=["a/x.plan","b/sub/x.plan"];
+    const index=planIndex(paths);
+    const second=index.tree.nodes[1].children[0].children[0];
+    assert.equal(second.name,"x.plan");
+    assert.equal(planIndex(paths.reverse()).resolve([second.id])[0].path,"b/sub/x.plan");
+    assert.throws(()=>index.resolve(["x.plan"]));
 });

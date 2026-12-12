@@ -37,7 +37,7 @@ export function provideCases(input) {
     const projectUri = files && typeof files.CANOE_PROJECT === "string"
         ? files.CANOE_PROJECT.trim() : "";
     if (!projectUri) {
-        return { version: 1, cases: [] };
+        return { version: 2, nodes: [] };
     }
     const extractionRoot = "temp://canoe-offline-cases-" + Date.now()
         + "-" + Math.floor(Math.random() * 1000000000);
@@ -46,5 +46,11 @@ export function provideCases(input) {
     const deviceVersion = devices && typeof devices.CANOE_VERSION === "string"
         ? devices.CANOE_VERSION : "";
     const project = loadProjectPlan(extractionRoot, deviceVersion);
-    return projectCaseTree(readProjectCases(project, { onProgress: reportProgress }));
+    const configurations = readProjectCases(project, { onProgress: reportProgress });
+    for (const cfg of configurations) {
+        if (cfg.missing.length) {
+            task.warning(cfg.path + " 缺少测试模块 " + cfg.missing.join(", "));
+        }
+    }
+    return projectCaseTree(configurations);
 }

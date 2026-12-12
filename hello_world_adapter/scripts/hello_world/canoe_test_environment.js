@@ -13,8 +13,8 @@
  */
 
 const VFILE_MARKER = /<VFileName\b[^\n\r]*?>\s*\d+\s*"([^"]*)"/g;
-const TAG_PATTERN = /<(\/?)(testgroup|capltestcase|testcase|testmodule)\b([^>]*)>/gi;
-const ATTRIBUTE_PATTERN = /([A-Za-z_][\w.:-]*)\s*=\s*"([^"]*)"/g;
+const TAG_PATTERN = /<(\/?)(testgroup|capltestcase|testcase|testmodule|variant)\b([^>]*)>/gi;
+const ATTRIBUTE_PATTERN = /([A-Za-z_][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 
 /*
  * 抽取 CANoe 对象转储里的文件引用（`<VFileName ...> 1 "路径"`）。
@@ -140,7 +140,8 @@ function attributesOf(source) {
     const attributes = {};
     let match = ATTRIBUTE_PATTERN.exec(source);
     while (match !== null) {
-        attributes[match[1].toLowerCase()] = match[2];
+        attributes[match[1].toLowerCase()] = (match[2] || match[3] || "").replace(/&quot;/g, '"')
+            .replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
         match = ATTRIBUTE_PATTERN.exec(source);
     }
     return attributes;
@@ -154,53 +155,63 @@ function displayName(attributes) {
     return String(attributes.ident || attributes.name || "").trim();
 }
 
-/*
- * 解析测试环境 XML（.vxt）：返回 { title, groups: [{ name, cases: [名称] }] }。
- *
- * 只识别 CANoe 测试自动化编辑器的结构：testgroup 分组、capltestcase/testcase
- * 用例；没有分组时用例归属名称为测试模块标题的分组。解析不做长度校验与去重，
- * 由调用方按工程契约统一处理。
- */
+// 组条件逐层取交集。使用 Variant 的 name 作为 TestVariant，描述文本只供人阅读。
 export function parseTestEnvironment(content) {
-    const body = String(content === undefined || content === null
-        ? "" : content).replace(/^\uFEFF/, "");
-    const groups = [];
+    const body = String(content || "").replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "");
+    const variants = [];
     const stack = [];
+    const items = [];
     let title = "";
-    let match = TAG_PATTERN.exec(body);
-    while (match !== null) {
-        const closing = match[1] === "/";
+    let moduleIdent = "";
+    const tags = TAG_PATTERN;
+    tags.lastIndex = 0;
+    let match;
+    while ((match = tags.exec(body)) !== null) {
         const tag = match[2].toLowerCase();
-        const attributes = attributesOf(match[3]);
-        if (tag === "testmodule") {
-            if (!closing && title === "") {
-                title = displayName(attributes);
-            }
-        } else if (tag === "testgroup") {
-            if (closing) {
+        if (match[1]) {
+            if (tag === "testgroup") {
                 stack.pop();
-            } else {
-                const name = displayName(attributes);
-                const group = { name, cases: [] };
-                groups.push(group);
-                stack.push(group);
             }
-        } else if (!closing) {
-            const name = String(attributes.name || "").trim()
-                || displayName(attributes);
-            if (name !== "") {
-                const owner = stack.length > 0 ? stack[stack.length - 1] : null;
-                if (owner === null) {
-                    const fallback = { name: "", cases: [] };
-                    groups.push(fallback);
-                    stack.push(fallback);
-                    fallback.cases.push(name);
-                } else {
-                    owner.cases.push(name);
+            continue;
+        }
+        const attr = attributesOf(match[3]);
+        const name = displayName(attr);
+        const ident = (attr.ident || "").trim();
+        const allowed = (attr.variants || "").trim().split(/\s+/).filter(Boolean);
+        if (tag === "testmodule") {
+            title = name;
+            moduleIdent = ident;
+        } else if (tag === "variant") {
+            const alias = (attr.name || "").trim();
+            if (!alias || variants.includes(alias)) {
+                throw new Error("XML Variant 名称为空或重复 " + alias);
+            }
+            variants.push(alias);
+        } else if (tag === "testgroup") {
+            if (!/\/\s*$/.test(match[3])) {
+                stack.push({ name, ident, allowed, position: match.index });
+            }
+        } else if (name) {
+            items.push({ name: (attr.name || "").trim() || name, title: name,
+                ident, groups: stack.slice(), allowed });
+        }
+    }
+    for (const item of items) {
+        for (const part of [...item.groups, item]) {
+            for (const alias of part.allowed) {
+                if (!variants.includes(alias)) {
+                    throw new Error("XML 引用了未声明的 Variant " + alias);
                 }
             }
         }
-        match = TAG_PATTERN.exec(body);
     }
-    return { title, groups };
+    const cases = [];
+    for (const variant of variants.length ? variants : [""]) {
+        for (const item of items) {
+            if ([...item.groups, item].every(part => !part.allowed.length || part.allowed.includes(variant))) {
+                cases.push({ ...item, variant });
+            }
+        }
+    }
+    return { title, moduleIdent, cases };
 }

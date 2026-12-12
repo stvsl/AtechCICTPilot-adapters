@@ -6,7 +6,7 @@
     "PackageId": "hello_world_adapter",
     "PackageNameCN": "Hello World 测试适配器",
     "PackageNameEN": "Hello World Test Adapter",
-    "PackageVersion": "1.0.0",
+    "PackageVersion": "1.2.0",
     "DescriptionCN": "用于验证多阶段执行、日志、进度、输出、产物、清理和长时任务表现的测试适配器；从 CANoe 风格工程包解析配置与用例",
     "DescriptionEN": "Test adapter for multi-stage execution, logs, progress, outputs, artifacts, cleanup, and long-running tasks; parses CANoe-style project configurations and test cases",
     "Author": "DOTRUST",

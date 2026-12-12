@@ -2,7 +2,7 @@
 
 本文说明 [PackageInfo.json](../PackageInfo.json) 的任务输入、用例提供器声明与工位属性，
 对应当前源码清单：`ManifestVersion = 2`、`PackageId = vcarea_test_adapter`、
-`PackageVersion = 1.0.0`。清单只描述插件提供什么能力、需要什么输入和允许调用什么；
+`PackageVersion = 1.2.0`。清单只描述插件提供什么能力、需要什么输入和允许调用什么；
 具体执行阶段与协议细节见[执行说明](execution.md)。
 
 ## 基本信息
@@ -27,11 +27,11 @@
 | `id` | 显示名称 | `type` | 必填 | `platform.type` | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `VCAR_EA_PROJECT` | VCarEA 工程 | `file` | 是 | `EngineeringPackage` | `.zip` 工程包；解压后必须且只能包含一个 `.hlt`，并至少包含一个 `.plan` |
-| `TEST_PLAN_IDS` | 测试计划（可选） | `case_selection` | 否 | `CaseSelection` | 平台用例列表；`caseName` 为工程内 `.plan` 相对路径，留空执行全部可执行 Plan |
+| `TEST_PLAN_IDS` | 测试计划（可选） | `case_selection` | 否 | `CaseSelection` | V2 对象中的 `caseIds` 指定计划，省略字段执行全部可执行 Plan |
 | `VCAR_EA_REPORT_TYPE` | VCarEA 测试报告类型 | `enum_multi` | 是 | `Original` | `html`、`pdf`、`xlsx`、`zip` 至少选择一种 |
 
 `TEST_PLAN_IDS` 不再声明 `fileExtension`，也不再接受 `.json`/`.txt` 用例文件。
-离线表单把它的值写成平台用例列表 JSON，任务运行时插件通过
+离线表单把它的值写成V2 用例选择 JSON，任务运行时插件通过
 `task.requirement("TEST_PLAN_IDS")` 读取该输入文件并 `JSON.parse`。
 
 ## OfflineCaseProvider
@@ -43,10 +43,10 @@
 }
 ```
 
-提供器只使用基础 `fs` 能力：读取只读 `input://` 工程包，解压到 `temp://`，递归
+提供器使用基础 `fs` 和 `task.sha256` 能力：读取只读 `input://` 工程包，解压到 `temp://`，递归
 枚举 `.plan` 并按目录分组返回用例树。未提供工程包或工程内没有 `.plan` 时返回
-空 `cases`；不访问 CLI、COM 或网络。选择树结构与执行筛选规则见
-[离线用例选择](execution.md#离线用例选择case_selection)。
+空 `nodes`；不访问 CLI、COM 或网络。选择树结构与执行筛选规则见
+[离线用例选择](execution.md#离线用例选择)。
 
 ## 工位属性 OnDeviceProperty
 

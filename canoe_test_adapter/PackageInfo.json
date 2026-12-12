@@ -6,7 +6,7 @@
     "PackageId": "canoe_test_adapter",
     "PackageNameCN": "CANoe 测试适配器",
     "PackageNameEN": "CANoe Test Adapter",
-    "PackageVersion": "1.1.4",
+    "PackageVersion": "1.2.0",
     "DescriptionCN": "按压缩包工程清单顺序执行 CANoe 测试并逐工程发布报告",
     "DescriptionEN": "Execute CANoe projects in archive order and publish each project report",
     "Author": "DOTRUST",

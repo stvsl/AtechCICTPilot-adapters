@@ -6,7 +6,7 @@
 ## 工程发现顺序
 
 任务通过 `TEST_CASE_IDS` 平台用例选择指定用例。用例树由 `OfflineCaseProvider` 从
-工程包解析，选择结果按 `{caseName, variant}` 列表传给插件。
+工程包解析，选择结果按 V2 叶子 ID传给插件。
 
 未提供 `TEST_CASE_IDS` 时，适配器在压缩包中查找唯一的 `canoe.json`：
 
@@ -48,15 +48,18 @@ canoe-project.zip
 
 ## 指定测试用例
 
-`TEST_CASE_IDS` 是平台生成的用例列表 JSON。用例树由离线提供器解析 `.cfg` 引用的
-`.vxt`、CAPL 源码和 `.cbf` 模块。CANoe Automation 执行时仍会重新枚举并核对名称，
-名称不匹配会使当前工程失败。同名用例只在**同一测试组内**去重：不同组/模块的同名用例各占一个位置，
-显示条数与 CANoe 按元素逐个执行一致。
+`TEST_CASE_IDS` 只接受 V2 对象，例如 `{"version":2,"caseIds":["c_001"]}`。实际 ID 必须来自本次工程扫描。目录和用例均允许同名，ID 全树唯一。已选 ID 无法识别、重复、为空或无法唯一定位到 Automation 对象时停止相应执行，禁止猜测。
 
-每个 `.cfg` 各出一个分组：同名用例出现在多个配置时各分组各保留一份，只在同一父级内
-要求 `caseName` 唯一（与宿主用例树校验、界面同口径）。叶子把所属配置路径写进
-`variant`，界面按 (caseName, variant) 记录勾选；执行计划据此只打开选中的配置，同名
-用例不再展开到其它工程（不带 variant 的旧列表按工程顺序落到第一个列出该名字的配置）。
+XML 用例按 CFG、测试环境、测试模块、Variant、嵌套组、用例显示，省略缺失的层级。读取 `<variant name="A">描述</variant>` 的 name 作为别名，组和用例的 `variants="A B"` 条件逐层取交集。公共用例在每个适用别名下独立出现。显式选择按模块和别名分批，设置 `TestVariant` 后回读并重新枚举。
+
+vTESTstudio 可在真实 CFG 旁放置导出的可用用例清单，例如 `Bench.cfg.cases.json`。编译后的 TestUnit 无法直接离线枚举时需要此清单。支持以下数据，单元中的用例名称必须能在该 Profile 下唯一定位。
+
+```json
+{"TestConfigurations":[{"Name":"Seat","VariantProfiles":[{"Name":"Comfort","TestUnits":[{"Name":"UnitA","TestCases":["CheckSeat"]}]}]}]}
+```
+
+按名称找到唯一 TestConfiguration，调用 `SetVariantProfileAsync`，等待 `GetCurrentVariantProfile` 返回目标名称，再读取 TestUnits。切换失败、超时或读回不符均不得启动该批次。没有 Profile 的配置可以直接在 TestConfiguration 下列出 TestUnits。
+
 用例条数不设上限；单个模块的
 字节数、名称长度与测试模块个数仍有结构边界。解析过程经 `task.info` 上报进度标记
 （`__offline_case_progress__` + JSON，逐配置、逐测试模块各一条），宿主据此显示当前
@@ -71,15 +74,7 @@ cfg 并按 cfg 分别计算停滞超时；上报失败不影响解析结果。�
 （`.canencr`/`.cinencr` 回退同目录同名 `.cbf`）；嵌套测试节点按自身类型重新判定。
 **严格按 cfg 独立**：某配置的用例只来自它自己的引用链，取不到就是该配置 0 条用例，
 绝不借用其它配置或包内未被引用的 `.vxt`——CANoe 按 cfg 打开、选用例、执行，借用会让列表
-在 CANoe 里不存在。每个配置都会出现在选择树里（哪怕 0 条）；被引用但不在包内的模块记录在
-该分组的 `missing` 字段（VXml 子树里的编译产物不算被引用）。绝对路径引用属开发机工程目录，
-一律忽略；只有包内相对路径缺失或存在同名加密源码时才算枚举不完整。
-
-真实诊断工程包实测：正常情况下 6 个配置合计 **9818** 条（逐配置 0/0/1857/1857/1862/4242，
-两个 `PlatformofDiag` 配置各 **1857** 条为基础）；含 `04_TestNodes/Platform.cbf` 的变体包为
-**10692** 条——该文件在 `PlatformofDiagETH(15版本)` 与 `PlatformofDiagETH(15版本)V1.0`
-的 `VCaplTestNode` 子树里被正常枚举（各 +437），在两个 `PlatformofDiag` 配置里它位于
-`VXmlTestNode` 子树，仍固定 1857 条。与 hello_world 适配器逐配置逐用例一致。
+在 CANoe 里不存在。每个配置都会出现在选择树里，缺少引用文件通过诊断消息提示，不向目录添加业务字段。
 
 如果没有选择项，适配器复用每个 `.cfg` 中现有的 `TestConfiguration` 或
 `TestEnvironment`，执行其中启用的测试用例。

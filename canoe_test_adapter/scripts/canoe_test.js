@@ -70,14 +70,12 @@ let structuredResultsReported = false;
 let currentReportPrefix = "";
 let publicationTypeCounts = {};
 let requestedTestCaseNames = [];
-let unmatchedTestCaseNames = new Set();
 let results = [];
 let testMode = "";
 let communicationModules = [];
 let activeCommunicationModules = [];
 let reportTypes = [];
 let generatedReports = [];
-let executionFailureMessage = "";
 let reportErrors = [];
 let reportFileTracker = new ReportFileTracker();
 let publishedArtifactUris = [];
@@ -208,7 +206,8 @@ function collectionItems(collection) {
         return collection.slice();
     }
     const items = [];
-    for (let index = 0; index < collectionCount(collection); ++index) {
+    const count = collectionCount(collection);
+    for (let index = 0; index < count; ++index) {
         try {
             items.push(collectionItem(collection, index));
         } catch (error) {
@@ -390,31 +389,77 @@ function moduleRunning() {
 }
 
 function testCaseId(testCase) {
-    return String(optionalProperty(testCase, "Id")
+    return String(optionalProperty(testCase, "Ident")
+        || optionalProperty(testCase, "Id")
         || optionalProperty(testCase, "Name")
+        || optionalProperty(testCase, "Title")
         || optionalProperty(testCase, "Caption") || "");
 }
 
 function testCaseName(testCase) {
     return String(optionalProperty(testCase, "Name")
+        || optionalProperty(testCase, "Title")
         || optionalProperty(testCase, "Caption")
         || optionalProperty(testCase, "Id") || "");
 }
 
-function matchesRequestedTestCase(candidate) {
-    return requestedTestCaseNames.length === 0
-        || requestedTestCaseNames.includes(candidate.name);
+function currentPlan() {
+    return configurationPlans[activeProject.Index - 1];
 }
 
-function validateRequestedTestCases(candidates) {
-    if (activeProject.TestCaseNames.length === 0) {
-        return;
+function matchesLocation(target, candidate) {
+    if (target.unit && !target.module && target.unit !== candidate.testUnit) {
+        return false;
     }
-    const available = new Set(candidates.map((candidate) => candidate.name));
-    const missing = activeProject.TestCaseNames.filter((name) => !available.has(name));
-    if (missing.length > 0) {
-        throw new Error("TEST_CASE_IDS names do not match CANoe test cases: "
-            + missing.join(", "));
+    if (target.ident && candidate.ident && target.ident !== candidate.ident) {
+        return false;
+    }
+    if (!(target.ident && target.ident === candidate.ident)
+            && ![target.name, target.title].some(label => label
+                && (label === candidate.name || label === candidate.id))) {
+        return false;
+    }
+    const groups = (target.groups || []).filter(group => group.name);
+    if (groups.length === 0) {
+        return true;
+    }
+    const parents = candidate.parents;
+    if (parents.length < groups.length) {
+        return false;
+    }
+    return groups.every((group, i) => {
+        const parent = parents[parents.length - groups.length + i];
+        const ident = optionalProperty(parent, "Ident");
+        if (ident && group.ident) {
+            return ident === group.ident;
+        }
+        return [testCaseId(parent), testCaseName(parent)].some(name =>
+            name && (name === group.ident || name === group.name));
+    });
+}
+
+// 每次从新枚举的对象重新定位。不能凭顺序推断两个完全同名的 COM 对象。
+function bindTargets(candidates) {
+    const byLabel = new Map();
+    for (const candidate of candidates) {
+        for (const label of new Set([candidate.id, candidate.ident, candidate.name])) {
+            if (!label) {
+                continue;
+            }
+            if (!byLabel.has(label)) {
+                byLabel.set(label, []);
+            }
+            byLabel.get(label).push(candidate);
+        }
+    }
+    for (const target of currentPlan().targets) {
+        const possible = new Set([target.ident, target.name, target.title]
+            .flatMap(label => byLabel.get(label) || []));
+        const found = Array.from(possible).filter(candidate => matchesLocation(target, candidate));
+        if (found.length !== 1 || found[0].nodeId) {
+            throw new Error("CANoe 无法唯一定位所选用例 " + target.name + " (" + target.caseId + ")");
+        }
+        found[0].nodeId = target.caseId;
     }
 }
 
@@ -424,15 +469,20 @@ function walkElements(elements, unitName, parentEnabled = true, parents = []) {
         const type = normalize(optionalProperty(element, "Type"));
         const id = testCaseId(element);
         const name = testCaseName(element);
-        const enabled = parentEnabled && optionalProperty(element, "Enabled") !== false;
+        const state = optionalProperty(element, "Enabled");
+        const enabled = parentEnabled && state !== false;
         const verdictValue = optionalProperty(element, "Verdict");
-        const children = propertyOr(element, ["Elements", "Sequence"], null);
+        const children = propertyOr(element, ["SequenceEx", "Elements", "Sequence"], null);
         const hasChildren = children !== undefined && children !== null
             && collectionCount(children) > 0;
         const isCase = type.includes("testcase") || type.includes("test_case")
             || (!hasChildren && verdictValue !== undefined && id !== "");
         if (isCase) {
-            local.push({ testUnit: unitName, id, name, enabled, parents, object: element });
+            if (requestedTestCaseNames.length && typeof state !== "boolean") {
+                throw new Error("无法确认 CANoe 用例的勾选状态 " + name);
+            }
+            local.push({ testUnit: unitName, id, name, enabled, parents, object: element,
+                ident: String(optionalProperty(element, "Ident") || "") });
         }
         if (children !== undefined && children !== null) {
             const nested = walkElements(children, unitName, enabled, [...parents, element]);
@@ -444,29 +494,30 @@ function walkElements(elements, unitName, parentEnabled = true, parents = []) {
     return local;
 }
 
-function selectProjectTestCases(candidates) {
-    const selected = candidates.filter((candidate) =>
-        matchesRequestedTestCase(candidate)
-        && (requestedTestCaseNames.length > 0 || candidate.enabled));
-    if (requestedTestCaseNames.length === 0) {
-        return selected;
+function selectProjectTestCases(candidates, unit) {
+    const selected = candidates.filter(candidate => candidate.nodeId);
+    // CANoe 启用测试模块或父组时会连带勾选子项，必须先完成父级操作。
+    try {
+        unit.set("Enabled", selected.length > 0);
+    } catch (error) {
+        throwIfAutomationDisconnected(error);
+        // 部分版本由父级控制模块启用状态，最终以完整用例树的读回结果为准。
     }
     const parents = new Set();
-    for (const candidate of candidates) {
-        const enabled = selected.includes(candidate);
-        try {
-            candidate.object.set("Enabled", enabled);
-        } catch (error) {
-            throwIfAutomationDisconnected(error);
-        }
-        if (enabled) {
-            candidate.parents.forEach((parent) => parents.add(parent));
-        }
+    for (const candidate of selected) {
+        candidate.parents.forEach((parent) => parents.add(parent));
     }
-    // 指定的用例可能在已禁用的测试组中，必须同时启用其全部父组。
+    // parents 按根到叶的遍历顺序插入，全部父组处理完后再设置叶子。
     for (const parent of parents) {
         try {
             parent.set("Enabled", true);
+        } catch (error) {
+            throwIfAutomationDisconnected(error);
+        }
+    }
+    for (const candidate of candidates) {
+        try {
+            candidate.object.set("Enabled", Boolean(candidate.nodeId));
         } catch (error) {
             throwIfAutomationDisconnected(error);
         }
@@ -475,7 +526,7 @@ function selectProjectTestCases(candidates) {
 }
 
 function selectedTestCaseKey(value) {
-    return `${value.testUnit}\u0000${value.id}`;
+    return value.nodeId || JSON.stringify([value.testUnit, value.id]);
 }
 
 function readProperty(object, name) {
@@ -496,18 +547,15 @@ function refreshSelectedTestCaseObjects() {
     const units = testMode === "communication"
         ? activeCommunicationModules
         : collectionItems(testUnits);
-    for (const unit of collectionItems(units)) {
-        const elements = elementsFor(unit);
-        if (elements === null || elements === undefined) {
-            continue;
-        }
-        const unitName = String(optionalProperty(unit, "Name") || "");
-        for (const candidate of walkElements(elements, unitName)) {
-            const target = selectedTestCases.find((item) =>
-                sameTestCase(item, candidate));
-            if (target !== undefined) {
-                target.object = candidate.object;
-            }
+    const refreshed = readUnits(units).flatMap(entry => entry.candidates);
+    if (requestedTestCaseNames.length) {
+        bindTargets(refreshed);
+    }
+    for (const item of selectedTestCases) {
+        const candidate = refreshed.find(other => requestedTestCaseNames.length
+            ? other.nodeId === item.nodeId : other.location === item.location);
+        if (candidate) {
+            item.object = candidate.object;
         }
     }
 }
@@ -553,17 +601,17 @@ function collectVerdicts() {
 }
 
 function sameTestCase(left, right) {
-    return left.testUnit === right.testUnit && left.id === right.id;
+    return selectedTestCaseKey(left) === selectedTestCaseKey(right);
 }
 
 function recordCompletedResults(candidates) {
-    for (const {nodeId, ...candidate} of candidates) {
+    for (const candidate of candidates) {
         if (results.some((result) => sameTestCase(result, candidate))) {
             continue;
         }
         results.push(candidate);
         lastCaseProgressAt = Date.now();
-        taskCase.finish(nodeId, {
+        taskCase.finish(candidate.nodeId, {
             configId: configurationPlans[activeProject.Index - 1].configId,
             result: candidate.passed ? "passed" : "failed",
             message: candidate.verdict
@@ -578,34 +626,58 @@ function completedCaseCount(unitName) {
     return results.filter((result) => result.testUnit === unitName).length;
 }
 
-function configuredTestCases(units, verifySelection = false) {
-    const output = [];
-    for (const unit of collectionItems(units)) {
-        if (optionalProperty(unit, "Enabled") === false) {
-            continue;
-        }
-        const unitName = String(optionalProperty(unit, "Name") || "");
-        const elements = elementsFor(unit);
-        if (elements === null || elements === undefined) {
-            continue;
-        }
-        for (const candidate of walkElements(elements, unitName)) {
-            if (!candidate.enabled) {
+function readUnits(units) {
+    return collectionItems(units).map((unit, index) => {
+        const enabled = optionalProperty(unit, "Enabled") !== false;
+        const name = String(optionalProperty(unit, "Name") || "");
+        const candidates = walkElements(elementsFor(unit), name, enabled);
+        candidates.forEach((candidate, i) => {
+            candidate.location = JSON.stringify([index, name, i, candidate.id]);
+        });
+        return { unit, candidates };
+    });
+}
+
+function configureUnits(units) {
+    const plan = currentPlan();
+    const explicit = requestedTestCaseNames.length > 0;
+    if (explicit) {
+        const entries = readUnits(units);
+        bindTargets(entries.flatMap(entry => entry.candidates));
+        for (const { unit, candidates } of entries) {
+            if (!candidates.length) {
+                unit.set("Enabled", false);
+                if (unit.get("Enabled") !== false) {
+                    throw new Error("CANoe 无法禁用不可枚举的测试单元");
+                }
                 continue;
             }
-            if (matchesRequestedTestCase(candidate)) {
-                output.push({
-                    testUnit: candidate.testUnit,
-                    id: candidate.id,
-                    name: candidate.name,
-                    object: candidate.object
-                });
-            } else if (verifySelection) {
+            selectProjectTestCases(candidates, unit);
+        }
+    }
+    const entries = readUnits(units);
+    const all = entries.flatMap(entry => entry.candidates);
+    if (explicit) {
+        bindTargets(all);
+        for (const candidate of all) {
+            if (candidate.enabled && !candidate.nodeId) {
                 throw new Error("Unable to disable unselected CANoe test case: " + candidate.name);
+            }
+            if (candidate.nodeId && !candidate.enabled) {
+                throw new Error("Unable to enable selected CANoe test case: " + candidate.name);
             }
         }
     }
-    return output;
+    selectedTestCases = all.filter(candidate => candidate.enabled);
+    if (!selectedTestCases.length || (explicit && selectedTestCases.length !== plan.targets.length)) {
+        throw new Error("CANoe 启用的用例数与执行计划不符");
+    }
+    if (!explicit) {
+        selectedTestCases.forEach((item, i) => { item.nodeId = caseNodeId(plan, i); });
+        publishCaseList(plan, selectedTestCases.map(item => item.name || item.id));
+    }
+    expectedResultCount = selectedTestCases.length;
+    return entries.filter(entry => entry.candidates.some(item => item.enabled)).map(entry => entry.unit);
 }
 
 function caseNodeId(plan, position) {
@@ -616,56 +688,21 @@ function configurationName(plan) {
     const file = baseName(plan.configuration);
     const sameName = configurationPlans.some((other) => other !== plan
         && normalize(baseName(other.configuration)) === normalize(file));
-    return sameName ? plan.configuration : file;
+    const target = plan.targets && plan.targets[0];
+    return [sameName ? plan.configuration : file, target && target.environment,
+        target && (target.module || target.testConfiguration), target && (target.variant || target.profile)]
+        .filter(Boolean).join(" / ");
 }
 
 function publishCaseList(plan, names) {
     taskCase.publish({
         configId: plan.configId,
         name: configurationName(plan),
-        nodes: names.map((name, index) => ({
+        nodes: plan.nodes || names.map((name, index) => ({
             nodeId: caseNodeId(plan, index), type: "case", name, status: "none"
         }))
     });
 }
-
-function confirmConfiguredTestCases(selectedCount) {
-    if (requestedTestCaseNames.length > 0) {
-        if (selectedTestCases.length !== selectedCount) {
-            throw new Error("Unable to enable all matching TEST_CASE_IDS in CANoe");
-        }
-        const enabled = new Set(selectedTestCases.map((candidate) => candidate.name));
-        for (const name of enabled) {
-            unmatchedTestCaseNames.delete(name);
-        }
-        activeProject.TestCaseNames = Array.from(enabled);
-    } else if (selectedCount === 0) {
-        throw new Error("No enabled CANoe test cases");
-    }
-    expectedResultCount = selectedTestCases.length;
-    // 保留准备阶段的行标识。不同测试单元里的同名用例在 Automation 确认后各占一行。
-    const plan = configurationPlans[activeProject.Index - 1];
-    const names = plan.testCaseNames.slice();
-    const positions = new Map(names.map((name, index) => [name, index]));
-    for (const item of selectedTestCases) {
-        const position = positions.get(item.name);
-        if (position === undefined) {
-            item.nodeId = caseNodeId(plan, names.length);
-            names.push(item.name || item.id);
-        } else {
-            item.nodeId = caseNodeId(plan, position);
-            positions.delete(item.name);
-        }
-    }
-    if (names.length !== plan.testCaseNames.length) {
-        publishCaseList(plan, names);
-    }
-}
-
-function testPassed() {
-    return results.length > 0 && results.every((item) => item.passed);
-}
-
 
 function addGeneratedReport(type, uri) {
     if (!generatedReports.some((report) => report.type === type && report.uri === uri)) {
@@ -709,7 +746,10 @@ function onePageStylesheetPath() {
 }
 
 function nativeFileUri(path) {
-    const normalized = String(path).trim().replace(/\\/g, "/");
+    // sabcmd 按原样读取文件 URI。先还原 Win32 扩展路径，保留空格、中文和百分号。
+    const normalized = String(path).trim().replace(/\\/g, "/")
+        .replace(/^\/\/\?\/UNC\//i, "//")
+        .replace(/^\/\/\?\//, "");
     if (/^[A-Za-z]:\//.test(normalized)) {
         return `file:///${normalized}`;
     }
@@ -1016,158 +1056,115 @@ async function generateSelectedReports({ignoreCancellation = false,
 }
 
 function elementsFor(object) {
-    return propertyOr(object, ["Elements", "Sequence"], null);
-}
-
-function communicationModuleKey(module) {
-    return normalize(optionalProperty(module, "Name") || "");
-}
-
-function appendCommunicationModule(modules, module) {
-    const key = communicationModuleKey(module);
-    if (modules.includes(module)) {
-        return;
-    }
-    if (key !== "" && modules.some((candidate) =>
-            communicationModuleKey(candidate) === key)) {
-        // 同一测试模块可能同时暴露在 TestModules 与 Items 集合中。
-        release(module);
-        return;
-    }
-    modules.push(module);
+    return propertyOr(object, ["SequenceEx", "Elements", "Sequence"], null);
 }
 
 function collectCommunicationModules(environment, output) {
-    const modules = optionalProperty(environment, "TestModules");
-    for (const module of collectionItems(modules)) {
-        appendCommunicationModule(output, module);
-    }
-    const items = optionalProperty(environment, "Items");
-    for (const item of collectionItems(items)) {
-        const nestedItems = optionalProperty(item, "Items");
-        const sequence = propertyOr(item, ["Sequence", "Elements"], null);
-        if (sequence !== null && sequence !== undefined) {
-            appendCommunicationModule(output, item);
-        } else if (nestedItems !== null && nestedItems !== undefined) {
+    const modules = collectionItems(optionalProperty(environment, "TestModules"));
+    // 两个集合可能是同一批模块的不同视图。保留同集合中的所有同名实例。
+    output.push(...modules);
+    for (const item of collectionItems(optionalProperty(environment, "Items"))) {
+        if (elementsFor(item)) {
+            if (!modules.length) {
+                output.push(item);
+            }
+        } else if (optionalProperty(item, "Items")) {
             collectCommunicationModules(item, output);
         }
     }
 }
 
-function configureVtest() {
-    const configurations = collectionItems(
-        canoe.configuration.get("TestConfigurations"));
-    if (configurations.length === 0) {
-        throw new Error("CANoe project does not contain a TestConfiguration");
+function uniqueOwner(objects, names, kind) {
+    const labels = names.filter(Boolean).map(normalize);
+    const found = objects.filter(object => ["Name", "FullName", "Title", "Ident", "FileName"].some(key => {
+        const value = String(optionalProperty(object, key) || "");
+        return value && [value, baseName(value.replace(/\\/g, "/")).replace(/\.[^.]+$/, "")]
+            .some(name => labels.includes(normalize(name)));
+    }));
+    if (found.length !== 1) {
+        throw new Error("CANoe 无法唯一定位 " + kind + " " + names.filter(Boolean).join(" / "));
     }
-    testConfiguration = requestedTestCaseNames.length > 0
-        ? configurations[0]
-        : configurations.find((configuration) =>
-            optionalProperty(configuration, "Enabled") !== false);
-    if (testConfiguration === undefined) {
-        throw new Error("CANoe project does not have an enabled TestConfiguration");
+    return found[0];
+}
+
+async function configureVtest() {
+    const configurations = collectionItems(canoe.configuration.get("TestConfigurations"));
+    const target = currentPlan().targets[0];
+    testConfiguration = target && target.testConfiguration
+        ? uniqueOwner(configurations, [target.testConfiguration], "TestConfiguration")
+        : target && configurations.length === 1 ? configurations[0]
+        : !target && configurations.find(item => optionalProperty(item, "Enabled") !== false);
+    if (!testConfiguration) {
+        throw new Error("CANoe 无法唯一定位可执行的 TestConfiguration");
     }
-    if (requestedTestCaseNames.length > 0) {
+    if (target) {
         testConfiguration.set("Enabled", true);
+        if (target.profile) {
+            testConfiguration.call("SetVariantProfileAsync", target.profile);
+            await wait.until(() => testConfiguration.call("GetCurrentVariantProfile"), {
+                timeoutMs: 30000,
+                description: "CANoe Variant Profile " + target.profile,
+                isReady: value => value === target.profile
+            });
+        }
     }
     testUnits = testConfiguration.get("TestUnits");
-    const units = collectionItems(testUnits);
-    const selected = [];
-    const availableCases = [];
-    for (const unit of units) {
-        const unitEnabled = optionalProperty(unit, "Enabled") !== false;
-        if (!unitEnabled && requestedTestCaseNames.length === 0) {
-            continue;
-        }
-        const elements = elementsFor(unit);
-        if (elements === null || elements === undefined) {
-            continue;
-        }
-        const candidates = walkElements(
-            elements, String(optionalProperty(unit, "Name") || ""));
-        availableCases.push(...candidates);
-        const selectedCandidates = selectProjectTestCases(candidates);
-        if (requestedTestCaseNames.length > 0) {
-            try {
-                unit.set("Enabled", selectedCandidates.length > 0);
-            } catch (error) {
-                throwIfAutomationDisconnected(error);
-                // 部分 CANoe 版本会隐式启用测试单元。
-            }
-        }
-        for (const candidate of selectedCandidates) {
-            selected.push(candidate.name);
-        }
+    configureUnits(testUnits);
+    if (target && target.profile && testConfiguration.call("GetCurrentVariantProfile") !== target.profile) {
+        throw new Error("CANoe Variant Profile 在勾选后已改变");
     }
-    validateRequestedTestCases(availableCases);
-    if (selected.length === 0) {
-        throw new Error("No enabled CANoe test case matches TEST_CASE_IDS");
-    }
-    selectedTestCases = configuredTestCases(testUnits);
-    confirmConfiguredTestCases(selected.length);
     testConfigurationReport = optionalProperty(testConfiguration, "Report");
 }
 
 function configureCommunication() {
     const setup = canoe.configuration.get("TestSetup");
-    const environments = setup.get("TestEnvironments");
-    const environmentList = collectionItems(environments);
-    if (environmentList.length === 0) {
-        throw new Error("CANoe configuration could not create a TestEnvironment");
-    }
+    const environments = collectionItems(setup.get("TestEnvironments"));
+    const target = currentPlan().targets[0];
+    const chosen = target && target.environment
+        ? uniqueOwner(environments, [target.environment, baseName(target.environmentPath)], "TestEnvironment")
+        : null;
     communicationModules = [];
-    activeCommunicationModules = [];
-    for (const environment of environmentList) {
-        if (requestedTestCaseNames.length === 0
-                && optionalProperty(environment, "Enabled") === false) {
+    for (const environment of environments) {
+        if ((chosen && environment !== chosen)
+                || (!target && optionalProperty(environment, "Enabled") === false)) {
             continue;
         }
-        if (requestedTestCaseNames.length > 0) {
+        if (target) {
             try {
                 environment.set("Enabled", true);
             } catch (error) {
                 throwIfAutomationDisconnected(error);
-                // 部分 CANoe 版本不允许写入 TestEnvironment.Enabled。
+            }
+            if (optionalProperty(environment, "Enabled") === false) {
+                throw new Error("CANoe 测试环境未启用");
             }
         }
         collectCommunicationModules(environment, communicationModules);
     }
-    const selected = [];
-    const availableCases = [];
-    for (const module of communicationModules) {
-        if (requestedTestCaseNames.length === 0
-                && optionalProperty(module, "Enabled") === false) {
-            continue;
-        }
-        const moduleName = String(optionalProperty(module, "Name") || "");
-        const elements = elementsFor(module);
-        const candidates = walkElements(elements, moduleName);
-        availableCases.push(...candidates);
-        const selectedCandidates = selectProjectTestCases(candidates);
-        if (requestedTestCaseNames.length > 0) {
-            try {
-                module.set("Enabled", selectedCandidates.length > 0);
-            } catch (error) {
-                throwIfAutomationDisconnected(error);
-                // 部分 CANoe 版本由父级测试环境控制模块启用状态。
+    if (target && target.module) {
+        const module = uniqueOwner(communicationModules, [target.module, target.moduleIdent,
+            baseName(target.modulePath).replace(/\.[^.]+$/, "")], "TestModule");
+        for (const other of communicationModules) {
+            if (other !== module) {
+                other.set("Enabled", false);
+                if (optionalProperty(other, "Enabled") === true) {
+                    throw new Error("CANoe 其它模块仍然启用");
+                }
             }
         }
-        if (selectedCandidates.length > 0) {
-            activeCommunicationModules.push(module);
-            for (const candidate of selectedCandidates) {
-                selected.push(candidate.name);
+        if (target.variant) {
+            module.set("TestVariant", target.variant);
+            if (module.get("TestVariant") !== target.variant) {
+                throw new Error("CANoe TestVariant 切换未生效 " + target.variant);
             }
         }
+        activeCommunicationModules = configureUnits([module]);
+        if (target.variant && module.get("TestVariant") !== target.variant) {
+            throw new Error("CANoe TestVariant 在勾选后已改变");
+        }
+    } else {
+        activeCommunicationModules = configureUnits(communicationModules);
     }
-    validateRequestedTestCases(availableCases);
-    if (selected.length === 0) {
-        throw new Error("No enabled CANoe communication test case matches TEST_CASE_IDS");
-    }
-    selectedTestCases = [];
-    for (const module of activeCommunicationModules) {
-        selectedTestCases.push(...configuredTestCases([module]));
-    }
-    confirmConfiguredTestCases(selected.length);
 }
 
 function configureProjectTests() {
@@ -1178,7 +1175,8 @@ function configureProjectTests() {
         ? [] : collectionItems(environments).filter((environment) =>
             requestedTestCaseNames.length > 0
                 || optionalProperty(environment, "Enabled") !== false);
-    if (activeEnvironments.length > 0) {
+    const target = currentPlan().targets[0];
+    if (activeEnvironments.length > 0 && !(target && target.testConfiguration)) {
         testMode = "communication";
         configureCommunication();
         return;
@@ -1189,10 +1187,9 @@ function configureProjectTests() {
         ? [] : collectionItems(configurations).filter((configuration) =>
             requestedTestCaseNames.length > 0
                 || optionalProperty(configuration, "Enabled") !== false);
-    if (activeConfigurations.length > 0) {
+    if (activeConfigurations.length > 0 && !(target && target.module)) {
         testMode = "vtest";
-        configureVtest();
-        return;
+        return configureVtest();
     }
 
     throw new Error("CANoe project does not contain a TestEnvironment or TestConfiguration");
@@ -1315,13 +1312,11 @@ export async function prepare(projectPackage) {
     testUnits = null;
     reportTypes = [];
     generatedReports = [];
-    executionFailureMessage = "";
     reportErrors = [];
     reportFileTracker = new ReportFileTracker();
     publishedArtifactUris = [];
     testMode = "";
     requestedTestCaseNames = [];
-    unmatchedTestCaseNames = new Set();
     results = [];
     testStarted = false;
     executionCompleted = false;
@@ -1338,7 +1333,6 @@ export async function prepare(projectPackage) {
     const selectedText = optionalRequirementText("TEST_CASE_IDS");
     const selection = parseCaseSelectionText(selectedText);
     const planned = planSelectedCases(configurations, selection);
-    unmatchedTestCaseNames = planned.unmatched;
     configurationPlans = assignReportPrefixes(planned.plans);
     if (configurationPlans.length === 0) {
         throw new Error("TEST_CASE_IDS 没有对应的 CANoe 工程或用例");
@@ -1417,7 +1411,6 @@ function prepareProjectExecution(index) {
     results = [];
     testMode = "project";
     generatedReports = [];
-    executionFailureMessage = "";
     reportErrors = [];
     reportFileTracker = new ReportFileTracker();
     testStarted = false;
@@ -1478,21 +1471,19 @@ function updateProjectOutcome() {
     if (activeProject === null) {
         return;
     }
-    activeProject.Completed = executionCompleted;
+    // 失败类 Verdict 也是已完成的用例，工程执行状态只检查结果是否齐全及流程错误。
+    activeProject.Completed = executionCompleted && expectedResultCount > 0
+        && results.length === expectedResultCount;
     activeProject.ExpectedResultCount = expectedResultCount;
     activeProject.Results = results.map((result) => ({...result}));
-    if (executionFailureMessage !== "") {
-        appendProjectExecutionError(executionFailureMessage);
-    }
     activeProject.ReportErrors = reportErrors.slice();
     activeProject.Reports = generatedReports.map((report) => ({
         Type: report.type,
         Uri: report.uri
     }));
-    activeProject.Status = activeProject.ExecutionError === ""
+    activeProject.Status = activeProject.Completed
+            && activeProject.ExecutionError === ""
             && activeProject.ReportErrors.length === 0
-            && executionCompleted && testPassed()
-            && results.length === expectedResultCount
         ? "passed" : "failed";
 }
 
@@ -1625,19 +1616,20 @@ export function summarizeExecution() {
     updateProjectOutcome();
     publishExecutionSummary();
     const failures = projectOutcomes.filter((project) => project.Status !== "passed");
-    task.progress(100);
     if (failures.length > 0) {
         const reasons = failures.map((project) => {
             const reason = [project.ExecutionError, ...project.ReportErrors].filter(Boolean).join("; ")
-                || project.Results.filter((item) => !item.passed)
-                    .map((item) => (item.name || item.id) + " · " + item.verdict).join(", ")
-                || "测试未完成";
+                || `测试未完成，已获得 ${project.Results.length}/${project.ExpectedResultCount} 条用例判定`;
             const license = reason.includes("Function is only available with valid application license.")
                 ? "CANoe 需要有效的应用许可证 · " : "";
             return project.Configuration + " · " + license + reason;
         });
         throw new Error("CANoe 工程执行失败\n" + reasons.join("\n"));
     }
+    if (configurationPlans.length === 0 || projectOutcomes.length !== configurationPlans.length) {
+        throw new Error("CANoe 工程执行失败，尚有工程未执行");
+    }
+    task.progress(100);
 }
 
 async function startMeasurement() {
@@ -1657,7 +1649,7 @@ async function startMeasurement() {
 async function configure() {
     debug(`configure: starting (mode=${testMode})`);
     await openConfiguration();
-    configureProjectTests();
+    await configureProjectTests();
     configureNativeReport({
         mode: testMode,
         requested: nativeReportRequested(),
@@ -1677,6 +1669,9 @@ async function execute() {
     const timeout = DEFAULT_TEST_TIMEOUT_MS;
     if (selectedTestCases.length === 0) {
         throw new Error("No CANoe test cases have been configured");
+    }
+    for (const item of selectedTestCases) {
+        taskCase.start(item.nodeId, {configId: currentPlan().configId});
     }
     if (testMode === "communication") {
         if (activeCommunicationModules.length === 0) {
@@ -1735,11 +1730,6 @@ async function execute() {
     executionCompleted = true;
     recordCompletedResults(collectVerdicts());
     debug(`execute: completed (results=${results.length})`);
-    const passed = testPassed();
-    if (!passed) {
-        executionFailureMessage = "One or more CANoe test cases failed";
-        task.error(executionFailureMessage);
-    }
     task.progress(95);
 }
 
@@ -1848,7 +1838,7 @@ function reportStructuredResults() {
                 continue;
             }
             cases.push({
-                caseId: structuredCaseId(projectIndex, result),
+                caseId: result.nodeId || structuredCaseId(projectIndex, result),
                 name: String(result.name === undefined
                     || result.name === null || result.name === ""
                     ? id : result.name),
@@ -1877,9 +1867,10 @@ function publishExecutionSummary() {
     const completed = configurationPlans.length > 0
         && projectOutcomes.length === configurationPlans.length
         && projectOutcomes.every((project) => project.Completed);
-    const passed = completed
-        && projectOutcomes.every((project) => project.Status === "passed");
     const allResults = projectOutcomes.flatMap((project) => project.Results);
+    const passed = completed
+        && projectOutcomes.every((project) => project.Status === "passed")
+        && allResults.every((result) => result.passed);
     const allReportErrors = projectOutcomes.flatMap((project) => project.ReportErrors);
     const executionErrors = projectOutcomes
         .map((project) => project.ExecutionError)
@@ -1907,10 +1898,7 @@ async function collectCurrentProjectArtifacts() {
     }
     debug(`collectCurrentProjectArtifacts: starting (${activeProject.Configuration})`);
     if (testStarted && !executionCompleted) {
-        if (executionFailureMessage === "") {
-            executionFailureMessage =
-                "CANoe execution was interrupted before all test cases completed";
-        }
+        appendProjectExecutionError("CANoe execution was interrupted before all test cases completed");
         try {
             if (activeTestTarget !== null) {
                 activeTestTarget.call("Stop");
@@ -2014,7 +2002,6 @@ export async function cleanup() {
         results = [];
         reportTypes = [];
         generatedReports = [];
-        executionFailureMessage = "";
         reportErrors = [];
         reportFileTracker = new ReportFileTracker();
         publishedArtifactUris = [];

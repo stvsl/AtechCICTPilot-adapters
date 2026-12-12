@@ -29,7 +29,9 @@ import {
     waitForPlanStop,
 } from "./vcarea/protocol.js";
 import { downloadReport } from "./vcarea/report.js";
-import { parseSelectedPlanNames } from "./vcarea/selection.js";
+import * as taskCase from "@atech/task/case";
+import { parseCaseSelectionText, executionNodes } from "./case_tree.js";
+import { planIndex } from "./vcarea/selection.js";
 
 // 导出名称与阶段切分保持和 CANoe 测试适配器一致：prepare、launch、
 // readMqttConfig、connect、configure、startMeasurement、execute、
@@ -177,19 +179,6 @@ function uniqueStrings(values) {
         }
     }
     return result;
-}
-
-/*
- * 解析平台用例列表（case_selection 写回的 JSON 文本），返回 caseName 形式的
- * Plan 选择器。空文本或空数组表示未选择，保留“执行工程内全部可执行 Plan”的
- * 默认行为；旧 .json/.txt 自定义格式不再兼容。
- */
-function parseRequestedPlans() {
-    const text = optionalRequirementText("TEST_PLAN_IDS").trim();
-    if (text === "") {
-        return [];
-    }
-    return parseSelectedPlanNames(text);
 }
 
 function parseReportTypes() {
@@ -466,20 +455,6 @@ function chooseConfiguration(entries, extension, description) {
     return available[0];
 }
 
-function matchesPlanSelector(candidate, selector) {
-    // 平台用例列表的 caseName 是工程内 .plan 相对路径；这里保留绝对路径、
-    // 文件名和无扩展名文件名作为兼容匹配，最终仍要求唯一命中。
-    const normalizedSelector = normalizedMatchPath(selector);
-    const relative = normalizedMatchPath(candidate.Path);
-    const native = normalizedMatchPath(candidate.NativePath);
-    const projectRelative = normalizedMatchPath(candidate.RelativePath);
-    const name = normalizedMatchPath(candidate.Name);
-    const stem = normalizedMatchPath(fileStem(candidate.Name));
-    return normalizedSelector === relative || normalizedSelector === native
-        || normalizedSelector === projectRelative
-        || normalizedSelector === name || normalizedSelector === stem;
-}
-
 function selectPlans(entries) {
     const available = inventoryPaths(entries, ".plan");
     if (available.length === 0) {
@@ -491,28 +466,14 @@ function selectPlans(entries) {
         }
         throw new Error("VCarEA 工程中没有可执行的 Plan");
     }
-    if (requestedPlans.length === 0) {
-        return available;
-    }
-    const selected = [];
-    for (const selector of requestedPlans) {
-        const matches = available.filter((candidate) =>
-            matchesPlanSelector(candidate, selector));
-        if (matches.length === 0) {
-            throw new Error(
-                `TEST_PLAN_IDS 中的计划 [${selector}] 不在工程 Plan 列表中`);
-        }
-        if (matches.length > 1) {
-            throw new Error(
-                `TEST_PLAN_IDS 中的计划 [${selector}] 匹配多个 Plan，请提供相对路径`);
-        }
-        if (!selected.some((candidate) =>
-            normalizedMatchPath(candidate.NativePath)
-                === normalizedMatchPath(matches[0].NativePath))) {
-            selected.push(matches[0]);
-        }
-    }
-    return selected;
+    const plans = planIndex(available.map(item => item.RelativePath));
+    const byPath = new Map(available.map(item => [item.RelativePath, item]));
+    const selected = plans.resolve(requestedPlans);
+    taskCase.publish({
+        configId: "vcarea", name: "VCarEA",
+        nodes: executionNodes(plans.tree.nodes, new Set(selected.map(item => item.caseId)))
+    });
+    return selected.map(item => ({ ...byPath.get(item.path), caseId: item.caseId }));
 }
 
 function updateVariables() {
@@ -753,7 +714,8 @@ export function prepare(projectPackage) {
     if (planFiles.length === 0) {
         throw new Error("VCarEA 工程目录中未找到 .plan 测试计划文件");
     }
-    requestedPlans = parseRequestedPlans();
+    requestedPlans = parseCaseSelectionText(optionalRequirementText("TEST_PLAN_IDS"));
+    planIndex(planFiles.map(entry => projectRelativePath(entry.uri))).resolve(requestedPlans);
     reportTypes = parseReportTypes();
     configuredWorkDirectory = optionalDevice("VCAR_EA_WORK_DIR");
     deviceConfigurationPath = optionalDevice("VCAR_EA_DEVICE_CONFIG_PATH");
@@ -918,10 +880,11 @@ export function execute() {
         task.checkpoint();
         task.checkCancelled();
         const selected = selectedPlans[index];
+        taskCase.start(selected.caseId, { configId: "vcarea" });
         activePlanPath = selected.NativePath;
         activeEventStart = reportEventCount();
         activeExecutionResult = {
-            Plan: selected.Path, ContainedCases: [], Status: "interrupted",
+            CaseId: selected.caseId, Plan: selected.Path, ContainedCases: [], Status: "interrupted",
             ReportPath: "", Response: null, ReportEvents: [],
             DroppedReportEventCount: 0, Error: ""
         };
@@ -956,6 +919,10 @@ export function execute() {
             activeExecutionResult.ReportEvents = snapshot.Events;
             activeExecutionResult.DroppedReportEventCount = snapshot.DroppedEventCount;
             activeExecutionResult.Status = evaluatePlanStatus(snapshot.Events);
+            taskCase.finish(selected.caseId, {
+                configId: "vcarea",
+                result: activeExecutionResult.Status === "completed" ? "none" : activeExecutionResult.Status
+            });
         } catch (error) {
             activeExecutionResult.Error = String(error.message || error);
             throw error;
@@ -1016,6 +983,12 @@ export function collectArtifacts() {
         }
     }
     publishExecutionSummary();
+    const cases = executionResults.filter(item => item.Status === "passed" || item.Status === "failed")
+        .map(item => ({caseId: item.CaseId, name: baseName(item.Plan), result: item.Status, durationMs: 0}));
+    if (cases.length) {
+        const passed = cases.filter(item => item.result === "passed").length;
+        task.reportResult({total: cases.length, passed, failed: cases.length - passed, cases});
+    }
     const failedPlans = executionResults
         .filter((result) => result.Status === "failed")
         .map((result) => result.Plan);

@@ -30,15 +30,15 @@
     },
     {
       "package_id": "hello_world_adapter",
-      "base_version": "1.0.0",
-      "build_number": 51,
-      "content_sha256": "11eb216e2e9b07adbe303c0de150eb022733f0a3655dc222cbfa4a57d2e2c63f"
+      "base_version": "1.2.0",
+      "build_number": 1,
+      "content_sha256": "94164c916b1a6f0a9ca3b737e86c69d62732f1618ffc20a33f6f2b187b7d197b"
     },
     {
       "package_id": "vcarea_test_adapter",
-      "base_version": "1.0.0",
-      "build_number": 31,
-      "content_sha256": "0eb67f9bfd5461efee5366d2af6888660a19717ef6f62b8a188036802c86a6e0"
+      "base_version": "1.2.0",
+      "build_number": 1,
+      "content_sha256": "c3807c09eb0cdd722867a0e1c99ce7f6be9394ef0473484ed94a64d966d4b94d"
     },
     {
       "package_id": "ExcelModifyTest",
@@ -54,9 +54,9 @@
     },
     {
       "package_id": "canoe_test_adapter",
-      "base_version": "1.1.4",
+      "base_version": "1.2.0",
       "build_number": 1,
-      "content_sha256": "2eb7c4169db2ab4b97468a9b50a0fa935b3ce7e38d0636eae707a97da84a4641"
+      "content_sha256": "138d997269f4eb744f025bfb1dbcccff3b64f7a2cb0f812c282538fd4a4eb0a0"
     }
   ]
 }

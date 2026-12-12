@@ -40,7 +40,7 @@ export function provideCases(input) {
         && input.files && typeof input.files === "object" ? input.files : {};
     const projectUri = text(files.CANOE_PROJECT);
     if (projectUri === "") {
-        return { version: 1, cases: [] };
+        return { version: 2, nodes: [] };
     }
     // 用例提供器只读工程包与清单输入，不查询设备绑定（本插件无设备属性）。
     const project = loadProjectCases(projectUri, {
@@ -48,5 +48,10 @@ export function provideCases(input) {
             + Math.floor(Math.random() * 1000000000),
         onProgress: reportProgress
     });
+    for (const cfg of project.configurations) {
+        if (cfg.missing.length) {
+            task.warning(cfg.path + " 缺少测试模块 " + cfg.missing.join(", "));
+        }
+    }
     return projectCaseTree(project);
 }

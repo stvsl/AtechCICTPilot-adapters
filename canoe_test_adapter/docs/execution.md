@@ -1,6 +1,6 @@
 # CANoe 测试适配器执行逻辑
 
-本文说明 `canoe_test_adapter` 1.1.4 的工程规划、动态阶段、逐工程报告和错误处理。
+本文说明 `canoe_test_adapter` 1.2.0 的工程规划、动态阶段、逐工程报告和错误处理。
 插件在 GUI 与 TUI 中运行相同的 JavaScript 工作流。
 
 ## 工作流
@@ -15,7 +15,7 @@
 | 固定 | `connect()` | 连接并核对 Automation 实例版本 |
 | 固定 | `beginExecution()` | 添加第一个动态工程阶段 |
 | 动态 | `executeProject(index)` | 打开单个配置、运行测试、收集报告、释放当前配置 |
-| 固定 | `summarizeExecution()` | 发布所有工程结果并在存在失败时结束为失败 |
+| 固定 | `summarizeExecution()` | 发布所有工程结果，检查工程执行完整性和报告处理错误 |
 | 收尾 | `collectArtifacts()` | 失败、取消或中断时补收当前工程部分报告并发布摘要 |
 | 清理 | `cleanup()` | 停止测试和 Measurement，按实例所有权退出 CANoe 并释放句柄 |
 
@@ -48,8 +48,7 @@
 
 优先级如下：
 
-1. 提供 `TEST_CASE_IDS` 时，按用例叶子的 `variant`（所属配置路径）只打开这些工程；
-   不带 `variant` 的旧列表按工程顺序落到第一个列出该名字的配置。
+1. 提供 `TEST_CASE_IDS` 时，按 V2 叶子 ID 查找配置、环境、模块、Variant 或 Profile 和用例。每个批次独立执行并分别发布报告。
    每个配置的 `.cfg` 路径相对于 `canoe.json` 所在目录。
 2. 未提供 `TEST_CASE_IDS` 且存在唯一 `canoe.json` 时，解析版本组，筛选
    `CanoeVersion <= CANOE_VERSION`，选择最高兼容版本。该版本组的 `Configuration`
@@ -71,8 +70,9 @@
 
 1. 核验 `.cfg` 版本，并调用 `Application.Open` 打开配置；配置切换前停止旧工程的
    Measurement，释放旧 Configuration / Measurement COM 句柄。
-2. 检测当前工程的 `TestConfiguration` 或 `TestEnvironment`。用例树存在时，按测试
-   用例名称启用匹配项；未指定用例时复用工程内已有的启用项。
+2. 按目标选择 TestEnvironment 和 TestModule，或选择 TestConfiguration。切换并确认变体，重新枚举，用组路径和 ident 等信息唯一定位用例。先启用模块或单元及父组，最后设置全部叶子用例，
+   再读回完整启用范围。存在未选用例或指定项未启用时配置失败；未指定用例时复用
+   工程内已有的启用项。
 3. 保存报告文件基线、设置所选原生报告格式并启动 Measurement。
 4. 串行运行配置中的测试，轮询用例 Verdict、记录结果和进度。
 5. 测试结束后等待 CANoe 报告写入完成，按需转换格式并立即发布当前工程报告。
@@ -94,15 +94,23 @@ CANoe 在测试运行期间只写暂存报告，测试或 Measurement 结束后�
 识别（`report`、`reports` 或以它们结尾的编号目录），CANoe 的 `rpt<十六进制>.vtestreport`
 暂存文件与配置/数据库目录里的 XML 不会被当成最终报告。
 
+HTML 由目标 CANoe 安装中的 `Exec64/sabcmd.exe` 使用 `Report/onepage.xslt` 转换 XML。
+样式表与输入输出参数均使用文件 URI，转换前先还原 Windows 的 `\\?\` 和 `\\?\UNC\`
+扩展路径前缀，并保留原样空格、中文和百分号，以兼容转换器的路径读取方式。
+
 报告产物使用 `artifact://canoe-test/reports/<cfg 文件名（不含扩展名）>/`，保留原名中的
 中文、空格和标点，并保留工程内相对目录。同名配置（不区分大小写）按执行顺序为后续目录
 追加 `-2`、`-3` 等编号，跳过其他配置本身使用的名称，避免报告覆盖。最后发布
 `artifact://canoe-test/execution-result.json`，其中包含工程状态、用例 Verdict、报告错误、
 各工程报告路径和执行错误。
 
-摘要的 `Completed` 表示所有工程的测试已运行完毕，`Passed` 表示所有工程和报告均通过。
-`StartedProjectCount` 和 `CompletedProjectCount` 分别统计已开始和已完成测试的工程数量；
-取消、致命错误和未执行工程不会被计为通过。
+任务执行成功后，客户端将整体进度记为 100%。即使所有用例都得到 `error` 或 `fail`
+判定，只要流程正常完成，任务仍执行成功。摘要各字段的含义如下。
+
+- `Completed` 表示全部计划工程均已运行完毕，每个工程都取得了预期数量的用例判定。
+- `Projects[].Status` 表示工程执行状态。工程完成且执行和报告处理均无错误时为 `passed`。
+- `Passed` 仅在全部工程执行成功且每条用例都通过时为 `true`。
+- `StartedProjectCount` 和 `CompletedProjectCount` 分别统计已开始和已完成测试的工程数量。
 
 准备阶段按 CFG 向“测试详情”发布已选用例，初始状态为“待执行”。未指定用例时，
 打开 CFG 并确认实际启用项后发布列表。CANoe 拒绝启动测量时保留已有列表。
@@ -118,7 +126,8 @@ CANoe 在测试运行期间只写暂存报告，测试或 Measurement 结束后�
 
 | 情况 | 后续工程 | 最终结果 |
 | --- | --- | --- |
-| 测试用例 Verdict 未通过 | 继续 | 汇总阶段将任务判为失败 |
+| 测试用例 Verdict 未通过 | 继续 | 保留失败用例与原始判定，流程正常完成时任务成功、进度 100% |
+| 工程未执行或用例判定不齐 | 汇总时检查 | 任务失败，保留已取得的判定 |
 | 报告生成、转换或发布失败 | 继续 | 记录报告错误，汇总阶段将任务判为失败 |
 | 工程测试配置或执行发生可恢复错误 | 尝试清理后继续 | 该工程记为失败，汇总阶段将任务判为失败 |
 | COM 注册切换失败或用户取消 UAC | 终止 | 未启动目标 CANoe，立即进入收尾 |

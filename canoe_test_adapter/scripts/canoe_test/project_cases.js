@@ -1,3 +1,4 @@
+import { moduleCases, projectIndex } from "./project_index.js";
 /*
  * 沿用 Hello World 的 CANoe 工程解析规则。用例来自 .cfg/.tse 引用的
  * XML、CAPL 或编译模块，文件均从宿主解压后的归档内读取。
@@ -23,7 +24,6 @@ import {
     compiledModuleCases,
     compiledSibling,
     groupModuleCases,
-    isVxtModule,
     moduleSuffix,
     testNodeModuleReferences,
     testSetupReferences
@@ -244,6 +244,20 @@ function caseNameOf(value, field) {
     fail(field + " 的用例项必须是字符串或 {Name}");
 }
 
+// 对只有编译后 TestUnit 的工程，允许同目录的导出清单显式声明各 Profile 的可用用例。
+function exportedUnits(file, files, cache) {
+    const manifest = files.find(entry => entry.relative === file.relative + ".cases.json");
+    if (!manifest) {
+        return [];
+    }
+    const content = cachedStructureText(cache, manifest);
+    const data = JSON.parse(content);
+    if (!data || !Array.isArray(data.TestConfigurations)) {
+        fail("无法读取 TestConfiguration 清单 " + manifest.relative);
+    }
+    return parseCfgCases(content, manifest);
+}
+
 function parseCfgCases(content, file) {
     if (content === null) {
         return null;
@@ -262,6 +276,33 @@ function parseCfgCases(content, file) {
         return null;
     }
     const field = "工程包 .cfg " + file.relative;
+    // 只接受明确列出配置、Profile 和可用用例的导出清单。不能从编译产物推算可用性。
+    if (Array.isArray(value.TestConfigurations)) {
+        const output = [];
+        for (const config of value.TestConfigurations) {
+            const testConfiguration = text(config.Name);
+            if (!testConfiguration) {
+                fail(field + " 的 TestConfiguration 缺少名称");
+            }
+            if (config.VariantProfiles !== undefined && !Array.isArray(config.VariantProfiles)) {
+                fail(field + " 的 VariantProfiles 必须是数组");
+            }
+            for (const profile of config.VariantProfiles || [config]) {
+                if (!Array.isArray(profile.TestUnits)) {
+                    fail(field + " 的 Profile 缺少 TestUnits 数组");
+                }
+                const profileName = profile === config ? "" : text(profile.Name);
+                if (profile !== config && !profileName) {
+                    fail(field + " 的 Variant Profile 缺少名称");
+                }
+                const units = parseCfgCases(JSON.stringify({TestUnits: profile.TestUnits}), file);
+                for (const unit of units) {
+                    output.push({ ...unit, testConfiguration, profile: profileName });
+                }
+            }
+        }
+        return output;
+    }
     const units = [];
     if (Array.isArray(value.TestUnits)) {
         value.TestUnits.forEach((rawUnit, unitIndex) => {
@@ -281,7 +322,7 @@ function parseCfgCases(content, file) {
                 caseNameOf(item,
                     field + " 的 TestUnits[" + unitIndex + "].TestCases[" + caseIndex + "]"))
                 .filter((name) => name !== "");
-            units.push({ name: unitName, cases: dedupeNames(cases) });
+            units.push({ name: unitName, cases });
         });
     } else {
         const names = value.TestCases || value.TestCaseNames;
@@ -292,51 +333,12 @@ function parseCfgCases(content, file) {
             const cases = names.map((item, index) =>
                 caseNameOf(item, field + " 的 TestCases[" + index + "]"))
                 .filter((name) => name !== "");
-            units.push({ name: "", cases: dedupeNames(cases) });
+            units.push({ name: "", cases });
         }
     }
     return units;
 }
 
-function dedupeNames(names) {
-    const seen = new Set();
-    const result = [];
-    for (const name of names) {
-        if (name.length > MAX_CASE_NAME_LENGTH) {
-            fail("用例名过长: " + name);
-        }
-        if (!seen.has(name)) {
-            seen.add(name);
-            result.push(name);
-        }
-    }
-    return result;
-}
-
-
-/*
- * 按小写相对路径去重，保持首次出现顺序。
- */
-function dedupeFiles(files) {
-    const seen = new Set();
-    const result = [];
-    for (const file of files) {
-        const key = file.relative.toLowerCase();
-        if (!seen.has(key)) {
-            seen.add(key);
-            result.push(file);
-        }
-    }
-    return result;
-}
-
-/*
- * 从工程配置引用的测试环境读取用例。
- *
- * CANoe 把用例清单放在测试环境 .vxt 里：配置（.cfg）先引用测试设置（.tse），
- * 测试设置再引用 .vxt。引用里的绝对路径属于开发机工程目录，一律忽略；配置链
- * 不到任何 .vxt 时退回工程内全部 .vxt，并在来源里标注，便于排查。
- */
 function testEnvironmentUnits(configurationFile, content, files, cache) {
     const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
     const resolve = (fromRelative, reference) => {
@@ -361,7 +363,7 @@ function testEnvironmentUnits(configurationFile, content, files, cache) {
         }
         const lower = file.relative.toLowerCase();
         if (lower.endsWith(".vxt")) {
-            picked.push(file);
+            picked.push({file, environmentPath: ""});
             continue;
         }
         if (!lower.endsWith(".tse")) {
@@ -375,33 +377,28 @@ function testEnvironmentUnits(configurationFile, content, files, cache) {
             const environment = resolve(file.relative, nested);
             if (environment !== null
                     && environment.relative.toLowerCase().endsWith(".vxt")) {
-                picked.push(environment);
+                picked.push({file: environment, environmentPath: file.relative});
             }
         }
     }
     // 严格按 .cfg 独立：只用本配置引用链上的测试环境。取不到就是“本配置没有可枚举
     // 用例”，绝不借用包内其它配置的 .vxt——那样列出的名字在 CANoe 里并不属于本配置，
     // 执行时会直接报 names do not match CANoe test cases。
-    const environments = dedupeFiles(picked);
     const source = "test-environment";
     const units = [];
-    for (const file of environments) {
+    const seen = new Set();
+    for (const {file, environmentPath} of picked) {
+        const key = JSON.stringify([environmentPath, file.relative]);
+        if (seen.has(key)) {
+            continue;
+        }
+        seen.add(key);
         const environment = cachedStructureText(cache, file);
         if (environment === null) {
             fail("无法读取测试环境 " + file.relative);
         }
         const parsed = cachedEnvironment(cache, file, environment);
-        // 一个配置引用多个测试环境时用文件名区分同名测试组。
-        const prefix = environments.length > 1
-            ? baseName(file.relative) + " / " : "";
-        for (const group of parsed.groups) {
-            const cases = dedupeNames(
-                group.cases.filter((name) => name !== ""));
-            if (cases.length === 0) {
-                continue;
-            }
-            units.push({ name: prefix + group.name, cases });
-        }
+        units.push({targets: moduleCases(file, environmentPath, parsed, environment)});
     }
     return { units, source };
 }
@@ -549,7 +546,7 @@ function hasEncryptedSibling(reference, base, files) {
  * 按平台口径收集一个配置的用例：.cfg/.tse 测试节点引用的测试模块。
  *
  * 与平台 CanoeEngineeringPackageParser 一致地处理 .vxt/.xml、.can/.cin/.c 与 .cbf，
- * 并对 .canencr/.cinencr 回退同目录同名 .cbf；同一配置内同名用例只在首次出现处保留。
+ * 并对 .canencr/.cinencr 回退同目录同名 .cbf；保留同名叶子的独立身份。
  * 返回 { units, sources, complete, associated }；complete=false 表示存在无法枚举的模块。
  */
 function configurationUnits(configurationFile, content, files, cache, report) {
@@ -573,7 +570,7 @@ function configurationUnits(configurationFile, content, files, cache, report) {
         return { missing: true, file: null };
     };
     const units = [];
-    const byUnit = new Map();
+    let moduleInfo;
     const sources = [];
     const references = [];
     let complete = true;
@@ -603,25 +600,8 @@ function configurationUnits(configurationFile, content, files, cache, report) {
                 cachedTestReferences(cache, settings.file, settingsContent));
         }
     }
-    // 按位置保留：同名用例在不同测试组/模块里是不同位置（CANoe 逐个元素执行），
-    // 只在同一个测试组内去重，这样选择树显示的条数与 CANoe 实际执行条数一致，
-    // 也仍然满足“同一父级内 caseName 唯一”。
     const appendUnit = (name, cases) => {
-        let unit = byUnit.get(name);
-        for (const caseName of cases) {
-            if (caseName === "") {
-                continue;
-            }
-            if (unit === undefined) {
-                unit = { name, cases: [] };
-                byUnit.set(name, unit);
-                units.push(unit);
-            }
-            if (unit.cases.includes(caseName)) {
-                continue;
-            }
-            unit.cases.push(caseName);
-        }
+        units.push({ name, cases, ...moduleInfo });
     };
     const appendGroups = (groups) => {
         for (const group of groups) {
@@ -661,11 +641,20 @@ function configurationUnits(configurationFile, content, files, cache, report) {
             }
             continue;
         }
-        resolved.push(located.file);
+        const environmentPath = item.base === configurationFile.relative ? "" : item.base;
+        resolved.push({file: located.file, environmentPath});
     }
-    const modules = dedupeFiles(resolved);
-    const vxtPrefixes = modules.filter((file) => isVxtModule(file.relative)).length > 1;
-    for (const file of modules) {
+    const seen = new Set();
+    for (const {file, environmentPath} of resolved) {
+        const key = JSON.stringify([environmentPath, file.relative]);
+        if (seen.has(key)) {
+            continue;
+        }
+        seen.add(key);
+        moduleInfo = {
+            module: baseName(file.relative).replace(/\.[^.]+$/, ""), modulePath: file.relative,
+            environment: baseName(environmentPath).replace(/\.[^.]+$/, ""), environmentPath
+        };
         const suffix = moduleSuffix(file.relative);
         // 只对真正要解析的测试模块上报：配置里还会引用 DLL 等无关文件。
         if (PARSED_MODULE_SUFFIXES.includes(suffix)) {
@@ -681,14 +670,7 @@ function configurationUnits(configurationFile, content, files, cache, report) {
                 complete = false;
                 continue;
             }
-            for (const group of parsed.groups) {
-                const cases = dedupeNames(group.cases.filter((name) => name !== ""));
-                if (cases.length === 0) {
-                    continue;
-                }
-                appendUnit(vxtPrefixes
-                    ? baseName(file.relative) + " / " + group.name : group.name, cases);
-            }
+            units.push({targets: moduleCases(file, environmentPath, parsed, cachedModuleText(cache, file))});
             if (!sources.includes("test-environment")) {
                 sources.push("test-environment");
             }
@@ -727,9 +709,7 @@ function configurationUnits(configurationFile, content, files, cache, report) {
         // 没有可用的测试节点模块：退回测试环境链路（配置 → 测试设置 → .vxt，
         // 以及工程内全部 .vxt）。该链路不是平台口径，枚举结果记为不完整。
         const fallback = testEnvironmentUnits(configurationFile, content, files, cache);
-        for (const unit of fallback.units) {
-            appendUnit(unit.name, unit.cases);
-        }
+        units.push(...fallback.units);
         complete = false;
         if (!sources.includes(fallback.source)) {
             sources.push(fallback.source);
@@ -765,66 +745,22 @@ export function readProjectCases(project, options) {
         const { units, complete, missing, associated } = jsonUnits === null
             ? configurationUnits(file, content, files, cache, report)
             : { units: jsonUnits, complete: true, missing: [], associated: true };
+        units.push(...exportedUnits(file, files, cache));
         const cases = [];
         for (const unit of units) {
-            if (unit.name.length > MAX_GROUP_NAME_LENGTH) {
-                fail("测试单元名过长: " + unit.name);
+            if (unit.targets) {
+                cases.push(...unit.targets);
+                continue;
             }
-            for (const name of unit.cases) {
-                cases.push({ name, unit: unit.name });
+            const {name: unitName, cases: names, ...location} = unit;
+            for (const name of names) {
+                cases.push({ ...location, name, unit: unitName });
             }
         }
         return { configuration, path: file.relative, cases, complete, associated, missing };
     });
 }
 
-function groupDisplayName(path) {
-    return path.length <= MAX_GROUP_NAME_LENGTH
-        ? path : path.substring(0, MAX_GROUP_NAME_LENGTH - 3) + "...";
-}
-
-/*
- * 生成离线选择树：每个配置一个分组；有 TestUnit 时再分单元组。
- *
- * 不对配置之间做去重：同一个用例名会出现在多个 cfg（真实工程 6 个配置共享同一批
- * 测试环境），只保留首次出现会让界面看起来“只解析了一个 cfg”。叶子把所属配置路径
- * 写进 variant，界面按 (caseName, variant) 记录勾选，执行计划也只打开选中的配置。
- */
 export function projectCaseTree(configurations) {
-    const cases = [];
-    for (const configuration of configurations) {
-        const unitOrder = [];
-        const byUnit = new Map();
-        for (const item of configuration.cases) {
-            const unit = item.unit;
-            if (!byUnit.has(unit)) {
-                byUnit.set(unit, []);
-                unitOrder.push(unit);
-            }
-            byUnit.get(unit).push({ caseName: item.name, variant: configuration.path });
-        }
-        // 每个配置都要出现（哪怕 0 条用例）：CANoe 是按 cfg 独立加载与执行的，
-        // 界面必须能看出“这个 cfg 在本包里没有可枚举用例”。
-        const children = [];
-        for (const unit of unitOrder) {
-            const leaves = byUnit.get(unit);
-            if (unit === "") {
-                children.push(...leaves);
-            } else {
-                children.push({
-                    name: unit,
-                    children: leaves
-                });
-            }
-        }
-        const node = {
-            name: groupDisplayName(configuration.path),
-            children
-        };
-        // 无缺失也固定输出空数组：与平台解析结果同形，消费方统一判空。
-        node.missing = Array.isArray(configuration.missing)
-            ? configuration.missing.slice() : [];
-        cases.push(node);
-    }
-    return { version: 1, cases };
+    return projectIndex(configurations).tree;
 }

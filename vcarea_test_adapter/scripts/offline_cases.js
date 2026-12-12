@@ -2,23 +2,23 @@
  * 离线用例提供器入口（Manifest 顶层 OfflineCaseProvider）。
  *
  * 读取宿主复制到只读 input:// 的 VCarEA 工程包，解压到 temp:// 后递归枚举
- * .plan 文件，按所在目录分组，叶子 caseName 为工程内相对路径。工程包缺失或
- * 其中没有 .plan 时返回空 cases，让选择对话框正常显示“暂无可选用例”，而不是
+ * .plan 文件，按所在目录分组，叶子显示文件名。工程包缺失或
+ * 其中没有 .plan 时返回空树，让选择对话框正常显示“暂无可选用例”，而不是
  * 以异常结束；真正读取/解压失败才抛错。不访问 CLI/COM/网络，无顶层副作用。
  */
+import { planIndex } from "./vcarea/selection.js";
 import * as fs from "@atech/fs";
 
 const PROJECT_FIELD = "VCAR_EA_PROJECT";
 // 每次请求都有独立的 temp:// 根；直接解压到根下的固定目录，无需预先创建父目录。
 const PROJECT_ROOT_URI = "temp://case-selection-project";
-const MAXIMUM_GROUP_NAME_LENGTH = 256;
 
 function text(value) {
     return value === undefined || value === null ? "" : String(value).trim();
 }
 
 function emptyTree() {
-    return { version: 1, cases: [] };
+    return { version: 2, nodes: [] };
 }
 
 /*
@@ -29,33 +29,6 @@ function relativePath(uri) {
     const prefix = `${PROJECT_ROOT_URI}/`;
     const value = text(uri);
     return value.startsWith(prefix) ? value.substring(prefix.length) : "";
-}
-
-/*
- * 按目录分组生成选择树。计划相对路径按字典序稳定排序；同一目录内保持该
- * 顺序。根目录下的计划直接作为顶层叶子返回（目录名为空，不能作为分组名）；
- * 目录名超过平台分组名上限时同样退化为顶层叶子，避免整棵树校验失败。
- */
-function planTree(planPaths) {
-    const cases = [];
-    const groups = new Map();
-    for (const planPath of planPaths) {
-        const separator = planPath.lastIndexOf("/");
-        const directory = separator < 0 ? "" : planPath.substring(0, separator);
-        const leaf = { caseName: planPath, variant: null };
-        if (directory === "" || directory.length > MAXIMUM_GROUP_NAME_LENGTH) {
-            cases.push(leaf);
-            continue;
-        }
-        let group = groups.get(directory);
-        if (group === undefined) {
-            group = { name: directory, children: [] };
-            groups.set(directory, group);
-            cases.push(group);
-        }
-        group.children.push(leaf);
-    }
-    return { version: 1, cases };
 }
 
 /*
@@ -93,5 +66,5 @@ export function provideCases(input) {
     // 内部系统全量接受：不再限制工程内 .plan 数量（用户口径）。
     // 稳定排序：按工程内相对路径字典序，选择树与后续执行选择器一致。
     planPaths.sort();
-    return planTree(planPaths);
+    return planIndex(planPaths).tree;
 }

@@ -5,7 +5,7 @@
 | 输入 | 必填 | 规则 |
 | --- | --- | --- |
 | CANOE_PROJECT | 是 | .zip；CANoe 风格工程包，解析 canoe.json、配置引用的测试环境（.tse/.vxt）与 JSON .cfg |
-| TEST_CASE_IDS | 否 | case_selection；平台用例列表 JSON；留空时执行工程内全部可枚举用例 |
+| TEST_CASE_IDS | 否 | case_selection；V2 选择对象；留空时执行工程内全部可枚举用例 |
 | TEST_CASE_DURATION_MS | 是 | 整数毫秒，0～60000；每条用例的模拟执行时长 |
 
 无设备属性，也不查询任何设备绑定：本插件只读清单输入与工程包，canoe.json 的
@@ -69,20 +69,17 @@ Communication_Test.vxt  <testgroup ident="TG0"><capltestcase name="TG0_TC1_SC01"
   解码（BOM 优先，其次合法 UTF-8，最后按 latin-1 保底），只依赖 ASCII 结构；
 - 引用中的绝对路径（`D:\...`）指向开发机工程目录，一律忽略；只有工程包内存在的
   模块才会被采用；
-- .vxt 的 testgroup 成为测试组、capltestcase 成为用例；多个 .vxt 时组名前加文件名；
-- 同名用例只在**同一测试组内**去重：不同组/模块的同名用例各占一个位置（与 CANoe 按元素逐个执行一致）；
+- 模块、Variant 和嵌套测试组按层级显示。同级同名用例各占一个位置。
 - 严格按 .cfg 独立：每个配置的用例只来自它自己的引用链（JSON .cfg 的 TestUnits/TestCases，
   或该 .cfg/.tse 测试节点引用的模块）；取不到就是该配置 0 条用例，绝不借用其它配置或包内
   未被引用的 .vxt——CANoe 是按 cfg 打开、选用例、执行，借用会让列表在 CANoe 里不存在；
-- 每个配置都会出现在选择树里（哪怕 0 条用例）；被引用但不在包内的模块记录在该分组节点的
-  `missing` 字段，界面据此说明“枚举不完整”。
+- 每个配置都会出现在选择树。缺失模块通过诊断消息提示。
 
 #### 3.1 枚举完整性与降级
 
 - 单个模块读不到时，该配置标记为「枚举不完整」，报告摘要里
   `projectSummary.enumerationComplete` 为 false；
-- 枚举不完整时，平台用例树里已选中、但本地枚举不到的用例按 `task.warning` 告警执行，
-  并单独归入「未枚举用例」组；枚举完整时仍保持严格失败；
+- 无法映射的选择一律拒绝，枚举不完整时也不得自行补充用例。
 - 加密源码缺同名 `.cbf`、包内相对路径的模块缺失，都会把该配置标记为不完整；
 - 解析实现：对象树按行解析（与平台 `parseObjectTree` 同口径），`.cbf` 字节流按 8 KiB 分块转
   latin-1 字符串后整体扫描。文件大小与条目数不设上限（内部系统要求全量接受），
@@ -128,57 +125,7 @@ TestUnits[].TestCases / TestCaseNames 的每一项可以是字符串或 {"Name":
 
 ## 选择树与选择语义
 
-离线 provider 返回：
-
-~~~
-{
-  "version": 1,
-  "cases": [
-    {
-      "name": "project/flash1.cfg",
-      "children": [
-        {"name": "通信层", "children": [{"caseName": "C01", "variant": "project/flash1.cfg"}]},
-        {"name": "应用层", "children": [{"caseName": "C02", "variant": "project/flash1.cfg"}]}
-      ]
-    }
-  ]
-}
-~~~
-
-- 每个配置一个分组；JSON .cfg 有 TestUnit 时再分单元组；
-- 没有单元的配置直接挂 case 叶子；
-- 解析过程经 `task.info` 上报进度标记（当前 cfg 与序号、正在解析的测试模块），宿主据此在界面显示当前 cfg，并按 cfg 分别计算停滞超时；
-- 每个 cfg 各出一个分组，跨分组不去重：真实诊断工程的 6 个配置共享同一批用例名，
-  只在同一分组内要求 caseName 唯一（宿主与界面同口径），否则界面看起来“只解析了一个 cfg”；
-- 选择按 `variant` 归属：叶子把所属配置路径写进 variant，同一个 caseName 出现在多个
-  配置时只执行该配置内的位置；不带 variant 的旧列表按工程顺序落到第一个列出该名字的配置；
-- 工程包没有可枚举用例时返回空树，选择对话框显示空态。
-
-## 离线用例选择（case_selection）
-
-清单声明了顶层 OfflineCaseProvider：
-
-~~~
-"OfflineCaseProvider": {
-    "Script": "scripts/offline_cases.js",
-    "Function": "provideCases"
-}
-~~~
-
-宿主把当前表单值作为 requirements、把已选 CANOE_PROJECT 复制为只读
-input:// 后传给 provideCases。provider 先解析工程包，再用上面的结构生成树；
-不访问 CLI/COM/网络。工程尚未选择时返回空树。
-
-平台列表值由 GUI 写回：
-
-~~~
-[{"caseName":"C01","variant":"project/flash1.cfg"},{"caseName":"C02","variant":"project/flash1.cfg"}]
-~~~
-
-任务运行时插件通过 task.requirement("TEST_CASE_IDS") 取得输入文件 URI，再
-fs.readText 后 JSON.parse；只接受这一种结构。留空或空数组表示执行工程内全部
-可枚举用例；variant 是叶子所属配置路径，同名用例只在该配置内执行，variant 指向
-工程包外的配置时任务在校验阶段明确失败；选中名称不存在时同样失败，不回退全量。
+`OfflineCaseProvider` 返回 V2 目录树。节点只有 `directory` 和 `case` 两种，每个节点具有全树唯一的 ID。配置、模块、变体和组均显示为目录。工作流输入 `TEST_CASE_IDS` 是 `{"version":2,"caseIds":["c_001"]}`，ID 必须来自实际扫描。执行事件与结构化结果复用该 ID。省略可选输入时执行所有可枚举用例，显式空数组、未知 ID、重复 ID 和旧格式均拒绝。
 
 ## 产物（模拟测试报告）
 
@@ -236,7 +183,7 @@ scripts/offline_cases.js。
 
 可用短任务核对阶段、日志、报告、清理，再用长任务核对暂停、继续、取消与超时。
 根仓库测试会真实构建本插件包，并用 CANoe 风格工程包验证 provider 选择树、
-同名用例按 variant 派单、版本组选择与执行统计。
+同名用例按 ID 派单、版本组选择与执行统计。
 
 GUI 操作效果由用户验证。全体适配器共用的开发规范见
 [插件开发约定](https://github.com/stvsl/AtechCICTPilot/blob/master/docs/development/plugin-development.md)。

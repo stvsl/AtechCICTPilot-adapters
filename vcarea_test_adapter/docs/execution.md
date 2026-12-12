@@ -46,49 +46,14 @@ EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结�
 | 输入 | 说明 |
 | --- | --- |
 | `VCAR_EA_PROJECT` | 必填的 VCarEA 工程 ZIP；解压后必须且只能包含一个 `.hlt` 文件 |
-| `TEST_PLAN_IDS` | 可选的平台用例选择（`case_selection`）；`caseName` 为工程内 `.plan` 相对路径，留空时执行 Plans 接口返回的全部 Plan |
+| `TEST_PLAN_IDS` | 可选的平台用例选择（`case_selection`）；按叶子 ID 指定 `.plan`，留空时执行 Plans 接口返回的全部 Plan |
 | `VCAR_EA_REPORT_TYPE` | 必填；保留旧版 `html`、`pdf`、`xlsx`，并提供原生 `zip`。接口固定推送 ZIP（实测内含 html/pdf/xlsx/sqlite），旧版格式从 ZIP 中提取，ZIP 本体一并保留 |
 
-## 离线用例选择（`case_selection`）
+## 离线用例选择
 
-清单声明了顶层 `OfflineCaseProvider`：
+提供器递归读取工程内的 `.plan`。每段目录均映射为一个 `directory`，叶子 `case` 只显示含扩展名的文件名。扫描与执行共用路径索引。目录和同名文件可通过不同 ID 区分。
 
-```json
-"OfflineCaseProvider": {
-    "Script": "scripts/offline_cases.js",
-    "Function": "provideCases"
-}
-```
-
-离线向导请求用例树时，宿主把工程包复制为只读 `input://` 文件，并以
-`files.VCAR_EA_PROJECT` 传入。提供器在 `temp://` 解压工程包，递归枚举 `.plan`
-文件后按目录分组：
-
-```json
-{
-  "version": 1,
-  "cases": [
-    { "name": "plans/通信", "children": [
-      { "caseName": "plans/通信/基本通信.plan", "variant": null }
-    ] }
-  ]
-}
-```
-
-- 叶子 `caseName` 是工程内 `.plan` 相对路径（`/` 分隔），`variant` 固定为
-  `null`；同一目录内的计划按相对路径稳定排序。
-- 根目录下的计划直接作为顶层叶子返回；目录名超过平台分组名上限（256 字符）
-  时也退化为顶层叶子。
-- 未提供 `VCAR_EA_PROJECT` 或工程内没有 `.plan` 时返回空 `cases`，对话框显示
-  暂无可选用例；工程包读取或解压失败才以错误结束。
-- 弹窗确认后，`TEST_PLAN_IDS` 的值是平台用例列表 JSON，例如
-  `[{"caseName":"plans/通信/基本通信.plan","variant":null}]`。`prepare` 通过
-  `task.requirement("TEST_PLAN_IDS")` 读取输入文件并 `JSON.parse`，把每个
-  `caseName` 当作 Plan 选择器。
-- 选择非空时按列表顺序筛选 Plan，仍要求唯一命中；未匹配或多个匹配都明确失败。
-  留空或空数组表示未选择，保持执行 Plans 接口返回的全部 Plan 的默认行为。
-- 旧的 `.json`/`.txt` 用例文件、`ids`/`testPlanIds`/`TestPlanIds`/`plans` 字段和
-  逐行文本格式不再兼容。
+`TEST_PLAN_IDS` 使用 `{"version":2,"caseIds":["c_001"]}`，ID 必须取自实际扫描。准备阶段验证工程中的路径，获取 Plans 后再次确认 ID 属于可执行计划，只运行匹配项。省略可选字段时执行全部可执行计划。未知 ID、重复 ID、目录 ID、旧格式和显式空数组均拒绝执行。回执沿用扫描 ID。
 
 ## 工位属性
 
