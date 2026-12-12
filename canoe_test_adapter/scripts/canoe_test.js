@@ -21,6 +21,11 @@ import {
 import { parseCaseSelectionText, planSelectedCases } from "./canoe_test/case_selection.js";
 import { readProjectCases } from "./canoe_test/project_cases.js";
 import { loadProjectPlan, relativePath } from "./canoe_test/project_plan.js";
+import {
+    VERDICT_PASSED,
+    VERDICT_UNAVAILABLE,
+    verdictState
+} from "./canoe_test/verdicts.js";
 
 const DEFAULT_TEST_TIMEOUT_MS = 1800000;
 const CANOE_AUTOMATION_READY_TIMEOUT_MS = 120000;
@@ -32,6 +37,11 @@ const CANOE_TEST_SETUP_READY_TIMEOUT_MS = 120000;
 const CANOE_MEASUREMENT_START_TIMEOUT_MS = 120000;
 const CANOE_POLL_INTERVAL_MS = 250;
 const CANOE_REPORT_GENERATION_TIMEOUT_MS = 120000;
+// 测试结束后先给 CANoe 一小段时间自行落盘报告；仍未出现时主动停止测试与测量，
+// 通信测试工程只在测量结束时才把最终报告从暂存文件移到工程报告目录。
+const CANOE_REPORT_SETTLE_TIMEOUT_MS = 15000;
+// 长时间没有新判定时重取用例元素句柄，避免 CANoe 重建测试对象后一直读到旧值。
+const CANOE_TEST_CASE_REFRESH_STALL_MS = 60000;
 const CANOE_REPORT_CONVERSION_TIMEOUT_MS = 120000;
 const CANOE_REPORT_CONVERSION_RETRY_INTERVAL_MS = 1000;
 const CANOE_REPORT_STABLE_OBSERVATIONS = 3;
@@ -78,6 +88,7 @@ let selectedTestCases = [];
 let resolvedReportViewerExecutable = "";
 let activeTestTarget = null;
 let executionCompleted = false;
+let lastCaseProgressAt = 0;
 
 function debug(message) {
     task.info(`[CANoe debug] ${message}`);
@@ -378,18 +389,6 @@ function moduleRunning() {
     return objectRunning(testConfiguration, testStarted);
 }
 
-function verdictIsAvailable(verdict) {
-    const value = normalize(verdict);
-    return value !== "" && value !== "cverdictnotavailable"
-        && value !== "notavailable" && value !== "not available";
-}
-
-function verdictPassed(verdict) {
-    const value = normalize(verdict);
-    return value === "passed" || value === "pass" || value === "cverdictpassed"
-        || value === "0";
-}
-
 function testCaseId(testCase) {
     return String(optionalProperty(testCase, "Id")
         || optionalProperty(testCase, "Name")
@@ -475,40 +474,82 @@ function selectProjectTestCases(candidates) {
     return selected;
 }
 
-function collectVerdictsFrom(units) {
-    const output = [];
+function selectedTestCaseKey(value) {
+    return `${value.testUnit}\u0000${value.id}`;
+}
+
+function readProperty(object, name) {
+    try {
+        return {readable: true, value: object.get(name)};
+    } catch (error) {
+        throwIfAutomationDisconnected(error);
+        return {readable: false, value: undefined};
+    }
+}
+
+/*
+ * 轮询只读已缓存用例元素的 Verdict：重新枚举整棵测试树在一次现场运行里要
+ * 约 7 秒（39 条用例、每条约 6 次 Automation 调用），按 250 ms 轮询会把
+ * CANoe 的 Automation 通道占满。元素句柄失效时按单元重走一遍树刷新句柄。
+ */
+function refreshSelectedTestCaseObjects() {
+    const units = testMode === "communication"
+        ? activeCommunicationModules
+        : collectionItems(testUnits);
     for (const unit of collectionItems(units)) {
-        const unitName = String(optionalProperty(unit, "Name") || "");
         const elements = elementsFor(unit);
-        if (elements === undefined || elements === null) {
+        if (elements === null || elements === undefined) {
             continue;
         }
+        const unitName = String(optionalProperty(unit, "Name") || "");
         for (const candidate of walkElements(elements, unitName)) {
-            const selected = selectedTestCases.find((item) => sameTestCase(item, candidate));
-            if (selected === undefined) {
-                continue;
+            const target = selectedTestCases.find((item) =>
+                sameTestCase(item, candidate));
+            if (target !== undefined) {
+                target.object = candidate.object;
             }
-            const verdict = optionalProperty(candidate.object, "Verdict");
-            if (!verdictIsAvailable(verdict)) {
-                continue;
-            }
-            output.push({
-                nodeId: selected.nodeId,
-                testUnit: candidate.testUnit,
-                id: candidate.id,
-                name: candidate.name,
-                verdict: String(verdict === undefined ? "" : verdict),
-                passed: verdictPassed(verdict)
-            });
         }
     }
-    return output;
 }
 
 function collectVerdicts() {
-    return testMode === "communication"
-        ? collectVerdictsFrom(activeCommunicationModules)
-        : collectVerdictsFrom(testUnits);
+    const recorded = new Set(results.map(selectedTestCaseKey));
+    const output = [];
+    let unreadable = 0;
+    for (const item of selectedTestCases) {
+        if (recorded.has(selectedTestCaseKey(item))) {
+            continue;
+        }
+        const read = readProperty(item.object, "Verdict");
+        if (!read.readable) {
+            ++unreadable;
+            continue;
+        }
+        const state = verdictState(read.value);
+        if (state === VERDICT_UNAVAILABLE) {
+            continue;
+        }
+        output.push({
+            nodeId: item.nodeId,
+            testUnit: item.testUnit,
+            id: item.id,
+            name: item.name,
+            verdict: String(read.value === undefined ? "" : read.value),
+            passed: state === VERDICT_PASSED
+        });
+    }
+    if (unreadable > 0) {
+        debug(`execute: refreshing ${unreadable} unreadable CANoe test case handle(s)`);
+        lastCaseProgressAt = Date.now();
+        refreshSelectedTestCaseObjects();
+    } else if (output.length === 0
+            && Date.now() - lastCaseProgressAt >= CANOE_TEST_CASE_REFRESH_STALL_MS) {
+        // 用例可能很慢：长时间没有新判定时重取一次句柄，防止旧代理一直返回未执行。
+        debug("execute: refreshing CANoe test case handles after a long stall");
+        lastCaseProgressAt = Date.now();
+        refreshSelectedTestCaseObjects();
+    }
+    return output;
 }
 
 function sameTestCase(left, right) {
@@ -521,6 +562,7 @@ function recordCompletedResults(candidates) {
             continue;
         }
         results.push(candidate);
+        lastCaseProgressAt = Date.now();
         taskCase.finish(nodeId, {
             configId: configurationPlans[activeProject.Index - 1].configId,
             result: candidate.passed ? "passed" : "failed",
@@ -532,14 +574,8 @@ function recordCompletedResults(candidates) {
     }
 }
 
-function selectedCaseCount(units) {
-    return configuredTestCases(units).length;
-}
-
-function completedCaseCount(units) {
-    const configured = configuredTestCases(units);
-    return results.filter((result) => configured.some((candidate) =>
-        sameTestCase(result, candidate))).length;
+function completedCaseCount(unitName) {
+    return results.filter((result) => result.testUnit === unitName).length;
 }
 
 function configuredTestCases(units, verifySelection = false) {
@@ -561,7 +597,8 @@ function configuredTestCases(units, verifySelection = false) {
                 output.push({
                     testUnit: candidate.testUnit,
                     id: candidate.id,
-                    name: candidate.name
+                    name: candidate.name,
+                    object: candidate.object
                 });
             } else if (verifySelection) {
                 throw new Error("Unable to disable unselected CANoe test case: " + candidate.name);
@@ -880,11 +917,54 @@ function convertXmlReportsToHtml(xmlReportUris) {
     }
 }
 
-async function generateSelectedReports({ignoreCancellation = false} = {}) {
+/*
+ * 测试结束后 CANoe 尚未把报告写到工程报告目录时，停止测试和 Measurement 让它落盘。
+ * 通信测试工程在测量结束时才把暂存报告移到最终路径；这里只做一次尽力而为的触发，
+ * 失败不打断报告等待（COM 断连仍按致命错误上抛）。
+ */
+function flushNativeReportOutputs() {
+    debug("report generation: stopping the test and measurement to flush CANoe reports");
+    if (activeTestTarget !== null) {
+        try {
+            activeTestTarget.call("Stop");
+        } catch (error) {
+            throwIfAutomationDisconnected(error);
+            debug(`report generation: unable to stop the CANoe test: ${errorMessage(error)}`);
+        }
+        activeTestTarget = null;
+    }
+    const measurement = canoe.measurement;
+    if (measurement === null || measurement === undefined) {
+        return;
+    }
+    try {
+        if (measurement.get("Running") === true) {
+            measurement.call("Stop");
+        }
+    } catch (error) {
+        throwIfAutomationDisconnected(error);
+        debug(`report generation: unable to stop the CANoe measurement: ${errorMessage(error)}`);
+    }
+}
+
+async function generateSelectedReports({ignoreCancellation = false,
+                                        flushImmediately = false} = {}) {
+    const settleStartedAt = Date.now();
+    const settleTimeoutMs = flushImmediately ? 0 : CANOE_REPORT_SETTLE_TIMEOUT_MS;
+    let flushRequested = false;
     const nativeReportUris = await waitForNativeReportOutputs({
         requested: nativeReportRequested(),
         waitForDiscovery: () => wait.until(
-            () => stableNativeReportUris(),
+            async () => {
+                const found = stableNativeReportUris();
+                if (found.length > 0 || flushRequested
+                        || Date.now() - settleStartedAt < settleTimeoutMs) {
+                    return found;
+                }
+                flushRequested = true;
+                flushNativeReportOutputs();
+                return found;
+            },
             {
                 timeoutMs: CANOE_REPORT_GENERATION_TIMEOUT_MS,
                 description: "CANoe reports to be generated",
@@ -1246,6 +1326,7 @@ export async function prepare(projectPackage) {
     testStarted = false;
     executionCompleted = false;
     activeTestTarget = null;
+    lastCaseProgressAt = 0;
     expectedResultCount = 0;
     selectedTestCases = [];
     projectTestSetupReady = false;
@@ -1345,6 +1426,7 @@ function prepareProjectExecution(index) {
     selectedTestCases = [];
     projectTestSetupReady = false;
     activeTestTarget = null;
+    lastCaseProgressAt = 0;
     activeProject = {
         Index: index + 1,
         Configuration: plan.configuration,
@@ -1602,16 +1684,19 @@ async function execute() {
         }
         for (const module of activeCommunicationModules) {
             task.checkpoint();
-            const expectedModuleResultCount = selectedCaseCount([module]);
+            const moduleName = String(optionalProperty(module, "Name") || "");
+            const expectedModuleResultCount = selectedTestCases.filter((item) =>
+                item.testUnit === moduleName).length;
             debug("execute: starting communication test module");
             configureModuleExecution(module);
+            lastCaseProgressAt = Date.now();
             module.call("Start");
             activeTestTarget = module;
             testStarted = true;
             await wait.until(() => {
                 const pending = objectRunning(module, true)
-                    || completedCaseCount([module]) < expectedModuleResultCount;
-                recordCompletedResults(collectVerdictsFrom([module]));
+                    || completedCaseCount(moduleName) < expectedModuleResultCount;
+                recordCompletedResults(collectVerdicts());
                 task.progress(Math.min(90, 20 + results.length * 5));
                 return !pending;
             }, {
@@ -1620,7 +1705,7 @@ async function execute() {
                 description: "CANoe communication test module to finish",
                 isReady: (value) => value === true
             });
-            recordCompletedResults(collectVerdictsFrom([module]));
+            recordCompletedResults(collectVerdicts());
             activeTestTarget = null;
         }
     } else {
@@ -1631,6 +1716,7 @@ async function execute() {
         testConfiguration.call("Start");
         activeTestTarget = testConfiguration;
         testStarted = true;
+        lastCaseProgressAt = Date.now();
         await wait.until(() => {
             const pending = moduleRunning() || results.length < expectedResultCount;
             recordCompletedResults(collectVerdicts());
@@ -1838,7 +1924,11 @@ async function collectCurrentProjectArtifacts() {
     }
     if (testStarted) {
         try {
-            await generateSelectedReports({ignoreCancellation: task.isCancelled()});
+            await generateSelectedReports({
+                ignoreCancellation: task.isCancelled(),
+                // 中断或取消时测试不会自行结束，直接停止测量让 CANoe 写出部分报告。
+                flushImmediately: !executionCompleted || task.isCancelled()
+            });
         } catch (error) {
             throwIfAutomationDisconnected(error);
             if (task.isCancelled()) {

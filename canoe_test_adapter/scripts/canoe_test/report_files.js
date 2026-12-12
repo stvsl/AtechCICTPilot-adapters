@@ -65,9 +65,19 @@ function isLikelyNativeReportUri(uri) {
     const fileName = lower.substring(Math.max(lower.lastIndexOf("/"),
                                                lower.lastIndexOf("\\")) + 1);
     const isTemporaryVtestReport = /^rpt[0-9a-f]+\.vtestreport$/.test(fileName);
-    return (lower.endsWith(".vtestreport") && !isTemporaryVtestReport)
-        || (lower.endsWith(".xml")
-            && (lower.includes("/report") || lower.includes("report.")));
+    if (lower.endsWith(".vtestreport")) {
+        return !isTemporaryVtestReport;
+    }
+    if (!lower.endsWith(".xml")) {
+        return false;
+    }
+    // 报告目录按路径段识别：工程常把报告放在 07_Report 这类编号目录里，
+    // 只匹配 "/report" 会漏掉它们；配置与数据库目录里的 XML 不算报告。
+    const directories = lower.split("/").slice(0, -1);
+    const inReportDirectory = directories.some((part) =>
+        part === "report" || part === "reports" || part.endsWith("report")
+        || part.endsWith("reports"));
+    return inReportDirectory || fileName.includes("report");
 }
 
 function sameReportFileState(left, right) {

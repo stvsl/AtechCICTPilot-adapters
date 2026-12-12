@@ -1,6 +1,6 @@
 # CANoe 测试适配器执行逻辑
 
-本文说明 `canoe_test_adapter` 1.1.3 的工程规划、动态阶段、逐工程报告和错误处理。
+本文说明 `canoe_test_adapter` 1.1.4 的工程规划、动态阶段、逐工程报告和错误处理。
 插件在 GUI 与 TUI 中运行相同的 JavaScript 工作流。
 
 ## 工作流
@@ -78,6 +78,22 @@
 5. 测试结束后等待 CANoe 报告写入完成，按需转换格式并立即发布当前工程报告。
 6. 停止测试和 Measurement，释放本工程 COM 句柄，但保留 CANoe 应用会话供下一个工程使用。
 
+### 用例判定
+
+`Verdict` 是 CANoe 枚举，宿主按整数交给脚本：`0` 表示 NotAvailable（该用例还没有
+判定），`1` 表示通过，其余为失败类判定。只有拿到非 `0` 的判定才算该用例执行完毕，
+未执行的用例保持“待执行”，不会被提前标记为通过或失败。轮询只读已缓存用例元素的
+`Verdict`；元素句柄读不出来时按测试单元重走一遍用例树刷新句柄，避免每次轮询都
+重新枚举整棵树压满 CANoe 的 Automation 通道。
+
+### 报告落盘
+
+CANoe 在测试运行期间只写暂存报告，测试或 Measurement 结束后才把最终报告写入工程
+报告目录（现场工程为 `07_Report`）。收集报告时先给 CANoe 15 秒自行落盘；仍未出现
+时先停止测试和 Measurement 触发落盘，再继续等待到 120 秒总预算。报告目录按路径段
+识别（`report`、`reports` 或以它们结尾的编号目录），CANoe 的 `rpt<十六进制>.vtestreport`
+暂存文件与配置/数据库目录里的 XML 不会被当成最终报告。
+
 报告产物使用 `artifact://canoe-test/reports/<cfg 文件名（不含扩展名）>/`，保留原名中的
 中文、空格和标点，并保留工程内相对目录。同名配置（不区分大小写）按执行顺序为后续目录
 追加 `-2`、`-3` 等编号，跳过其他配置本身使用的名称，避免报告覆盖。最后发布
@@ -95,7 +111,7 @@
 收尾阶段（`collectArtifacts`）还会通过 `task.reportResult()` 把逐用例 Verdict 与
 通过 / 失败统计上报宿主：`caseId` 由“工程序号 / 测试单元 / 用例 ID”组成，`result`
 为 `passed` / `failed`，`message` 记录原始 Verdict。统计覆盖全部已执行用例，逐用例
-明细最多上报 5000 条（超出部分只保留在本地摘要中）。未执行任何用例时不上报，
+明细按实际结果全量上报（不再有 5000 条上限）。未执行任何用例时不上报，
 不会把“未执行”伪造成“全部通过”。
 
 ## 失败与取消
@@ -141,6 +157,7 @@
 - [CANoe 会话和配置切换](../scripts/canoe_test/session.js)
 - [报告自动化](../scripts/canoe_test/report_automation.js)
 - [报告文件跟踪](../scripts/canoe_test/report_files.js)
+- [用例判定映射](../scripts/canoe_test/verdicts.js)
 - [工程包格式](project-package.md)
 - [版本支持维护](version-support.md)
 

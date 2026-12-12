@@ -89,6 +89,8 @@ python3 -B tools/test_plugin_pack.py                   # 黄金包与规则回�
 node --test tests/hello_world_canoe_test_modules.test.mjs  # hello_world 解析夹具（需 Node 18+）
 node --test tests/canoe_test_project_cases.test.mjs       # canoe_test 工程解析夹具（需 Node 22.15+）
 node --test tests/canoe_test_hello_world_parity.test.mjs   # 两个适配器解析一致性夹具（需 Node 22.15+）
+node --test tests/canoe_test_verdicts.test.mjs             # CANoe Verdict 枚举映射夹具（需 Node 18+）
+node --test tests/canoe_test_report_files.test.mjs         # CANoe 报告发现与稳定快照夹具（需 Node 18+）
 ```
 
 产物只落在 `build/plugins/<PackageId>-<基础版本_四位轮次>.cictplugin`：每个插件在
