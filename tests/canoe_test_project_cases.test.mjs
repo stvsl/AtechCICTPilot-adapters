@@ -354,6 +354,53 @@ test("独立包共用 V2 索引，昆易同名计划按目录 ID 精确选择", 
     assert.throws(()=>index.resolve(["x.plan"]));
 });
 
+test("总线功能块中的模块副本和调试引用不进入扫描、备用解析或执行索引", t => {
+    const bus = [
+        "VDAOGBFunctionBlock 5 Begin_Of_Object",
+        " VCaplTestNode 6 Begin_Of_Object",
+        '  <VFileName V9 QL> 1 "Platform.cbf"',
+        " End_Of_Object VCaplTestNode 6",
+        " VXmlTestNode 6 Begin_Of_Object",
+        '  <VFileName V9 QL> 1 "shared.vxt"',
+        " End_Of_Object VXmlTestNode 6",
+        ' <VFileName V9 QL> 1 "env.tse"',
+        "End_Of_Object VDAOGBFunctionBlock 5"
+    ].join("\n");
+    const root = fixture({
+        "bus.cfg": bus,
+        "bench.cfg": bus + '\n<VFileName V9 QL> 1 "env.tse"',
+        "env.tse": [
+            "VXmlTestNode 1 Begin_Of_Object",
+            ' <VFileName V9 QL> 1 "shared.vxt"',
+            "End_Of_Object VXmlTestNode 1",
+            "VCaplTestNode 2 Begin_Of_Object",
+            ' <VFileName V9 QL> 1 "real.can"',
+            " NDebugger::VDebuggerHost 3 Begin_Of_Object",
+            '  <VFileName V9 QL> 1 "Platform.cbf"',
+            " End_Of_Object NDebugger::VDebuggerHost 3",
+            "End_Of_Object VCaplTestNode 2"
+        ].join("\n"),
+        "Platform.cbf": Buffer.from("Ghost()\0\0Ghost\0"),
+        "real.can": "testcase Ungrouped() {}",
+        "shared.vxt": '<testmodule title="Suite"><testcase name="Direct"/></testmodule>'
+    });
+    cleanup(t, root);
+    const project = loadProjectPlan(FIXTURE_ROOT_URI, "");
+    const configs = readProjectCases(project);
+    assert.equal(readCount("Platform.cbf"), 0);
+    assert.deepEqual(configs.find(c => c.path === "bus.cfg").cases, []);
+    const cases = configs.find(c => c.path === "bench.cfg").cases;
+    assert.deepEqual(cases.map(c => c.name), ["Direct", "Ungrouped"]);
+    const ids = projectCaseTree(configs).nodes.flatMap(leaves).map(c => c.id);
+    const {plans} = planSelectedCases(configs, ids);
+    assert.deepEqual(plans.map(p => p.targets[0].environmentPath), ["env.tse", "env.tse"]);
+    const stale = projectCaseTree([{path:"bench.cfg", cases:[{
+        module:"Platform", modulePath:"Platform.cbf", unit:"-", name:"Ghost"
+    }]}]);
+    const ghost = leaves(stale.nodes[0])[0].id;
+    assert.throws(() => planSelectedCases(configs, [ids[0], ghost]), /请重新扫描/);
+});
+
 test("无测试节点时沿配置引用链上报完整的模块进度", t => {
     const root = fixture({
         "bench.cfg": '<VFileName V9 QL> 1 "env.tse"',

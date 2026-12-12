@@ -17,7 +17,6 @@ const GROUP_PREFIX = /^(TG\d+)_/;
 const UNGROUPED_NAME = "-";
 const CHUNK_BYTES = 8192;
 
-const FILE_REFERENCE_PATTERN = /<VFileName\s+V9\s+(\w+)>\s+(\d+)\s+(?:base=(\w+)\s+)?"([^"]*)"/;
 const CAPL_TESTCASE_PATTERN = /^\s*(?:testcase|testCase)\s+([A-Za-z_]\w*)\s*\(/gm;
 const COMPILED_SIGNATURE_PATTERN = /([A-Za-z_][A-Za-z0-9_]{0,63})\(\)\u0000\u0000/g;
 
@@ -337,19 +336,28 @@ function fileReferencePath(body, start, end) {
  *   也不计入缺失；
  * - VCaplTestNode：CAPL 测试模块，保留 .can/.cin/.c/.cbf（加密源码回退同名 .cbf）。
  */
-export function testNodeModuleReferences(content) {
-    const references = [];
+export function testReferences(content) {
+    const modules = [];
+    const setups = [];
+    const fallback = [];
     const collect = (node, context) => {
+        // 总线功能块和调试器存有源码、编译符号及旧模块副本，不能经备用路径重新引入。
+        if (node.type === "VDAOGBFunctionBlock" || node.type === "NDebugger::VDebuggerHost") {
+            return;
+        }
         let type = context;
         if (TEST_NODE_TYPES.includes(node.type)) {
             type = node.type;
         }
-        if (type !== null) {
-            for (const reference of node.fileReferences) {
-                if (type === "VXmlTestNode" && !isVxtModule(reference)) {
-                    continue;
-                }
-                pushReference(references, reference);
+        for (const reference of node.fileReferences) {
+            const suffix = moduleSuffix(reference);
+            if (suffix === ".tse") {
+                pushReference(setups, reference);
+            } else if (suffix === ".vxt") {
+                pushReference(fallback, reference);
+            }
+            if (type !== null && (type !== "VXmlTestNode" || isVxtModule(reference))) {
+                pushReference(modules, reference);
             }
         }
         for (const child of node.children) {
@@ -357,23 +365,7 @@ export function testNodeModuleReferences(content) {
         }
     };
     collect(parseObjectTree(content), null);
-    return references;
-}
-
-/* 整份文本里出现的 .tse 测试设置引用；与平台 collectTestSetups 一致。 */
-export function testSetupReferences(content) {
-    const references = [];
-    const body = String(content === undefined || content === null ? "" : content);
-    const pattern = new RegExp(FILE_REFERENCE_PATTERN.source, "g");
-    let match = pattern.exec(body);
-    while (match !== null) {
-        const path = match[4].trim();
-        if (moduleSuffix(path) === ".tse") {
-            pushReference(references, path);
-        }
-        match = pattern.exec(body);
-    }
-    return references;
+    return { modules, setups, fallback };
 }
 
 /* CAPL 源码（.can/.cin/.c）里的 testcase 定义名。 */

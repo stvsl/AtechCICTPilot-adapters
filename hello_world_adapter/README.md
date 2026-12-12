@@ -3,7 +3,7 @@
 hello_world_adapter 用于验证多阶段执行、模拟长时任务、日志、进度、报告和
 始终清理行为，使用 JavaScript 运行时，无外部软件或设备依赖。
 
-本插件的用例选择模仿 CANoe 测试插件，并与平台侧工程包解析器同口径：从
+本插件与 CANoe 测试插件共用扫描器，跳过总线功能块及调试器中的模块副本。从
 CANOE_PROJECT 工程包解析 canoe.json 配置，再读取 .cfg/.tse 测试节点引用的测试
 模块，并按最近的测试节点类型区分——VXmlTestNode 只取 .vxt/.xml 的
 testgroup/capltestcase（子树里的 CAPL 源码与 .cbf 是该 XML 测试模块的组成/编译

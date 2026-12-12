@@ -2,6 +2,7 @@
 
 `vcarea_test_adapter` 启动昆易 VCarEA，通过 Connector SDK 查询 MQTT 连接配置，
 再通过 EA MQTT 接口打开工程、执行 Plan、采集 Case 事件并下载报告。
+测试详情中每条用例的耗时对应一个 Plan 的执行区间。
 
 ## 运行前提与快速开始
 

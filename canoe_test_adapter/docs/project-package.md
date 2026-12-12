@@ -66,6 +66,8 @@ vTESTstudio 可在真实 CFG 旁放置导出的可用用例清单，例如 `Benc
 cfg 并按 cfg 分别计算停滞超时；上报失败不影响解析结果。一次解析按包内相对路径缓存
 解码文本与模块解析结果，多个配置引用同一批模块时只解析一次。
 
+扫描和执行共用同一份模块索引。对象树中的 `VDAOGBFunctionBlock` 和 `NDebugger::VDebuggerHost` 子树不提供可执行模块。解析测试节点和备用文件引用时都跳过这两类子树。合法测试模块的顶层用例仍可选择。
+
 解析来源与 hello_world 适配器完全一致：`.cfg` 是 JSON 时取其 `TestUnits`/`TestCases`；
 否则收集 `.cfg`/`.tse` 测试节点引用的测试模块，并**按最近的测试节点类型过滤**：
 `VXmlTestNode` 只取 `.vxt`/`.xml` 测试环境（testgroup/capltestcase），其子树里的

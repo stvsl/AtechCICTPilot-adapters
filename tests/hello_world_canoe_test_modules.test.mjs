@@ -14,8 +14,7 @@ import {
     groupModuleCases,
     isVxtModule,
     moduleSuffix,
-    testNodeModuleReferences,
-    testSetupReferences
+    testReferences
 } from '../sdk/canoe/canoe_test_modules.js';
 
 const CFG = [
@@ -48,14 +47,14 @@ const EXPECTED_TEST_NODE_REFS = [
 ];
 
 test('只收集测试节点子树里的引用，缩进的 End_Of_Object 不泄漏后续引用', () => {
-    const references = testNodeModuleReferences(CFG);
+    const references = testReferences(CFG).modules;
     assert.deepEqual(references, EXPECTED_TEST_NODE_REFS);
     assert.ok(!references.includes('outside.cin'), '测试节点外的引用不得混入');
     assert.ok(!references.includes('other.cin'), '非测试节点的引用不得混入');
 });
 
 test('CRLF 行尾与 LF 得到相同结果', () => {
-    assert.deepEqual(testNodeModuleReferences(CFG.replace(/\n/g, '\r\n')), EXPECTED_TEST_NODE_REFS);
+    assert.deepEqual(testReferences(CFG.replace(/\n/g, '\r\n')).modules, EXPECTED_TEST_NODE_REFS);
 });
 
 // VXmlTestNode 的 .cbf/.can 是 XML 测试模块的组成/编译产物，不是独立的 CAPL 测试模块。
@@ -69,7 +68,7 @@ const VXML_CFG = [
 ].join('\n');
 
 test('VXmlTestNode 只保留 .vxt/.xml，忽略子树里的 .cbf/.can 组成模块', () => {
-    assert.deepEqual(testNodeModuleReferences(VXML_CFG), ['env.vxt', 'env.xml']);
+    assert.deepEqual(testReferences(VXML_CFG).modules, ['env.vxt', 'env.xml']);
 });
 
 const VCAPL_CFG = [
@@ -80,7 +79,7 @@ const VCAPL_CFG = [
 ].join('\n');
 
 test('VCaplTestNode 保留 .can 源码与 .cbf 编译产物', () => {
-    assert.deepEqual(testNodeModuleReferences(VCAPL_CFG), ['caps.can', 'caps.cbf']);
+    assert.deepEqual(testReferences(VCAPL_CFG).modules, ['caps.can', 'caps.cbf']);
 });
 
 const NESTED_VXML_CFG = [
@@ -97,7 +96,7 @@ const NESTED_VXML_CFG = [
 ].join('\n');
 
 test('嵌套时按最近的测试节点类型过滤：外层 VCapl 保留 cbf，内层 VXml 只保留 vxt', () => {
-    assert.deepEqual(testNodeModuleReferences(NESTED_VXML_CFG), [
+    assert.deepEqual(testReferences(NESTED_VXML_CFG).modules, [
         'outer/outer.cbf',
         'inner/inner.vxt',
         // 更内层的 VCaplTestNode 重新按 CAPL 测试模块口径保留 .cbf。
@@ -107,12 +106,12 @@ test('嵌套时按最近的测试节点类型过滤：外层 VCapl 保留 cbf，
 
 test('没有测试节点时返回空数组', () => {
     const text = 'VModule 1 Begin_Of_Object\n  <VFileName V9 QL> 1 "a.cin"\nEnd_Of_Object VModule 1';
-    assert.deepEqual(testNodeModuleReferences(text), []);
-    assert.deepEqual(testNodeModuleReferences(''), []);
+    assert.deepEqual(testReferences(text).modules, []);
+    assert.deepEqual(testReferences('').modules, []);
 });
 
 test('测试设置引用只取 .tse 且去重', () => {
-    assert.deepEqual(testSetupReferences(CFG), ['setup.tse']);
+    assert.deepEqual(testReferences(CFG).setups, ['setup.tse']);
 });
 
 test('CAPL 源码只取行首 testcase/testCase 定义名并去重', () => {

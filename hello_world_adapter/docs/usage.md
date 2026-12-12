@@ -18,6 +18,8 @@
 
 ## 工程包解析（模仿 CANoe 测试插件）
 
+扫描跳过总线功能块和调试器的引用，保留测试模块内的无分组用例。
+
 CANOE_PROJECT 是 ZIP，解析顺序如下。
 
 ### 1. 解压与文件发现
@@ -168,10 +170,10 @@ source、configurationCount、configurations、项目用例总数、本次执行
 | --- | --- | --- |
 | taskCase.publish(tree) | validateInput | 发布一个配置的完整用例树，重复发布整棵替换 |
 | taskCase.start(caseId, {configId, name}) | 每条用例开始前 | 标记用例进入执行中 |
-| taskCase.finish(caseId, {configId, result, durationMs, message}) | 每条用例结束后 | 写入结论与实测耗时 |
+| taskCase.finish(caseId, {configId, result, message}) | 每条用例结束后 | 写入结论 |
 
 用例状态先由 start 置为执行中、再由 finish 置为通过或失败，测试详情页可看到
-实时进度。durationMs 用真实计时器测量；模拟结论随机通过/失败，用于验证混排观感。
+实时进度。客户端按用例进入和离开执行中状态的间隔计算耗时。模拟结论随机通过或失败，用于验证混排观感。
 
 ## 维护与验证
 

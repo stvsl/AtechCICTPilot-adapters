@@ -3,7 +3,6 @@ import { moduleCases, projectIndex } from "@sdk/canoe/project_index.js";
 import * as fs from "@atech/fs";
 
 import {
-    fileNameReferences,
     parseTestEnvironment,
     resolveProjectReference,
     referenceNameCandidates
@@ -14,8 +13,7 @@ import {
     compiledSibling,
     groupModuleCases,
     moduleSuffix,
-    testNodeModuleReferences,
-    testSetupReferences
+    testReferences
 } from "@sdk/canoe/canoe_test_modules.js";
 
 const MAX_CASE_NAME_LENGTH = 4096;
@@ -323,7 +321,8 @@ function testEnvironmentUnits(configurationFile, content, files, cache, report) 
         return null;
     };
     const picked = [];
-    for (const reference of fileNameReferences(content)) {
+    const {fallback, setups} = cachedTestReferences(cache, configurationFile, content);
+    for (const reference of [...fallback, ...setups]) {
         const file = resolve(configurationFile.relative, reference);
         if (file === null) {
             continue;
@@ -340,7 +339,7 @@ function testEnvironmentUnits(configurationFile, content, files, cache, report) 
         if (settings === null) {
             fail("无法读取测试设置 " + file.relative);
         }
-        for (const nested of fileNameReferences(settings)) {
+        for (const nested of cachedTestReferences(cache, file, settings).fallback) {
             const environment = resolve(file.relative, nested);
             if (environment !== null
                     && environment.relative.toLowerCase().endsWith(".vxt")) {
@@ -407,7 +406,6 @@ function newParseCache() {
         structure: new Map(),
         module: new Map(),
         references: new Map(),
-        setups: new Map(),
         environments: new Map(),
         compiled: new Map(),
         capl: new Map()
@@ -435,25 +433,13 @@ function cachedModuleText(cache, file) {
 /* 测试节点子树的模块引用；同一份文本只解析一次。 */
 function cachedTestReferences(cache, file, text) {
     if (text === null) {
-        return [];
+        return {modules: [], setups: [], fallback: []};
     }
     const key = file.relative.toLowerCase();
     if (!cache.references.has(key)) {
-        cache.references.set(key, testNodeModuleReferences(text));
+        cache.references.set(key, testReferences(text));
     }
     return cache.references.get(key);
-}
-
-/* 测试设置（.tse）引用；同一份文本只解析一次。 */
-function cachedTestSetups(cache, file, text) {
-    if (text === null) {
-        return [];
-    }
-    const key = file.relative.toLowerCase();
-    if (!cache.setups.has(key)) {
-        cache.setups.set(key, testSetupReferences(text));
-    }
-    return cache.setups.get(key);
 }
 
 /* 测试环境（.vxt/.xml）分组；同一份文本只解析一次。 */
@@ -548,9 +534,9 @@ function configurationUnits(configurationFile, content, files, cache, report) {
         }
     };
     if (content !== null) {
-        collect(configurationFile.relative,
-            cachedTestReferences(cache, configurationFile, content));
-        for (const reference of cachedTestSetups(cache, configurationFile, content)) {
+        const {modules, setups} = cachedTestReferences(cache, configurationFile, content);
+        collect(configurationFile.relative, modules);
+        for (const reference of setups) {
             const settings = locate(configurationFile.relative, reference);
             if (settings.file === null) {
                 // 开发机绝对路径属正常引用；只有包内相对路径缺失才算枚举不完整。
@@ -565,7 +551,7 @@ function configurationUnits(configurationFile, content, files, cache, report) {
                 continue;
             }
             collect(settings.file.relative,
-                cachedTestReferences(cache, settings.file, settingsContent));
+                cachedTestReferences(cache, settings.file, settingsContent).modules);
         }
     }
     const appendUnit = (name, cases) => {

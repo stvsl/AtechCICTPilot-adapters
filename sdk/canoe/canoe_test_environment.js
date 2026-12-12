@@ -12,28 +12,8 @@
  * 字节匹配 ASCII 标记；非 ASCII 内容不会参与路径判定。
  */
 
-const VFILE_MARKER = /<VFileName\b[^\n\r]*?>\s*\d+\s*"([^"]*)"/g;
 const TAG_PATTERN = /<(\/?)(testgroup|capltestcase|testcase|testmodule|variant)\b([^>]*)>/gi;
 const ATTRIBUTE_PATTERN = /([A-Za-z_][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-
-/*
- * 抽取 CANoe 对象转储里的文件引用（`<VFileName ...> 1 "路径"`）。
- * 只返回非空引用，保持文档顺序；调用方负责按后缀与包内存在性筛选。
- */
-export function fileNameReferences(content) {
-    const references = [];
-    const body = String(content === undefined || content === null
-        ? "" : content);
-    let match = VFILE_MARKER.exec(body);
-    while (match !== null) {
-        const value = match[1].trim();
-        if (value !== "") {
-            references.push(value);
-        }
-        match = VFILE_MARKER.exec(body);
-    }
-    return references;
-}
 
 /*
  * 把配置文件里的引用解析成包内相对路径。

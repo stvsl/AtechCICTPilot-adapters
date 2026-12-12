@@ -31,14 +31,14 @@
     {
       "package_id": "hello_world_adapter",
       "base_version": "1.2.0",
-      "build_number": 5,
-      "content_sha256": "a3e926f461180b1ca3d95e17ede2ee6d3822c86160f0a875f320115a03ba087a"
+      "build_number": 6,
+      "content_sha256": "02d9fc758225ca424f1bf7bedde245a280631a4ea73acff0559eb7812c06c2d2"
     },
     {
       "package_id": "vcarea_test_adapter",
       "base_version": "1.2.0",
-      "build_number": 3,
-      "content_sha256": "aeaf88f60d594f1796c6547f6aa9f5782a472bbfcf7ac9fd032c4b643248071b"
+      "build_number": 4,
+      "content_sha256": "dc783dfd8cd560d8b6a54f3001cccf56eceb771b7b7968453591dfa7cafa0bcb"
     },
     {
       "package_id": "ExcelModifyTest",
@@ -55,8 +55,8 @@
     {
       "package_id": "canoe_test_adapter",
       "base_version": "1.2.0",
-      "build_number": 5,
-      "content_sha256": "98d037a41a14be43e350f6dca74bed7794da9906020f5b41f6453fe597d60b86"
+      "build_number": 6,
+      "content_sha256": "5bce9713f2b85297e06df2a0f80067707119e4bc343f156314f2ea05600875b2"
     }
   ]
 }

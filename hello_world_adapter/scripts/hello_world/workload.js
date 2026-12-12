@@ -62,15 +62,13 @@ async function simulateTestCases(executionCases, testCaseDurationMs) {
         results.start(item.configId, item.caseId, item.name);
         task.info("正在执行 " + item.configName + " / "
                   + (item.unit === "" ? item.name : item.unit + " / " + item.name));
-        const caseStartedAt = Date.now();
         await task.delay(testCaseDurationMs);
         task.resetTimeout();
-        const caseDurationMs = Math.max(0, Date.now() - caseStartedAt);
 
         const casePassed = testCasePassed();
         task.info(item.name + (casePassed ? " 执行完成 -通过" : " 执行完成 -失败"));
         results.finish(item.configId, item.caseId, item.name,
-            casePassed ? "passed" : "failed", casePassed ? "" : "模拟测试用例执行失败", caseDurationMs);
+            casePassed ? "passed" : "failed", casePassed ? "" : "模拟测试用例执行失败");
 
         const executed = index + 1;
         if (executed % progressStep === 0 || executed === total) {

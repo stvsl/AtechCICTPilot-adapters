@@ -49,6 +49,14 @@ test("相同用例 ID 按配置隔离，未判定不计通过，限制明细不�
     assert.equal(events.length, 6);
 });
 
+test("用例工具只上报开始和结果，由客户端计算耗时", () => {
+    const results = new CaseResults();
+    results.start("a", "1");
+    results.finish("a", "1", "A", "passed");
+    assert.equal("durationMs" in events.at(-1), false);
+    assert.equal("durationMs" in results.summary.cases[0], false);
+});
+
 test("调试检查点未返回时长也会超时，致命错误不重试", async () => {
     let calls = 0;
     const poller = new Poller({isFatal: error => error.fatal});

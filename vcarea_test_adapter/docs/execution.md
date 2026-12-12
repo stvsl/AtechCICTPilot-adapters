@@ -5,6 +5,8 @@
 执行 Plan，最后下载 VCarEA 生成的 ZIP 报告。Plan 内引用的 `.case` 由 VCarEA
 负责解析和调度，适配器不再枚举或直接执行 `.case`。
 
+每个 Plan 在发送执行请求前发布开始事件，等待停止并汇总事件后发布结束事件。客户端计算两者之间的毫秒数。
+
 ## 依赖
 
 Connector 接入使用 `scripts/vcarea/connector_sdk` 中由 DLL 工作台生成的包装库：

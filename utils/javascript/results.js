@@ -18,18 +18,18 @@ export class CaseResults {
         this.running.add(key);
     }
 
-    finish(configId, caseId, name, result, message = "", durationMs = 0) {
+    finish(configId, caseId, name, result, message = "") {
         const key = JSON.stringify([configId, caseId]);
         if (this.finished.has(key)) return false;
         if (!this.running.has(key)) throw new Error("用例尚未启动 " + caseId);
-        taskCase.finish(caseId, {configId, result, durationMs, message});
+        taskCase.finish(caseId, {configId, result, message});
         this.running.delete(key);
         this.finished.add(key);
         if (result === "passed" || result === "failed") {
             ++this.summary.total;
             ++this.summary[result];
             if (this.summary.cases.length < this.limit) {
-                this.summary.cases.push({caseId, name, result, durationMs, message});
+                this.summary.cases.push({caseId, name, result, message});
             }
         }
         return true;
