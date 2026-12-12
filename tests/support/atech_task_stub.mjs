@@ -1,3 +1,5 @@
+export const scans = [];
+export function scanProgress(update) { scans.push(update); }
 /* `@atech/task` 的 Node 测试替身：只收集 info 文本，供进度上报断言。 */
 const infos = [];
 
@@ -10,6 +12,7 @@ export function infos_() {
 }
 
 export function reset() {
+    scans.length = 0;
     infos.length = 0;
 }
 

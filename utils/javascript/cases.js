@@ -64,7 +64,7 @@ export function executionNodes(nodes, selected, scope = "") {
     for (const node of nodes) {
         if (node.type === "case") {
             if (selected.has(node.id)) {
-                output.push({ nodeId: node.id, type: "case", name: node.name });
+                output.push({ nodeId: node.id, type: "case", name: node.name, status: "none" });
             }
         } else {
             const children = executionNodes(node.children, selected, scope);

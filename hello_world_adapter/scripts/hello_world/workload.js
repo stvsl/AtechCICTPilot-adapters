@@ -1,8 +1,11 @@
+import { CaseResults } from "@utils/results.js";
+import { progressInRange } from "@utils/progress.js";
+import { optionalRequirementText, optionalRequirement } from "@utils/input.js";
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 import * as taskCase from "@atech/task/case";
 
-import { parseCaseSelectionText } from "./case_selection.js";
+import { parseCaseSelectionText } from "@utils/cases.js";
 import {
     buildExecutionCases,
     loadProjectCases,
@@ -33,39 +36,10 @@ function readIntegerParameter(parameterUri, parameterId, minimum, maximum) {
     const isInteger = /^(0|[1-9][0-9]*)$/.test(value);
     const parsed = Number(value);
     if (!isInteger || parsed < minimum || parsed > maximum) {
-        throw new Error(parameterId + " must be an integer between "
-                        + minimum + " and " + maximum);
+        throw new Error(parameterId + " 必须为整数，范围为 "
+                        + minimum + " 到 " + maximum);
     }
     return parsed;
-}
-
-function requirementValue(key) {
-    try {
-        const value = task.requirement(key);
-        return value === undefined || value === null ? "" : String(value).trim();
-    } catch (error) {
-        return "";
-    }
-}
-
-/*
- * 读取可选输入文本。正式任务中 task.requirement 返回 input:// 文件 URI；
- * 插件调试时允许直接传入同一份平台用例列表 JSON 文本。两条路径最终都走
- * case_selection.js 的严格结构校验。
- */
-function optionalRequirementText(key) {
-    const value = requirementValue(key);
-    if (value === "") {
-        return "";
-    }
-    try {
-        if (fs.exists(value)) {
-            return fs.readText(value);
-        }
-    } catch (error) {
-        // 调试时直接传入字面量，正式任务输入仍由清单快照为文件。
-    }
-    return value;
 }
 
 /*
@@ -77,9 +51,7 @@ export function testCasePassed() {
 }
 
 async function simulateTestCases(executionCases, testCaseDurationMs) {
-    let passed = 0;
-    let failed = 0;
-    const caseResults = [];
+    const results = new CaseResults(reportedTestCaseDetailLimit);
     const total = executionCases.length;
     const progressStep = Math.max(
         1, Math.ceil(total / simulatedTestCaseProgressReportLimit));
@@ -87,10 +59,7 @@ async function simulateTestCases(executionCases, testCaseDurationMs) {
     for (let index = 0; index < total; ++index) {
         task.checkCancelled();
         const item = executionCases[index];
-        taskCase.start(item.caseId, {
-            configId: item.configId,
-            name: item.name
-        });
+        results.start(item.configId, item.caseId, item.name);
         task.info("正在执行 " + item.configName + " / "
                   + (item.unit === "" ? item.name : item.unit + " / " + item.name));
         const caseStartedAt = Date.now();
@@ -99,41 +68,17 @@ async function simulateTestCases(executionCases, testCaseDurationMs) {
         const caseDurationMs = Math.max(0, Date.now() - caseStartedAt);
 
         const casePassed = testCasePassed();
-        if (casePassed) {
-            ++passed;
-            task.info(item.name + " 执行完成 -通过");
-        } else {
-            ++failed;
-            task.info(item.name + " 执行完成 -失败");
-        }
-        taskCase.finish(item.caseId, {
-            configId: item.configId,
-            result: casePassed ? "passed" : "failed",
-            durationMs: caseDurationMs,
-            message: casePassed ? "" : "模拟测试用例执行失败"
-        });
-        if (caseResults.length < reportedTestCaseDetailLimit) {
-            caseResults.push({
-                caseId: item.caseId,
-                name: item.name,
-                result: casePassed ? "passed" : "failed",
-                durationMs: caseDurationMs,
-                message: casePassed ? "" : "模拟测试用例执行失败"
-            });
-        }
+        task.info(item.name + (casePassed ? " 执行完成 -通过" : " 执行完成 -失败"));
+        results.finish(item.configId, item.caseId, item.name,
+            casePassed ? "passed" : "failed", casePassed ? "" : "模拟测试用例执行失败", caseDurationMs);
 
         const executed = index + 1;
         if (executed % progressStep === 0 || executed === total) {
-            task.progress(45 + Math.floor(executed * 30 / total));
+            task.progress(progressInRange(45, 75, executed, total));
         }
     }
 
-    return {
-        total,
-        passed,
-        failed,
-        cases: caseResults
-    };
+    return results.summary;
 }
 
 /*
@@ -148,9 +93,9 @@ export async function validateInput(testCaseDurationUri) {
         0,
         maximumTestCaseDurationMs);
 
-    const projectUri = requirementValue("CANOE_PROJECT");
+    const projectUri = optionalRequirement("CANOE_PROJECT");
     if (projectUri === "") {
-        throw new Error("CANOE_PROJECT is required");
+        throw new Error("必须提供 CANOE_PROJECT");
     }
     // 本插件不声明设备属性，也不查询设备绑定：canoe.json 版本组取最高组。
     const project = loadProjectCases(projectUri, {
@@ -210,23 +155,18 @@ export async function helloWorld() {
     if (testCaseDurationMs === null
             || !Array.isArray(executionCases) || executionCases.length === 0
             || projectSummary === null) {
-        throw new Error("Hello World test parameters have not been validated");
+        throw new Error("尚未校验 Hello World 测试参数");
     }
 
     startWorkload();
-    task.info("Simulating " + executionCases.length
-              + " project test case(s) of " + testCaseDurationMs + " ms");
+    task.info("正在模拟执行 " + executionCases.length
+              + " 条工程用例，每条 " + testCaseDurationMs + " 毫秒");
     task.progress(45);
     const testCaseSummary = await simulateTestCases(
         executionCases, testCaseDurationMs);
     completeWorkload(testCaseSummary);
-    task.reportResult({
-        total: testCaseSummary.total,
-        passed: testCaseSummary.passed,
-        failed: testCaseSummary.failed,
-        cases: testCaseSummary.cases
-    });
-    task.info(message);
+    task.reportResult(testCaseSummary);
+    task.info("示例输出 · " + message);
     task.progress(75);
     return {
         message,

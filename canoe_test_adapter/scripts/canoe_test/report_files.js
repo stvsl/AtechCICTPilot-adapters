@@ -39,13 +39,13 @@ export function isNativeReportUri(uri) {
 // 原生报告统一发布到 reports；同名文件按发布顺序加编号，避免静默覆盖。
 export function nativeVtestReportArtifactPath(uri, occupiedPaths = []) {
     if (!Array.isArray(occupiedPaths)) {
-        throw new Error("occupiedPaths must be an array");
+        throw new Error("已占用路径列表必须是数组");
     }
     const normalizedSource = text(uri).trim().replace(/\\/g, "/");
     const fileName = normalizedSource.substring(normalizedSource.lastIndexOf("/") + 1);
     const extension = ".vtestreport";
     if (!fileName.toLowerCase().endsWith(extension)) {
-        throw new Error(`CANoe native report must end with ${extension}: ${uri}`);
+        throw new Error(`CANoe 原生报告扩展名必须为 ${extension}，${uri}`);
     }
 
     const sourceExtension = fileName.substring(fileName.length - extension.length);

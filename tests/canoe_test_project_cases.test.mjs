@@ -27,13 +27,13 @@ if (typeof nodeModule.registerHooks === "function") {
 
 const { setFixtureRoot, readCount } = await import("./support/atech_fs_stub.mjs");
 const { loadProjectPlan } = await import(
-    "../canoe_test_adapter/scripts/canoe_test/project_plan.js");
+    "../sdk/canoe/project_plan.js");
 const { projectCaseTree, readProjectCases } = await import(
-    "../canoe_test_adapter/scripts/canoe_test/project_cases.js");
+    "../sdk/canoe/project_cases.js");
 const { parseCaseSelectionText, planSelectedCases } = await import(
     "../canoe_test_adapter/scripts/canoe_test/case_selection.js");
 const modules = await import(
-    "../canoe_test_adapter/scripts/canoe_test/canoe_test_modules.js");
+    "../sdk/canoe/canoe_test_modules.js");
 
 /* 测试替身用 temp://root/<包内相对路径> 表示工程包；固定根名便于断言。 */
 const FIXTURE_ROOT_URI = "temp://root";
@@ -101,15 +101,15 @@ test("每个 cfg 各出一个分组，跨分组同名用例都保留且模块只
     assert.equal(readCount("a.cfg"), 1);
     assert.equal(readCount("b.cfg"), 1);
     // 进度：逐个配置上报 1/2、2/2；模块级标记沿用当前配置相对路径。
-    const configurations = progress.filter((item) => item.stage === "configuration");
+    const configurations = progress.filter((item) => item.detail === "");
     assert.deepEqual(
-        configurations.map((item) => [item.index, item.total, item.configuration]),
+        configurations.map((item) => [item.current, item.total, item.title]),
         [[1, 2, "a.cfg"], [2, 2, "b.cfg"]]
     );
-    const modulesReported = progress.filter((item) => item.stage === "module");
-    assert.deepEqual(modulesReported.map((item) => item.module), ["shared.vxt", "shared.vxt"]);
+    const modulesReported = progress.filter((item) => item.detail !== "");
+    assert.deepEqual(modulesReported.map((item) => item.detail), ["shared.vxt", "shared.vxt"]);
     assert.deepEqual(
-        modulesReported.map((item) => item.configuration), ["a.cfg", "b.cfg"]);
+        modulesReported.map((item) => item.title), ["a.cfg", "b.cfg"]);
 });
 
 test("配置数与用例条数不再设上限", (t) => {
@@ -157,20 +157,6 @@ test("字节批量转换跨分块边界且逐字节保真", () => {
     }
     assert.deepEqual(modules.compiledModuleCases(bytes).sort(), ["A", "B"]);
     assert.deepEqual(modules.compiledModuleCases(null), []);
-});
-
-test("进度标记前缀与宿主 provider.rs 的常量一致", () => {
-    const script = fs.readFileSync(new URL(
-        "../canoe_test_adapter/scripts/offline_cases.js", import.meta.url), "utf8");
-    const marker = /const PROGRESS_MARKER = "([^"]+)"/.exec(script);
-    assert.ok(marker, "offline_cases.js 必须声明 PROGRESS_MARKER");
-    const host = fs.readFileSync(new URL(
-        "../../service/application/offline/provider.rs", import.meta.url), "utf8");
-    assert.ok(
-        host.includes("const PROGRESS_MARKER: &str = \"" + marker[1] + "\";"),
-        "宿主常量必须与插件标记一致：" + marker[1]
-    );
-    assert.ok(script.includes("onProgress: reportProgress"));
 });
 
 /*
@@ -235,8 +221,8 @@ test("非解析模块不进进度上报，解析模块按后缀上报", (t) => {
     const project = loadProjectPlan(FIXTURE_ROOT_URI, "");
     const progress = [];
     readProjectCases(project, { onProgress: (update) => progress.push(update) });
-    const reported = progress.filter((item) => item.stage === "module")
-        .map((item) => item.module);
+    const reported = progress.filter((item) => item.detail !== "")
+        .map((item) => item.detail);
     assert.deepEqual(reported, ["shared.vxt"]);
 });
 
@@ -305,6 +291,7 @@ test("V2 同名用例按叶子 ID 分发到唯一 CFG", (t) => {
     assert.deepEqual(plans.map(item => item.configuration), ["b.cfg"]);
     assert.deepEqual(plans[0].testCaseNames, ["C1"]);
     assert.equal(leaves({children: plans[0].nodes})[0].nodeId, second.id);
+    assert.equal(leaves({children: plans[0].nodes})[0].status, "none");
     assert.throws(() => planSelectedCases(configurations, [tree.nodes[0].id]));
     assert.throws(() => planSelectedCases(configurations, ["gone"]));
 });
@@ -358,9 +345,6 @@ test("vTESTstudio 导出清单保留 TestConfiguration、Profile 和 TestUnit", 
 });
 
 test("独立包共用 V2 索引，昆易同名计划按目录 ID 精确选择", async () => {
-    const files=["canoe_test_adapter","hello_world_adapter","vcarea_test_adapter"]
-        .map(dir=>fs.readFileSync(new URL("../"+dir+"/scripts/case_tree.js",import.meta.url),"utf8"));
-    assert.equal(new Set(files).size,1);
     const {planIndex}=await import("../vcarea_test_adapter/scripts/vcarea/selection.js");
     const paths=["a/x.plan","b/sub/x.plan"];
     const index=planIndex(paths);
@@ -368,4 +352,21 @@ test("独立包共用 V2 索引，昆易同名计划按目录 ID 精确选择", 
     assert.equal(second.name,"x.plan");
     assert.equal(planIndex(paths.reverse()).resolve([second.id])[0].path,"b/sub/x.plan");
     assert.throws(()=>index.resolve(["x.plan"]));
+});
+
+test("无测试节点时沿配置引用链上报完整的模块进度", t => {
+    const root = fixture({
+        "bench.cfg": '<VFileName V9 QL> 1 "env.tse"',
+        "env.tse": '<VFileName V9 QL> 1 "shared.vxt"',
+        "shared.vxt": SHARED_ENVIRONMENT
+    });
+    cleanup(t, root);
+    const events = [];
+    readProjectCases(loadProjectPlan(FIXTURE_ROOT_URI, ""), {
+        onProgress: update => events.push(update)
+    });
+    assert.deepEqual(events, [
+        {current: 1, total: 1, title: "bench.cfg", detail: ""},
+        {current: 1, total: 1, title: "bench.cfg", detail: "shared.vxt"}
+    ]);
 });

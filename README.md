@@ -11,16 +11,31 @@ JavaScript / Python 脚本、随包依赖与插件文档。主程序把本仓库
 
 ## 职责边界
 
-本仓库只保存插件自身的内容。插件编译、打包、运行时、工作台与公共契约由主程序维护：
+客户端提供任务生命周期、事件和已授权的操作系统接口。插件负责被测软件的工程、选择、执行、判定、报告与清理。
 
-| 能力 | 主程序位置 |
+插件的操作、等待、结果和错误说明使用中文。保留厂商原始消息、错误码、路径、判定值和协议标识，便于与原始日志核对。
+
+## 共享模块与随包 SDK
+
+```js
+import {optionalRequirementText} from "@utils/input.js";
+import {parseCaseSelectionText} from "@utils/cases.js";
+import {loadProjectPlan} from "@sdk/canoe/project_plan.js";
+```
+
+| 源码位置 | 适用范围 |
 | --- | --- |
-| 清单与工作流 C++ 契约 | `src/service/plugin/PluginJson.h` |
-| 清单 / 工作流 Schema | `docs/schemas/` |
-| 编译与打包工具 | 本仓库 `tools/plugin_pack.py`（唯一实现）；主程序只负责调用与安装 |
-| 适配器插件工作台 | `tools/adapter_scaffold/` |
-| 插件运行时模块与权限 | `docs/runtime/` |
-| 公共开发约定与站点文档 | `docs/development/plugin-development.md` |
+| `utils/javascript/input.js` | 可选绑定、只读 URI 和多选值校验 |
+| `utils/javascript/cases.js` | V2 目录、叶子 ID、选择解析、执行树裁剪 |
+| `utils/javascript/results.js` | 按配置及用例 ID 管理开始和完成事件，汇总明确判定 |
+| `utils/javascript/progress.js` | 进度区间和批次比例 |
+| `utils/javascript/wait.js` | 取消、暂停、超时和显式重试策略 |
+| `sdk/canoe/` | 工程规划、配置解析、Automation 会话和故障诊断 |
+| 插件自身目录 | 私有 SDK、DLL、脚本、资源，继续按清单授权 |
+
+直接从插件源码目录构建即可。静态导入和转导出使用上述字面量，工具名、厂商名、模块名限小写英文字母、数字、下划线与短横线，后缀为 `.js`。共享模块之间同样写完整别名。不要用动态拼接、路径转义或跨目录相对引用。开发时插件和共享目录为同级，`@utils` 和 `@sdk` 保留给打包器。独立 Python 工具按这些书写约定识别依赖，Rust 编译器使用 JavaScript 语法树。
+
+打包器递归加入已引用文件，未引用的共享代码不进入包。已发布插件只使用归档内的版本。修改共享代码后，重新构建引用它的插件。复制单个插件源码到新环境开发时需同时提供它所依赖的共享目录。安装、离线扫描和执行只需要完整发布包。新包要求客户端提供 `task.optionalRequirement` 和 `task.scanProgress`。
 
 ## 插件目录
 
@@ -97,9 +112,7 @@ node --test tests/canoe_test_report_files.test.mjs         # CANoe 报告发现�
 `build/` 下始终只保留一个最新归档，旧轮次归档在打包成功后删除，展开目录、回执与
 构建期临时目录都不落盘（中间物写在系统临时目录，随本次构建清理）。`build/` 不进忽略列表。
 
-主程序侧也调用同一个脚本，因此两侧归档字节一致：Qt 版用
-`cmake --build --preset=dev-fast --target plugin_<PackageId>`，RS 版用
-`AtechCICTPilot plugin build --source src/adapter/<目录>`。插件的专项测试命令写在各插件文档中。
+独立发布使用 `tools/plugin_pack.py`。Rust 客户端另有本地编译器，两者分别计入自身工具身份，避免交替使用同一版本账本。调试插桩仅支持可静态分析的函数子集。受限工作台不读取提交目录之外的共享源码。
 
 ## 修改流程
 

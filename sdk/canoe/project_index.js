@@ -1,4 +1,4 @@
-import { caseIndex } from "../case_tree.js";
+import { caseIndex } from "@utils/cases.js";
 import * as task from "@atech/task";
 
 // 本地索引包含执行定位信息。跨平台传输时只暴露纯目录树。

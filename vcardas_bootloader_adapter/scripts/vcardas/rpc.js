@@ -69,7 +69,7 @@ export class RpcConnection {
             throw error;
         }
         for (const warning of response.Warnings || []) {
-            this.task.warning(`${method}: ${warning.Message}`);
+            this.task.warning(`VCarDAS 接口警告 · ${method}: ${warning.Message}`);
         }
         if (!response.Success) {
             throw new Error(`${method}: ${response.Error || "SDK 拒绝请求"}`);

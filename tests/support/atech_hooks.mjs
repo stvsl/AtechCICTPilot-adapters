@@ -14,8 +14,18 @@ const STUBS = {
     "@atech/task": new URL("./atech_task_stub.mjs", import.meta.url).href
 };
 
+function moduleUrl(specifier) {
+    if (specifier.startsWith("@utils/")) {
+        return new URL("../../utils/javascript/" + specifier.slice(7), import.meta.url).href;
+    }
+    if (specifier.startsWith("@sdk/")) {
+        return new URL("../../" + specifier.slice(1), import.meta.url).href;
+    }
+    return STUBS[specifier];
+}
+
 export function resolveSync(specifier, context, nextResolve) {
-    const stub = STUBS[specifier];
+    const stub = moduleUrl(specifier);
     if (stub !== undefined) {
         return { url: stub, shortCircuit: true };
     }
@@ -23,7 +33,7 @@ export function resolveSync(specifier, context, nextResolve) {
 }
 
 export async function resolve(specifier, context, nextResolve) {
-    const stub = STUBS[specifier];
+    const stub = moduleUrl(specifier);
     if (stub !== undefined) {
         return { url: stub, shortCircuit: true };
     }

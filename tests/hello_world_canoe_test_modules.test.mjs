@@ -16,7 +16,7 @@ import {
     moduleSuffix,
     testNodeModuleReferences,
     testSetupReferences
-} from '../hello_world_adapter/scripts/hello_world/canoe_test_modules.js';
+} from '../sdk/canoe/canoe_test_modules.js';
 
 const CFG = [
     'VModule 1 Begin_Of_Object',

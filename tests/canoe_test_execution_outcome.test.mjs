@@ -1,3 +1,4 @@
+import { resolveSync } from "./support/atech_hooks.mjs";
 /* 用内存中的 CANoe 判定驱动真实工程执行、轮询、汇总和收尾。 */
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
@@ -22,8 +23,14 @@ const runtimeStub = "data:text/javascript," + encodeURIComponent(`
     export function delay() {
         if (++events.polls > 5) throw new Error("Timed out waiting for verdict");
     }
-    export function start() {}
-    export function finish(nodeId, data) { events.rows.push({nodeId, ...data}); }
+    export function start(nodeId) {
+        events.starts.push(nodeId);
+        events.sequence.push("start " + nodeId);
+    }
+    export function finish(nodeId, data) {
+        events.rows.push({nodeId, ...data});
+        events.sequence.push(data.result + " " + nodeId);
+    }
     export function progress(value) { events.progress.push(value); }
     export function reportResult(result) { events.report = result; }
     export function writeText(uri, text) { events.summary = JSON.parse(text); }
@@ -34,7 +41,7 @@ registerHooks({
         if (specifier.startsWith("@atech/")) {
             return { url: runtimeStub, shortCircuit: true };
         }
-        return nextResolve(specifier, context);
+        return resolveSync(specifier, context, nextResolve);
     },
     load(url, context, nextLoad) {
         const loaded = nextLoad(url, context);
@@ -44,34 +51,43 @@ registerHooks({
         // 仅在测试装载时替换工程打开、配置和测量启动，跳过真实设备操作。
         return { ...loaded, source: loaded.source + `
             export function prepareFixture(plans) {
-                configurationPlans = plans.map((plan, index) => ({
+                run = createRunState();
+                run.configurationPlans = plans.map((plan, index) => ({
                     configuration: index + ".cfg", configId: "cfg" + index, testCaseNames: []
                 }));
-                projectOutcomes = [];
-                summaryPublished = false;
-                structuredResultsReported = false;
+                run.projectOutcomes = [];
+                run.summaryPublished = false;
+                run.structuredResultsReported = false;
                 canoe.validateProjectVersion = () => {};
                 startMeasurement = async () => {};
                 configure = async () => {
-                    const plan = plans[activeProject.Index - 1];
-                    testMode = plan.mode || "vtest";
+                    const plan = plans[batch.activeProject.Index - 1];
+                    batch.testMode = plan.mode || "vtest";
                     const target = {
                         get: (key) => key === "Name" ? "unit" : false,
                         set() {},
                         call(method) {
                             if (method === "Start" && plan.startError) throw new Error(plan.startError);
+                            if (method === "Stop" && plan.stopError) throw new Error(plan.stopError);
                         }
                     };
-                    if (testMode === "communication") {
-                        activeCommunicationModules = [target];
+                    if (batch.testMode === "communication") {
+                        batch.activeCommunicationModules = [target];
                     } else {
-                        testConfiguration = target;
+                        batch.testConfiguration = target;
                     }
-                    selectedTestCases = plan.verdicts.map((verdict, index) => ({
+                    batch.selectedTestCases = plan.verdicts.map((verdict, index) => ({
                         id: "c" + index, nodeId: "case" + index, name: "case" + index,
-                        testUnit: "unit", object: {get: () => verdict}
+                        testUnit: "unit", owner: target, object: {get: () => typeof verdict === "function" ? verdict() : verdict}
                     }));
-                    expectedResultCount = selectedTestCases.length;
+                    if (plan.twoModules) {
+                        const second = { ...target, call(method) {
+                            if (method === "Start") throw new Error("second failed");
+                        }};
+                        batch.activeCommunicationModules.push(second);
+                        batch.selectedTestCases[1].owner = second;
+                    }
+                    batch.expectedResultCount = batch.selectedTestCases.length;
                     if (plan.missingReport) addGeneratedReport("HTML", "workspace://missing.html");
                 };
             }
@@ -83,7 +99,7 @@ const { events } = await import(runtimeStub);
 const adapter = await import(entryUrl);
 
 test.beforeEach(() => {
-    Object.assign(events, { errors: [], rows: [], progress: [], polls: 0, report: null, summary: null });
+    Object.assign(events, { errors: [], starts: [], sequence: [], rows: [], progress: [], polls: 0, report: null, summary: null });
 });
 
 async function runProjects(...plans) {
@@ -150,7 +166,7 @@ test("计划中的工程未执行时不允许汇总为成功", async () => {
 
 test("用例已完成但 HTML 报告缺失时，汇总只报告产物错误", async () => {
     await runProjects({ verdicts: ["error"], missingReport: true });
-    assert.throws(adapter.summarizeExecution, /Requested CANoe HTML report is missing/);
+    assert.throws(adapter.summarizeExecution, /缺少请求的 CANoe HTML 报告/);
     assert.equal(events.summary.Completed, true);
     assert.equal(events.summary.Passed, false);
     assert.deepEqual(events.summary.ExecutionErrors, []);
@@ -160,6 +176,8 @@ test("用例已完成但 HTML 报告缺失时，汇总只报告产物错误", as
 test("测试启动异常仍使任务失败", async () => {
     await runProjects({ verdicts: [1], startError: "Start failed" });
     assert.throws(adapter.summarizeExecution, /Start failed/);
+    assert.deepEqual(events.starts, []);
+    assert.deepEqual(events.rows, []);
     assert.equal(events.summary.Completed, false);
     assert.deepEqual(events.summary.ExecutionErrors, ["Start failed"]);
 });
@@ -170,7 +188,59 @@ test("部分用例尚无判定且轮询超时时保留已完成用例并报告�
     await adapter.collectArtifacts();
     assert.equal(events.summary.Completed, false);
     assert.equal(events.summary.Passed, false);
-    assert.match(events.summary.ExecutionErrors[0], /interrupted/);
+    assert.match(events.summary.ExecutionErrors[0], /执行已中断/);
     assert.equal(events.report.total, 1);
     assert.equal(events.report.failed, 1);
+});
+
+test("同名模块逐个启动，第二个启动失败时不读取旧判定", async () => {
+    await runProjects({mode: "communication", twoModules: true, verdicts: [1, "error"]});
+    assert.throws(adapter.summarizeExecution, /second failed/);
+    assert.deepEqual(events.starts, ["case0"]);
+    assert.deepEqual(events.rows.map(row => row.nodeId), ["case0"]);
+});
+
+test("各批次按比例推进，收尾后才达到百分之百", async () => {
+    await runProjects({verdicts: [1, "fail"]}, {mode: "communication", verdicts: ["error"]});
+    assert.equal(events.progress.at(-1), 95);
+    assert.ok(events.progress.includes(52));
+    adapter.summarizeExecution();
+    assert.equal(events.progress.at(-1), 100);
+    assert.deepEqual(events.progress, events.progress.slice().sort((a,b) => a-b));
+});
+
+for (const mode of ["communication", "vtest"]) {
+    test(mode + " 同一批用例串行上报，取得前一条判定才开始下一条", async () => {
+        let first = 0;
+        let second = 0;
+        await runProjects({mode, verdicts: [
+            () => {
+                assert.deepEqual(events.sequence, ["start case0"]);
+                return ++first === 3 ? "error" : 0;
+            },
+            () => {
+                assert.deepEqual(events.sequence, ["start case0", "failed case0", "start case1"]);
+                return ++second === 2 ? 1 : 0;
+            }
+        ]});
+        adapter.summarizeExecution();
+        assert.equal(first, 3);
+        assert.equal(second, 2);
+        assert.deepEqual(events.sequence, ["start case0", "failed case0", "start case1", "passed case1"]);
+        assert.equal(events.progress.at(-1), 100);
+    });
+}
+
+test("中断后清除未判定的执行中标记，不启动后续待执行用例", async () => {
+    await runProjects({ mode: "communication", verdicts: [0, 0] }, { verdicts: [1] });
+    assert.throws(adapter.summarizeExecution, /执行已中断/);
+    assert.deepEqual(events.sequence, ["start case0", "none case0", "start case0", "passed case0"]);
+    assert.equal(events.summary.Results.length, 1);
+});
+
+test("Stop 失败也不能把上一批的执行标记带到下一批", async () => {
+    await runProjects({verdicts: [0, 0], stopError: "Stop failed"}, {verdicts: [1]});
+    assert.throws(adapter.summarizeExecution, /Stop failed/);
+    assert.deepEqual(events.sequence, ["start case0", "none case0", "start case0", "passed case0"]);
+    assert.equal(events.summary.Results.length, 1);
 });

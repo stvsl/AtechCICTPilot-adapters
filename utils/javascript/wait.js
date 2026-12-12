@@ -1,6 +1,6 @@
 import * as task from "@atech/task";
 
-// 将宿主异常统一转换为可读文本，避免轮询层依赖 COM 实现细节。
+// 将宿主异常统一转换为可读文本，保留宿主返回的底层错误码。
 export function errorMessage(error) {
     const message = error && error.message ? String(error.message) : String(error);
     const hresult = error && error.details && error.details.hresult
@@ -12,8 +12,8 @@ export function errorMessage(error) {
 // 轮询超时使用独立错误码，调用方可以在需要降级时精确区分超时和业务错误。
 export class WaitTimeoutError extends Error {
     constructor(description, timeoutMs, lastError = "") {
-        const detail = lastError ? `; last error: ${lastError}` : "";
-        super(`Timed out waiting for ${description} after ${timeoutMs} ms${detail}`);
+        const detail = lastError ? `，上次错误为 ${lastError}` : "";
+        super(`等待${description}超时，已等待 ${timeoutMs} 毫秒${detail}`);
         this.name = "WaitTimeoutError";
         this.code = "WAIT_TIMEOUT";
     }
@@ -36,22 +36,22 @@ async function runCancellationCleanup(onCancel, state, error) {
     try {
         await onCancel(error);
     } catch (cleanupError) {
-        task.warning(`Cancellation cleanup failed: ${errorMessage(cleanupError)}`);
+        task.warning(`取消时清理失败，${errorMessage(cleanupError)}`);
     }
 }
 
 /*
- * CANoe Automation 没有可移植的事件订阅接口，状态只能通过同步 COM 属性观察。
  * Poller 将取消、超时、退避和错误策略集中到一个入口，业务代码只需提供读取函数。
  */
 export class Poller {
-    constructor({intervalMs = 250, debug = null} = {}) {
+    constructor({intervalMs = 250, debug = null, isFatal = () => false} = {}) {
+        this.isFatal = isFatal;
         this.intervalMs = duration(intervalMs, 250);
         this.debug = typeof debug === "function" ? debug : () => {};
     }
 
     async until(read, {
-        description = "condition",
+        description = "条件满足",
         timeoutMs = 0,
         intervalMs = this.intervalMs,
         isReady = (value) => Boolean(value),
@@ -62,7 +62,7 @@ export class Poller {
         ignoreCancellation = false
     } = {}) {
         if (typeof read !== "function") {
-            throw new TypeError("Poller.until requires a read function");
+            throw new TypeError("Poller.until 需要读取函数");
         }
         const timeout = duration(timeoutMs, 0, true);
         const interval = duration(intervalMs, this.intervalMs);
@@ -70,7 +70,7 @@ export class Poller {
         let previousProgress = typeof progress === "function" ? progress() : null;
         let lastError = "";
         const cancellationState = {handled: false};
-        this.debug(`waiting for ${description}`);
+        this.debug(`正在等待${description}`);
 
         while (true) {
             if (!ignoreCancellation) {
@@ -79,8 +79,8 @@ export class Poller {
                 }
                 try {
                     task.checkCancelled();
-                    // 插件在安全点控制 CANoe；暂停时间不占轮询预算。
-                    started += task.checkpoint();
+                    // 暂停时间不占轮询预算，调试宿主可能不返回时长。
+                    started += duration(task.checkpoint(), 0, true);
                 } catch (error) {
                     if (task.isCancelled()) {
                         await runCancellationCleanup(onCancel, cancellationState, error);
@@ -98,7 +98,7 @@ export class Poller {
                 if (!ignoreCancellation && task.isCancelled()) {
                     await runCancellationCleanup(onCancel, cancellationState, error);
                 }
-                if (error && error.canoeFatal === true) {
+                if (this.isFatal(error)) {
                     throw error;
                 }
                 lastError = errorMessage(error);
@@ -109,7 +109,7 @@ export class Poller {
             }
 
             if (readSucceeded && await isReady(value)) {
-                this.debug(`${description} is ready after ${Date.now() - started} ms`);
+                this.debug(`${description}，等待了 ${Date.now() - started} 毫秒`);
                 return value;
             }
             if (typeof onPoll === "function") {

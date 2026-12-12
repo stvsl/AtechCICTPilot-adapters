@@ -52,7 +52,7 @@ export async function verifyResult() {
             || testCaseSummary.total !== executionCases.length
             || testCaseSummary.passed + testCaseSummary.failed
                 !== testCaseSummary.total) {
-        throw new Error("Hello World workload did not complete successfully");
+        throw new Error("Hello World 测试任务未成功完成");
     }
     // 模拟报告来自插件包：执行阶段先确认它们可读，发布阶段再原样输出。
     requirePackagedReports();
@@ -76,10 +76,10 @@ export async function verifyResult() {
             || !persisted.projectSummary
             || !persisted.testCaseSummary
             || persisted.testCaseSummary.total !== executionCases.length) {
-        throw new Error("Hello World execution summary verification failed");
+        throw new Error("Hello World 执行摘要校验失败");
     }
 
-    task.info("Hello World result verified");
+    task.info("Hello World 结果校验通过");
     task.progress(90);
     await task.delay(100);
 }
@@ -95,7 +95,7 @@ export async function publishReport() {
                      report.file,
                      report.mediaType,
                      "");
-        task.info("Hello World test report published: " + report.file);
+        task.info("已发布 Hello World 测试报告 " + report.file);
     }
     task.progress(100);
     await task.delay(100);

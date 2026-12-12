@@ -1,11 +1,11 @@
-import { projectIndex } from "./project_index.js";
-import { executionNodes } from "../case_tree.js";
-export { parseCaseSelectionText } from "../case_tree.js";
+import { projectIndex } from "@sdk/canoe/project_index.js";
+import { executionNodes } from "@utils/cases.js";
+export { parseCaseSelectionText } from "@utils/cases.js";
 
 export function planSelectedCases(configurations, selection) {
     if (!selection.length) {
         return { plans: configurations.map(({configuration, path}) =>
-            ({configuration, path, testCaseNames: [], targets: []})), unmatched: new Set() };
+            ({configuration, path, testCaseNames: [], targets: []})) };
     }
     const index = projectIndex(configurations);
     const batches = new Map();
@@ -26,5 +26,5 @@ export function planSelectedCases(configurations, selection) {
         plan.nodes = executionNodes(roots.get(plan.rootId).children,
             new Set(plan.targets.map(item => item.caseId)), "batch_" + i + "_");
     });
-    return {plans, unmatched: new Set()};
+    return {plans};
 }

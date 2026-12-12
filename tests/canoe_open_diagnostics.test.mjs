@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {matchingEvents, openFaultDiagnostic} from "../canoe_test_adapter/scripts/canoe_test/open_diagnostics.js";
+import {matchingEvents, openFaultDiagnostic} from "../sdk/canoe/open_diagnostics.js";
 
 const fault = {code: "COM_ERROR", details: {member: "Open", hresult: "0x80010105"}};
 const guid = "00e546f2-f69e-4f72-bf33-15da77f3e4bc";

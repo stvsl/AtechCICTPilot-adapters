@@ -1,3 +1,4 @@
+import { resolveSync } from "./support/atech_hooks.mjs";
 /* 使用真实脚本的 HTML 转换入口，覆盖宿主返回 Win32 扩展路径时的命令参数。 */
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
@@ -37,7 +38,7 @@ registerHooks({
                 .includes(specifier)) {
             return { url: runtimeStub, shortCircuit: true };
         }
-        return nextResolve(specifier, context);
+        return resolveSync(specifier, context, nextResolve);
     },
     load(url, context, nextLoad) {
         const loaded = nextLoad(url, context);
@@ -48,13 +49,13 @@ registerHooks({
         return { ...loaded, source: loaded.source + `
             export { nativeFileUri };
             export function convertHtmlFixture(root, prefix, inputs) {
-                projectRootUri = root;
-                currentReportPrefix = prefix;
-                reportTypes = [REPORT_TYPE_HTML];
-                generatedReports = [];
-                reportErrors = [];
+                run.projectRootUri = root;
+                batch.currentReportPrefix = prefix;
+                run.reportTypes = [REPORT_TYPE_HTML];
+                batch.generatedReports = [];
+                batch.reportErrors = [];
                 convertXmlReportsToHtml(inputs);
-                return { reports: generatedReports.slice(), errors: reportErrors.slice() };
+                return { reports: batch.generatedReports.slice(), errors: batch.reportErrors.slice() };
             }
         ` };
     }
@@ -137,7 +138,7 @@ test("sabcmd 失败时保留诊断且不登记 HTML 报告", () => {
     const result = convertHtmlFixture(root, prefix, [xmlUri]);
     assert.deepEqual(result.reports, []);
     assert.equal(result.errors.length, 1);
-    assert.match(result.errors[0], /exit code 4.*cannot open stylesheet/);
+    assert.match(result.errors[0], /退出码 4.*cannot open stylesheet/);
     assert.deepEqual(fixture.warnings, result.errors);
 });
 
@@ -146,7 +147,7 @@ test("sabcmd 成功但没有产物时转换失败", () => {
     fixture.createOutput = false;
     const result = convertHtmlFixture(root, prefix, [xmlUri]);
     assert.deepEqual(result.reports, []);
-    assert.deepEqual(result.errors, ["CANoe sabcmd did not create the requested HTML report"]);
+    assert.deepEqual(result.errors, ["CANoe sabcmd 未生成所需的 HTML 报告"]);
 });
 
 test("HTML 源报告缺失时停止转换并记录失败", () => {
@@ -155,5 +156,5 @@ test("HTML 源报告缺失时停止转换并记录失败", () => {
     const result = convertHtmlFixture(root, prefix, [xmlUri]);
     assert.deepEqual(fixture.requests, []);
     assert.deepEqual(result.reports, []);
-    assert.match(result.errors[0], /CANoe HTML source report is missing/);
+    assert.match(result.errors[0], /找不到生成 CANoe HTML 报告所需的源文件/);
 });

@@ -8,12 +8,17 @@ const entryUrl = new URL("../canoe_test_adapter/scripts/canoe_test.js", import.m
 const taskStub = "data:text/javascript," + encodeURIComponent(`
     export function device() { return "19"; }
     export function setPauseHandlers() {}
-    export function info() {}
+    export const messages = [];
+    export function info(text) { messages.push(text); }
     export function isCancelled() { return false; }
     export function checkCancelled() {}
     export function checkpoint() { return 0; }
     export function delay() {}
     export function publish() {}
+    export function start() {}
+    export function finish() {}
+    export function progress() {}
+    export function resetTimeout() {}
 `);
 
 registerHooks({
@@ -34,18 +39,25 @@ registerHooks({
         // 只在测试装载时暴露内部配置入口，生产脚本保持原有导出契约。
         return { ...loaded, source: loaded.source + `
             export async function configureFixture(configuration, names, locations) {
+                run = createRunState();
+                batch = createBatchState();
                 canoe.configuration = configuration;
-                requestedTestCaseNames = names.slice();
-                activeProject = { Index: 1, TestCaseNames: names.slice() };
-                configurationPlans = [{ configId: "fixture", testCaseNames: names.slice(), targets: locations || names.map((name,i) => ({name,caseId:"id"+i})) }];
+                batch.activeProject = { Index: 1, TestCaseNames: names.slice() };
+                run.configurationPlans = [{ configId: "fixture", testCaseNames: names.slice(), targets: locations || names.map((name,i) => ({name,caseId:"id"+i})) }];
                 await configureProjectTests();
-                return selectedTestCases.map((item) => item.name);
+                return batch.selectedTestCases.map((item) => item.name);
+            }
+            export async function startFixture() {
+                canoe.ensureMeasurementStarted = () => { task.info("测量启动"); return false; };
+                await startMeasurement();
+                await execute();
             }
         ` };
     }
 });
 
-const { configureFixture } = await import(entryUrl);
+const { messages } = await import(taskStub);
+const { configureFixture, startFixture } = await import(entryUrl);
 
 class Collection {
     constructor(items) {
@@ -152,7 +164,7 @@ for (const mode of ["communication", "vtest"]) {
         const state = fixture(mode);
         state.sibling.refuseDisable = true;
         await assert.rejects(configureFixture(state.configuration, ["chosen"]),
-            /Unable to disable unselected CANoe test case: sibling/);
+            /无法取消勾选未选中的 CANoe 用例 sibling/);
     });
 
     test(`${mode} 重新选择其它用例不会累积上一次的勾选`, async () => {
@@ -179,7 +191,7 @@ for (const mode of ["communication", "vtest"]) {
         state.other.refuseDisable = true;
         state.other.children[0].refuseDisable = true;
         await assert.rejects(configureFixture(state.configuration, ["chosen"]),
-            /Unable to disable unselected CANoe test case: other-case/);
+            /无法取消勾选未选中的 CANoe 用例 other-case/);
     });
 
     test(`${mode} 未指定用例时保留工程已有启用项`, async () => {
@@ -244,4 +256,140 @@ test("按名称选择第二个 TestConfiguration，等待 Profile 生效再读�
     const target = {caseId:"c",testConfiguration:"tests",profile:"Comfort",unit:"module",name:"chosen"};
     assert.deepEqual(await configureFixture(state.configuration,["chosen"],[target]),["chosen"]);
     assert.ok(reads >= 3);
+});
+
+// 模拟 CANoe 19 数字枚举。统计脚本发起的请求，内部联动不算 COM 写入。
+function xmlFixture(sizes) {
+    const state = fixture("communication");
+    const reads = [], writes = [], illegal = [];
+    function element(name, children) {
+        return {
+            name, children, enabled: true, refuse: false,
+            get(key) {
+                reads.push([name, key]);
+                if (key === "Type") return children ? 2 : 1;
+                if (key === "Enabled") return this.enabled;
+                if (key === "Name") return children ? "" : name;
+                if (children && key === "Title") return this.name;
+                if (children && key === "SequenceEx") return new Collection(children);
+                if (!children && key === "Ident") return "";
+                illegal.push([name, key]);
+                throw new Error("无效属性 " + key);
+            },
+            set(key, value) {
+                writes.push([name, key, value]);
+                if (this.refuse) throw new Error("只读");
+                this.enabled = value;
+                for (const child of children || []) child.enabled = value;
+            }
+        };
+    }
+    const groups = sizes.map((size, i) => element("组" + i, Array.from({ length: size },
+        (_, j) => element("用例" + j))));
+    const { root, module, configuration } = state;
+    root.properties.Enabled = module.properties.Enabled = true;
+    module.properties.SequenceEx = new Collection(groups);
+    const target = { module: "module", name: "用例0", caseId: "id", groups: [{ name: "组0" }] };
+    const run = () => configureFixture(configuration, [target.name], [target]);
+    return { ...state, groups, reads, writes, illegal, target, run };
+}
+
+test("CANoe 19 大型 XML 工程单选只访问目标组，重复勾选零写入", async () => {
+    const sizes = [39,39,36,84,54,112,72,104,20,257,518,126,37,18,83,18,9,2,2,1,7,20,179,16,1];
+    assert.equal(sizes.reduce((a,b) => a + b), 1854);
+    const { run, root, module, groups, reads, writes, illegal } = xmlFixture(sizes);
+    messages.length = 0;
+    assert.deepEqual(await run(), ["用例0"]);
+    assert.match(messages[0], /正在选择用例.*计划 1 条/);
+    assert.match(messages.at(-1), /用例选择结束.*已确认 1 条.*耗时/);
+    assert.deepEqual(root.writes, []);
+    assert.deepEqual(module.writes, []);
+    assert.deepEqual(illegal, []);
+    assert.equal(writes.length, 24 + 38);
+    assert.deepEqual(reads.filter(([, key]) => key === "SequenceEx"),
+        [["组0", "SequenceEx"], ["组0", "SequenceEx"]]);
+    assert.equal(groups.flatMap(group => group.children).filter(item => item.enabled).length, 1);
+    writes.length = 0;
+    assert.deepEqual(await run(), ["用例0"]);
+    assert.equal(writes.length, 0);
+});
+
+test("无法整组禁用时逐项取消，叶子仍拒绝时不放行", async () => {
+    const { run, groups, illegal } = xmlFixture([2, 3]);
+    groups[1].refuse = true;
+    assert.deepEqual(await run(), ["用例0"]);
+    assert.ok(groups[1].children.every(child => !child.enabled));
+    groups[1].children[1].enabled = groups[1].children[1].refuse = true;
+    await assert.rejects(run(), /无法取消勾选.*用例1/);
+    assert.match(messages.at(-1), /用例选择结束.*选择未完成.*用例1/);
+    assert.deepEqual(illegal, []);
+});
+
+test("同名组匹配不唯一、集合中途读取失败、未知枚举均中止", async () => {
+    const state = xmlFixture([2, 3]);
+    state.groups[1].name = "组0";
+    await assert.rejects(state.run(), /唯一定位/);
+    const collection = state.module.properties.SequenceEx;
+    collection.item = i => {
+        if (i === 2) throw new Error("无法读取第二项");
+        return state.groups[0];
+    };
+    await assert.rejects(state.run(), /无法读取第二项/);
+    state.groups[0].get = () => 0;
+    state.module.properties.SequenceEx = new Collection([state.groups[0]]);
+    await assert.rejects(state.run(), /无法识别/);
+    assert.deepEqual(state.writes, []);
+});
+
+test("vTESTstudio 数字类型按 Caption 和 Elements 枚举，不探测 XML 属性", async () => {
+    const state = fixture("vtest");
+    const illegal = [];
+    for (const item of [state.group, state.nested, state.chosen, state.sibling, state.cousin]) {
+        item.properties.Type = item.children.length ? 3 : 5;
+        item.properties.Caption = item.properties.Name;
+        const get = item.get.bind(item);
+        item.get = key => {
+            if (!["Caption", "Type", "Enabled", "Id", "Elements"].includes(key)
+                    || (key === "Elements" && !item.children.length)) illegal.push(key);
+            return get(key);
+        };
+    }
+    assert.deepEqual(await configureFixture(state.configuration, ["chosen"]), ["chosen"]);
+    assert.deepEqual(illegal, []);
+});
+
+test("勾选复核成功后按序启动测量和模块，只读取所选用例的判定", async () => {
+    const state = xmlFixture([4, 2]);
+    const selected = state.groups[0].children[0];
+    const get = selected.get.bind(selected);
+    let started = false;
+    selected.get = key => {
+        if (key !== "Verdict") return get(key);
+        assert.equal(started, true);
+        return 1;
+    };
+    state.module.call = method => {
+        assert.equal(method, "Start");
+        started = true;
+        messages.push("模块启动");
+    };
+    messages.length = 0;
+    await state.run();
+    await startFixture();
+    const steps = messages.filter(text => !text.startsWith("[CANoe 调试]"));
+    assert.equal(steps.length, 5);
+    assert.match(steps[0], /^正在选择用例/);
+    assert.match(steps[1], /^用例选择结束/);
+    assert.deepEqual(steps.slice(2, 4), ["测量启动", "模块启动"]);
+    assert.match(steps[4], /^\[CANoe 用例结果\].*用例0.*通过/);
+    assert.deepEqual(state.illegal, []);
+});
+
+test("勾选中途 COM 断开保留错误码并停止写入", async () => {
+    const state = xmlFixture([3, 2]);
+    const failure = Object.assign(new Error("断开"), {details: {hresult: "0x80010108"}});
+    state.groups[0].children[1].set = () => { throw failure; };
+    await assert.rejects(state.run(), error => error === failure && error.canoeFatal);
+    assert.deepEqual(state.writes, []);
+    assert.match(messages.at(-1), /用例选择结束.*0x80010108/);
 });

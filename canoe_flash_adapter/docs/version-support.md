@@ -2,12 +2,12 @@
 
 本插件当前支持 **15、16、17、18、19、20**。版本由本插件
 [PackageInfo.json](../PackageInfo.json) 和
-[session.js](../scripts/canoe_flash/session.js) 独立维护。
+[session.js](../../sdk/canoe/session.js) 共同维护。
 
 ## 增加主版本
 
 1. 在 `PackageInfo.json` 的 `CANOE_VERSION.values` 中加入新主版本。
-2. 更新 `scripts/canoe_flash/session.js` 的 `SUPPORTED_CANOE_VERSIONS`。
+2. 更新 `@sdk/canoe/session.js` 的 `SUPPORTED_CANOE_VERSIONS`。
 3. 核对权限 `CANOE_EXECUTABLE` 和 `CANOE_COM_REGISTRAR` 的安装发现：产品名模板为
    `Vector CANoe {version}`，相对路径分别为 `Exec64/CANoe64.exe` 和
    `Exec64/RegisterComponents.exe`，发现失败后都使用 `CANOE_INSTALL_DIR`。

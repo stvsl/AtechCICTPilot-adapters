@@ -50,7 +50,7 @@ export function configureNativeReport({
     }
     if (testConfigurationReport === null
             || testConfigurationReport === undefined) {
-        throw new Error("CANoe TestConfiguration report is unavailable");
+        throw new Error("CANoe 测试配置的报告不可用");
     }
     try {
         testConfigurationReport.set("UseJointReport", true);
@@ -77,7 +77,7 @@ export async function waitForNativeReportOutputs({
         return [];
     }
     if (typeof waitForDiscovery !== "function") {
-        throw new TypeError("Native report discovery callback is required");
+        throw new TypeError("缺少查找原生报告的回调函数");
     }
 
     try {

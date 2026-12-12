@@ -1,11 +1,11 @@
+import { optionalRequirement } from "@utils/input.js";
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 
 import {
-    CanoeSession,
-    errorMessage,
-    isAutomationDisconnectFailure
-} from "./canoe_flash/session.js";
+    CanoeSession, canoeStartMode, collectionCount, collectionItems,
+    errorMessage, optionalProperty, release, throwIfAutomationDisconnected
+} from "@sdk/canoe/session.js";
 
 /*
  * CANoe Automation 模型保留在适配器中；宿主只提供通用 COM 桥，
@@ -35,7 +35,7 @@ let flashParameters = {};
 let flashStarted = false;
 
 function debug(message) {
-    task.info(`[CANoe debug] ${message}`);
+    task.info(`[CANoe 调试] ${message}`);
 }
 
 const canoe = new CanoeSession({
@@ -50,7 +50,7 @@ function requireSafeRelativePath(value, field) {
             || value.includes("\\") || value.startsWith("/")
             || value.includes(":")
             || value.split("/").some((part) => part === "" || part === "." || part === "..")) {
-        throw new Error(`${field} must be a safe relative path`);
+        throw new Error(`${field} 必须为安全的相对路径`);
     }
     return value;
 }
@@ -59,7 +59,7 @@ function baseName(uri) {
     const parts = String(uri).split("/");
     const name = parts[parts.length - 1];
     if (!name || name === "." || name === "..") {
-        throw new Error(`Unable to determine a file name from ${uri}`);
+        throw new Error(`无法从以下路径确定文件名 ${uri}`);
     }
     return name;
 }
@@ -68,51 +68,18 @@ function clamp(value, lower, upper) {
     return Math.max(lower, Math.min(upper, Number(value)));
 }
 
-function optionalRequirement(key) {
-    try {
-        return task.requirement(key);
-    } catch (_) {
-        return "";
-    }
-}
-
-function canoeStartMode() {
-    let value;
-    try {
-        value = task.device("NEW_CANOE_WHEN_START");
-    } catch (_) {
-        const attachExisting = Boolean(task.option("AttachExisting", false));
-        return {attachExisting};
-    }
-    if (value === undefined || value === null || String(value).trim() === "") {
-        const attachExisting = Boolean(task.option("AttachExisting", false));
-        return {attachExisting};
-    }
-    if (typeof value === "boolean") {
-        return {attachExisting: !value};
-    }
-    const normalized = String(value).trim().toLowerCase();
-    if (normalized === "true") {
-        return {attachExisting: false};
-    }
-    if (normalized === "false") {
-        return {attachExisting: true};
-    }
-    throw new Error("NEW_CANOE_WHEN_START must be true or false");
-}
-
 function readJson(uri, field) {
     if (!uri || !fs.exists(uri)) {
-        throw new Error(`${field} does not exist`);
+        throw new Error(`${field} 不存在`);
     }
     let value;
     try {
         value = JSON.parse(fs.readText(uri));
     } catch (error) {
-        throw new Error(`${field} is not valid JSON: ${error.message}`);
+        throw new Error(`${field} 的 JSON 格式无效，${error.message}`);
     }
     if (value === null || typeof value !== "object" || Array.isArray(value)) {
-        throw new Error(`${field} must contain a JSON object`);
+        throw new Error(`${field} 必须包含 JSON 对象`);
     }
     return value;
 }
@@ -147,7 +114,7 @@ function applySystemVariables(uri, values) {
     });
     if (changed > 0) {
         fs.writeText(uri, xml);
-        task.info(`Updated ${changed} CANoe system variable(s): ${uri}`);
+        task.info(`已更新 ${changed} 个 CANoe 系统变量，文件为 ${uri}`);
     }
 }
 
@@ -173,39 +140,6 @@ function normalizeName(value) {
     return String(value).trim().toLowerCase();
 }
 
-function collectionCount(collection) {
-    try {
-        const count = Number(collection.get("Count"));
-        return Number.isFinite(count) && count >= 0 ? Math.floor(count) : 0;
-    } catch (error) {
-        throwIfAutomationDisconnected(error);
-        return 0;
-    }
-}
-
-function collectionItem(collection, index) {
-    try {
-        return collection.item(index + 1);
-    } catch (error) {
-        throwIfAutomationDisconnected(error);
-        return collection.item(index);
-    }
-}
-
-function collectionItems(collection) {
-    const result = [];
-    const count = collectionCount(collection);
-    for (let index = 0; index < count; ++index) {
-        try {
-            result.push(collectionItem(collection, index));
-        } catch (error) {
-            throwIfAutomationDisconnected(error);
-            break;
-        }
-    }
-    return result;
-}
-
 function findNamed(collection, expectedName) {
     const wanted = normalizeName(expectedName);
     for (const item of collectionItems(collection)) {
@@ -219,15 +153,6 @@ function findNamed(collection, expectedName) {
         }
     }
     return null;
-}
-
-function optionalProperty(object, name) {
-    try {
-        return object.get(name);
-    } catch (error) {
-        throwIfAutomationDisconnected(error);
-        return undefined;
-    }
 }
 
 function stateIsTerminal(state) {
@@ -341,30 +266,6 @@ function extractReportedVersion(uri) {
     return "";
 }
 
-function release(object) {
-    if (object === null || object === undefined) {
-        return;
-    }
-    try {
-        object.release();
-    } catch (_) {
-        // 阶段结束后，宿主也会回收所有剩余句柄。
-    }
-}
-
-function throwIfAutomationDisconnected(error) {
-    if (!isAutomationDisconnectFailure(error)) {
-        return;
-    }
-    if (error && typeof error === "object") {
-        error.canoeFatal = true;
-        throw error;
-    }
-    const disconnected = new Error(`CANoe Automation disconnected: ${error}`);
-    disconnected.canoeFatal = true;
-    throw disconnected;
-}
-
 function hasFlashTestSetup() {
     const currentConfiguration = canoe.configuration;
     const setup = optionalProperty(currentConfiguration, "TestSetup");
@@ -376,11 +277,11 @@ function hasFlashTestSetup() {
 
 async function openConfiguration() {
     if (canoe.application === null) {
-        throw new Error("CANoe Automation is not connected");
+        throw new Error("尚未连接 CANoe 自动化服务");
     }
     await canoe.openConfiguration(configurationUri, {
         setupReady: hasFlashTestSetup,
-        setupDescription: "CANoe TestEnvironment to finish loading",
+        setupDescription: "CANoe 测试环境加载完成",
         configurationTimeoutMs: CANOE_CONFIGURATION_READY_TIMEOUT_MS,
         setupTimeoutMs: CANOE_TEST_SETUP_READY_TIMEOUT_MS,
         measurementStopTimeoutMs: CANOE_MEASUREMENT_STOP_TIMEOUT_MS
@@ -399,21 +300,21 @@ export async function prepare(projectPackage, softwarePackage) {
     fs.extractZip(projectPackage, projectRootUri);
     const descriptorUri = `${projectRootUri}/canoe-project.json`;
     if (!fs.exists(descriptorUri)) {
-        throw new Error("CANOE_PROJECT must contain canoe-project.json");
+        throw new Error("CANOE_PROJECT 必须包含 canoe-project.json");
     }
     projectDescriptor = readJson(descriptorUri, "canoe-project.json");
     if (Array.isArray(projectDescriptor)) {
-        throw new Error("canoe-project.json must contain an object");
+        throw new Error("canoe-project.json 必须包含一个对象");
     }
     if (String(projectDescriptor.ContractVersion) !== CONTRACT_VERSION) {
-        throw new Error(`Unsupported canoe-project.json contract: ${projectDescriptor.ContractVersion}`);
+        throw new Error(`不支持此 canoe-project.json 契约版本 ${projectDescriptor.ContractVersion}`);
     }
 
     const configurationPath = requireSafeRelativePath(
         descriptorPath("Configuration", ""), "Configuration");
     configurationUri = `${projectRootUri}/${configurationPath}`;
     if (!fs.exists(configurationUri)) {
-        throw new Error(`CANoe configuration is missing: ${configurationPath}`);
+        throw new Error(`缺少 CANoe 配置 ${configurationPath}`);
     }
     canoe.validateProjectVersion(configurationUri);
 
@@ -447,20 +348,20 @@ export async function prepare(projectPackage, softwarePackage) {
                             (entry) => entry.name.toLowerCase().endsWith(".vsysvar"));
         })();
     if (variableUri && !fs.exists(variableUri)) {
-        throw new Error(`CANoe system variable file is missing: ${variablePath}`);
+        throw new Error(`缺少 CANoe 系统变量文件 ${variablePath}`);
     }
     if (variableUri && !Object.prototype.hasOwnProperty.call(flashParameters, "fileName")) {
         flashParameters.fileName = firmwareName;
     }
     applySystemVariables(variableUri, flashParameters);
-    task.info(`CANoe project prepared: ${configurationUri}`);
+    task.info(`CANoe 工程已准备好，配置文件为 ${configurationUri}`);
     task.progress(5);
 }
 
 export async function launch() {
     const startMode = canoeStartMode();
     if (startMode.attachExisting) {
-        task.info("Attaching to an existing CANoe process");
+        task.info("正在连接已运行的 CANoe 进程");
         await canoe.launch({
             attachExisting: true
         });
@@ -472,7 +373,7 @@ export async function launch() {
         executable,
         clearTimeoutMs: CANOE_AUTOMATION_READY_TIMEOUT_MS,
     });
-    task.info(`CANoe ${canoe.version} process started from discovered installation (pid=${canoe.process.pid})`);
+    task.info(`已从检测到的安装目录启动 CANoe ${canoe.version} 进程 (PID=${canoe.process.pid})`);
 }
 
 export async function connect() {
@@ -481,8 +382,8 @@ export async function connect() {
         timeoutMs: CANOE_AUTOMATION_READY_TIMEOUT_MS
     });
     task.info(canoe.attached
-        ? "Attached to an existing CANoe instance"
-        : "Connected to CANoe Automation");
+        ? "已连接到运行中的 CANoe 实例"
+        : "已连接 CANoe 自动化服务");
 }
 
 export async function startMeasurement() {
@@ -501,19 +402,19 @@ export async function validateContract() {
     const environments = setup.get("TestEnvironments");
     const environment = collectionItems(environments)[0];
     if (environment === undefined) {
-        throw new Error("CANoe configuration does not contain a TestEnvironment");
+        throw new Error("CANoe 配置中没有测试环境");
     }
     const modules = environment.get("TestModules");
     const moduleName = descriptorPath("FlashModule", DEFAULT_FLASH_MODULE);
     flashModule = findNamed(modules, moduleName);
     if (flashModule === null) {
-        throw new Error(`CANoe TestModule not found: ${moduleName}`);
+        throw new Error(`找不到 CANoe 测试模块 ${moduleName}`);
     }
     flashModule.set("Enabled", true);
     flashStarted = false;
     flashReport = optionalProperty(flashModule, "Report");
     userFiles.call("Add", fs.nativePath(firmwareUri));
-    task.info(`CANoe ${moduleName} module loaded`);
+    task.info(`CANoe 模块 ${moduleName} 已加载`);
     task.progress(15);
 }
 
@@ -521,7 +422,7 @@ export async function flash() {
     const timeout = Number(projectDescriptor && projectDescriptor.FlashTimeoutMs)
         || DEFAULT_FLASH_TIMEOUT_MS;
     if (flashModule === null) {
-        throw new Error("FlashDownLoad module has not been loaded");
+        throw new Error("尚未加载 FlashDownLoad 模块");
     }
     flashModule.set("ExecuteRepeatedly", false);
     flashModule.call("Start");
@@ -537,7 +438,7 @@ export async function flash() {
     }, {
         timeoutMs: timeout,
         intervalMs: 500,
-        description: "FlashDownLoad to finish",
+        description: "FlashDownLoad 刷写完成",
         isReady: (value) => value === true,
         onCancel: stopFlashModule
     });
@@ -547,7 +448,7 @@ export async function flash() {
     const verdict = moduleVerdict();
     if (!reportedVersion || reportedVersion !== expected
             || (verdict && !verdictPassed(verdict))) {
-        throw new Error(`Flash verification failed: expected ${expected}, got ${reportedVersion || "<empty>"}`);
+        throw new Error(`刷写校验失败，预期版本为 ${expected}，实际版本为 ${reportedVersion || "<empty>"}`);
     }
     task.progress(96);
 }
@@ -564,10 +465,10 @@ export async function collectArtifacts() {
         }
     }
     for (const [index, path] of artifactPaths.entries()) {
-        const relativePath = requireSafeRelativePath(path, "Artifacts entry");
+        const relativePath = requireSafeRelativePath(path, "Artifacts 中的路径");
         const source = `${projectRootUri}/${relativePath}`;
         if (!fs.exists(source)) {
-            task.warning(`CANoe artifact is missing: ${relativePath}`);
+            task.warning(`缺少 CANoe 产物 ${relativePath}`);
             continue;
         }
         const destination = `artifact://canoe/${relativePath}`;
@@ -592,7 +493,7 @@ export async function cleanup() {
         try {
             stopFlashModule();
         } catch (error) {
-            task.warning(`Unable to stop FlashDownLoad: ${errorMessage(error)}`);
+            task.warning(`无法停止 FlashDownLoad，${errorMessage(error)}`);
         }
         await canoe.close({
             quit: canoe.ownsProcess || Boolean(task.option("QuitAttachedInstance", false))

@@ -6,7 +6,7 @@
     "PackageId": "dynamic_stage_test_plugin",
     "PackageNameCN": "动态阶段测试插件",
     "PackageNameEN": "Dynamic Stage Test Plugin",
-    "PackageVersion": "1.0.0",
+    "PackageVersion": "1.2.0",
     "DescriptionCN": "保留静态引导与收尾，由执行中的阶段逐个创建后继阶段，验证动态流程、失败收尾和报告",
     "DescriptionEN": "Tests stages creating their successors at runtime, with static bootstrap, verification, finalization, and reports",
     "Author": "DOTRUST",

@@ -17,7 +17,7 @@ import { resetExecutionState } from "./state.js";
 // 后续阶段先检查准备标记，避免在未初始化的工作区中继续运行。
 export function requirePreparedWorkspace() {
     if (!fs.exists(workspaceContextUri)) {
-        throw new Error("Hello World test workspace has not been prepared");
+        throw new Error("尚未准备好 Hello World 测试工作区");
     }
 }
 
@@ -33,7 +33,7 @@ export async function prepareWorkspace() {
         taskId: task.id(),
         status: "prepared"
     }, null, 2));
-    task.info(`Hello World test workspace prepared: ${workspaceDirectoryUri}`);
+    task.info(`已准备好 Hello World 测试工作区 ${workspaceDirectoryUri}`);
     task.progress(5);
     await task.delay(100);
 }
@@ -49,7 +49,7 @@ export async function cleanup() {
         executionRecorded: fs.exists(workspaceSummaryUri),
         status: "cleaned"
     }, null, 2));
-    task.info("Hello World test cleanup completed");
+    task.info("Hello World 测试清理完成");
     // 清理已开始后忽略取消，确保清理标记能够稳定落盘。
     await task.delay(100, true);
 }

@@ -1,4 +1,4 @@
-import { caseIndex } from "../case_tree.js";
+import { caseIndex } from "@utils/cases.js";
 
 export function planIndex(paths) {
     const index = caseIndex("vcarea-v2");

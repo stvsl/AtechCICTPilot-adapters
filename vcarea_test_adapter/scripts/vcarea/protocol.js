@@ -670,57 +670,12 @@ function hasProjectConfigurations(entries) {
  * 失败按间隔重试，超时后抛出最近一次失败原因。
  */
 export function waitForProjectConfigurations(timeoutMs, probeIntervalMs) {
-    const overallTimeoutMs = Number(timeoutMs);
-    if (!Number.isInteger(overallTimeoutMs) || overallTimeoutMs < 1) {
-        throw new Error("VCarEA 工程就绪超时必须是正整数");
-    }
-    const probeInterval = Math.max(1, Math.floor(Number(probeIntervalMs) || 0));
-    // 单次探测使用独立的短应答超时，保证未就绪时能按间隔持续探测。
-    const probeResponseTimeoutMs = Math.min(
-        responseTimeout(), Math.max(2000, probeInterval * 2));
-    const startedAt = Date.now();
-    const deadline = startedAt + overallTimeoutMs;
-    let configurations = [];
-    let lastError = null;
-    let lastReportAt = startedAt;
-    while (Date.now() < deadline) {
-        task.checkCancelled();
-        try {
-            const response = request(
-                TOPICS.configurationsRequest,
-                TOPICS.configurationsResponse,
-                undefined,
-                Math.min(
-                    probeResponseTimeoutMs,
-                    Math.max(1, deadline - Date.now())));
-            configurations = Array.isArray(response.Data)
-                ? response.Data : [];
-            if (hasProjectConfigurations(configurations)) {
-                return {
-                    Configurations: configurations,
-                    WaitedMs: Date.now() - startedAt,
-                };
-            }
-            lastError = new Error("配置列表中尚未出现测试配置或测试台配置");
-        } catch (error) {
-            lastError = error;
-        }
-        const now = Date.now();
-        if (now - lastReportAt >= PROBE_REPORT_INTERVAL_MS) {
-            lastReportAt = now;
-            task.info(
-                `VCarEA 工程仍在后台初始化（已等待 `
-                + `${Math.round((now - startedAt) / 1000)} 秒）：`
-                + (lastError === null ? "未知原因" : lastError.message));
-        }
-        if (Date.now() < deadline) {
-            task.delay(Math.min(
-                probeInterval, Math.max(1, deadline - Date.now())));
-        }
-    }
-    throw new Error(
-        `等待 VCarEA 工程配置就绪超时（${overallTimeoutMs} ms）：`
-        + (lastError === null ? "未执行配置探测" : lastError.message));
+    return waitForProjectList(timeoutMs, probeIntervalMs, {
+        title: "工程配置", key: "Configurations",
+        requestTopic: TOPICS.configurationsRequest, responseTopic: TOPICS.configurationsResponse,
+        select: entries => hasProjectConfigurations(entries) ? entries : [],
+        pending: "配置列表中尚未出现测试配置或测试台配置"
+    });
 }
 
 /** Plan 列表中出现至少一个有效计划即视为工程执行树就绪。 */
@@ -737,55 +692,48 @@ function projectPlans(entries) {
  * 该计划。因此执行集合只来自 Plans 接口，不在接口返回空列表时回退到磁盘。
  */
 export function waitForProjectPlans(timeoutMs, probeIntervalMs) {
-    const overallTimeoutMs = Number(timeoutMs);
-    if (!Number.isInteger(overallTimeoutMs) || overallTimeoutMs < 1) {
-        throw new Error("VCarEA Plan 就绪超时必须是正整数");
+    return waitForProjectList(timeoutMs, probeIntervalMs, {
+        title: "Plan 列表", key: "Plans",
+        requestTopic: TOPICS.plansRequest, responseTopic: TOPICS.plansResponse,
+        select: projectPlans, pending: "Plan 列表中尚未出现可执行的 .plan 文件"
+    });
+}
+
+// 只重试查询，不重复发送打开或执行计划的请求。
+function waitForProjectList(timeoutMs, probeIntervalMs, probe) {
+    const timeout = Number(timeoutMs);
+    if (!Number.isInteger(timeout) || timeout < 1) {
+        throw new Error("VCarEA " + probe.title + "就绪超时必须是正整数");
     }
-    const probeInterval = Math.max(1, Math.floor(Number(probeIntervalMs) || 0));
-    const probeResponseTimeoutMs = Math.min(
-        responseTimeout(), Math.max(2000, probeInterval * 2));
-    const startedAt = Date.now();
-    const deadline = startedAt + overallTimeoutMs;
-    let lastError = null;
-    let lastReportAt = startedAt;
-    while (Date.now() < deadline) {
+    const interval = Math.max(1, Math.floor(Number(probeIntervalMs) || 0));
+    const responseBudget = Math.min(responseTimeout(), Math.max(2000, interval * 2));
+    let started = Date.now();
+    let lastReport = started;
+    let reason = probe.pending;
+    while (Date.now() - started < timeout) {
         task.checkCancelled();
+        started += Number(task.checkpoint()) || 0;
+        const remaining = () => Math.max(0, timeout - (Date.now() - started));
+        if (!remaining()) break;
         try {
-            const response = request(
-                TOPICS.plansRequest,
-                TOPICS.plansResponse,
-                undefined,
-                Math.min(
-                    probeResponseTimeoutMs,
-                    Math.max(1, deadline - Date.now())));
-            const plans = projectPlans(Array.isArray(response.Data)
-                ? response.Data : []);
-            if (plans.length > 0) {
-                return {
-                    Plans: plans,
-                    WaitedMs: Date.now() - startedAt,
-                };
-            }
-            lastError = new Error("Plan 列表中尚未出现可执行的 .plan 文件");
+            const response = request(probe.requestTopic, probe.responseTopic, undefined,
+                Math.min(responseBudget, Math.max(1, remaining())));
+            const entries = probe.select(Array.isArray(response.Data) ? response.Data : []);
+            if (entries.length) return { [probe.key]: entries, WaitedMs: Date.now() - started };
+            reason = probe.pending;
         } catch (error) {
-            lastError = error;
+            task.checkCancelled();
+            reason = error.message;
         }
-        const now = Date.now();
-        if (now - lastReportAt >= PROBE_REPORT_INTERVAL_MS) {
-            lastReportAt = now;
-            task.info(
-                `VCarEA Plan 列表仍在初始化（已等待 `
-                + `${Math.round((now - startedAt) / 1000)} 秒）：`
-                + (lastError === null ? "未知原因" : lastError.message));
+        if (Date.now() - lastReport >= PROBE_REPORT_INTERVAL_MS) {
+            lastReport = Date.now();
+            task.info("VCarEA " + probe.title + "仍在初始化，已等待 "
+                + Math.round((lastReport - started) / 1000) + " 秒，" + reason);
         }
-        if (Date.now() < deadline) {
-            task.delay(Math.min(
-                probeInterval, Math.max(1, deadline - Date.now())));
-        }
+        const delay = Math.min(interval, remaining());
+        if (delay > 0) task.delay(delay);
     }
-    throw new Error(
-        `等待 VCarEA Plan 列表就绪超时（${overallTimeoutMs} ms）：`
-        + (lastError === null ? "未执行 Plan 探测" : lastError.message));
+    throw new Error("等待 VCarEA " + probe.title + "就绪超时（" + timeout + " ms）：" + reason);
 }
 
 /**

@@ -1,13 +1,13 @@
 # CANoe 测试插件版本支持维护
 
 当前版本集合由本插件[清单](../PackageInfo.json)的 `CANOE_VERSION` 枚举和
-[会话实现](../scripts/canoe_test/session.js)的 `SUPPORTED_CANOE_VERSIONS` 共同约束，
+[会话实现](../../sdk/canoe/session.js)的 `SUPPORTED_CANOE_VERSIONS` 共同约束，
 当前为 **15、16、17、18、19、20**。增加主版本时，例如 CANoe 21，按下列范围修改。
 
 ## 修改范围
 
 1. 在本插件 `PackageInfo.json` 的 `CANOE_VERSION.values` 中加入新版本，保持顺序。
-2. 更新 `scripts/canoe_test/session.js` 的版本白名单；只有清单改变会导致新版本在执行时被拒绝。
+2. 更新 `@sdk/canoe/session.js` 的版本白名单；只有清单改变会导致新版本在执行时被拒绝。
 3. 核对 CANoe、COM 注册工具、sabcmd、Test Report Viewer 的安装发现配置。常规主版本
    变化不需要修改宿主发现器；产品显示名称或相对安装路径改变时，应同步调整权限声明和
    发现策略。

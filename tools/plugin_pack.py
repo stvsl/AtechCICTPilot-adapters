@@ -622,6 +622,60 @@ def distributed(name: str) -> bool:
             and parts[-1] not in SOURCE_ONLY)
 
 
+def shared_imports(data: bytes) -> set[str]:
+    """按构建约定收集静态依赖，保持包内路径与源码导入完全一致。"""
+    if b"@utils/" not in data and b"@sdk/" not in data:
+        return set()
+    try:
+        source = data.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise contract(f"invalid UTF-8 shared import: {error}") from error
+    found = set()
+    # 独立打包器仅依赖 Python 标准库。按项目约定识别静态声明，跳过注释与字符串。
+    token = re.compile(
+        r"//[^\r\n]*|/\*[\s\S]*?\*/|"
+        r"""(?:\b(?:import|export)\s*(?:(?:[\w$]+\s*,?\s*)?(?:\{[^{};]*\}|\*\s*(?:as\s+[\w$]+)?)?\s*from\s*)?"""
+        r"""(?P<q>["'])(?P<name>@(?:utils|sdk)/[^"'\r\n]*)(?P=q))|"""
+        r"""(?P<s>["'\x60])(?:\\[\s\S]|(?!(?P=s))[^\\])*(?P=s)""")
+    for match in token.finditer(source):
+        name = match["name"]
+        if name is None:
+            continue
+        if (not is_safe_path(name)
+                or not re.fullmatch(r"@(?:utils|sdk/[a-z0-9_-]+)/[a-z0-9_-]+\.js", name)):
+            raise contract(f"invalid shared module: {name}")
+        found.add(name)
+    return found
+
+
+def bundle_shared(root: Path, files: dict[str, bytes]) -> None:
+    pending = set()
+    for name, data in files.items():
+        if distributed(name) and name.endswith((".js", ".mjs")):
+            pending.update(shared_imports(data))
+    total = sum(map(len, files.values()))
+    while pending:
+        name = pending.pop()
+        if name in files:
+            continue
+        relative = name.replace("@utils/", "utils/javascript/").removeprefix("@")
+        path = root.parent
+        for part in relative.split("/"):
+            path = path / part
+            if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+                raise contract(f"linked shared module: {name}")
+        if (not path.is_file() or path.resolve().as_posix() != path.as_posix()
+                or path.stat().st_size > 8 * 1024 * 1024):
+            raise contract(f"missing, unsafe or oversized shared module: {name}")
+        with path.open("rb") as stream:
+            data = stream.read(8 * 1024 * 1024 + 1)
+        total += len(data)
+        if len(data) > 8 * 1024 * 1024 or total > ARCHIVE_BYTES_LIMIT or len(files) >= 100_000:
+            raise contract(f"shared module exceeds package limits: {name}")
+        pending.update(shared_imports(data))
+        files[name] = data
+
+
 def snapshot(source: Path) -> dict[str, bytes]:
     """有界源码快照：拒绝符号链接、非普通文件与不安全路径。"""
     root = source.resolve()
@@ -629,6 +683,8 @@ def snapshot(source: Path) -> dict[str, bytes]:
         raise PackError("io", f"plugin source is not a directory: {root}")
     files: dict[str, bytes] = {}
     for path in sorted(root.rglob("*")):
+        if path.relative_to(root).parts[0].lower() in ("@utils", "@sdk"):
+            raise contract(f"reserved shared module path: {path}")
         if path.is_symlink():
             raise contract(f"plugin input must not be a symbolic link: {path}")
         if not path.is_file():
@@ -642,6 +698,7 @@ def snapshot(source: Path) -> dict[str, bytes]:
                 or parts[-1] in GENERATED_ONLY):
             continue
         files[relative] = path.read_bytes()
+    bundle_shared(root, files)
     return files
 
 
@@ -1002,6 +1059,8 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
             report.update({"dry_run": True, "archive_bytes": len(data),
                            "archive_sha256": checksum(data)})
             return report
+        if snapshot(source) != current["files"]:
+            raise contract("plugin sources changed during build")
         if if_needed and not current["changed"] and outputs_current(report, data):
             report["skipped"] = True
             return report
@@ -1023,10 +1082,11 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
                   "content_sha256": current["content_sha256"]}
         previous = current["previous"]
         # 账本每个插件只留一条：本轮次变化直接替换该条，不保留任何旧轮次。
-        if previous is None:
+        saved = ledger_record(ledger, package_id)
+        if saved is None:
             ledger["builds"].append(record)
         else:
-            ledger["builds"][ledger["builds"].index(previous)] = record
+            ledger["builds"][ledger["builds"].index(saved)] = record
             if current["changed"]:
                 operation = "modified"
             else:

@@ -7,6 +7,7 @@
  * 以异常结束；真正读取/解压失败才抛错。不访问 CLI/COM/网络，无顶层副作用。
  */
 import { planIndex } from "./vcarea/selection.js";
+import * as task from "@atech/task";
 import * as fs from "@atech/fs";
 
 const PROJECT_FIELD = "VCAR_EA_PROJECT";
@@ -49,6 +50,7 @@ export function provideCases(input) {
     } catch (error) {
         throw new Error(`${PROJECT_FIELD} 读取或解压失败：${error.message}`);
     }
+    task.scanProgress({current: 1, total: 2, title: "枚举计划文件"});
     const planPaths = [];
     for (const entry of fs.list(PROJECT_ROOT_URI, true)) {
         if (!entry || entry.type !== "file"
@@ -65,6 +67,7 @@ export function provideCases(input) {
     }
     // 内部系统全量接受：不再限制工程内 .plan 数量（用户口径）。
     // 稳定排序：按工程内相对路径字典序，选择树与后续执行选择器一致。
+    task.scanProgress({current: 2, total: 2, title: "构建计划目录树"});
     planPaths.sort();
     return planIndex(planPaths).tree;
 }

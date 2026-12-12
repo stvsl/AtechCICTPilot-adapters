@@ -1,16 +1,5 @@
-import { moduleCases, projectIndex } from "./project_index.js";
-/*
- * 沿用 Hello World 的 CANoe 工程解析规则。用例来自 .cfg/.tse 引用的
- * XML、CAPL 或编译模块，文件均从宿主解压后的归档内读取。
- *
- * 用例条数不设上限：真实诊断工程（6 个配置共享一批测试环境）单个包就有数千条
- * 唯一用例、数万个“配置×单元×用例”位置，任何按条数拒绝的做法都会让选择对话框
- * 直接失败。保留的上限只针对单个文件字节数与名称长度，它们约束的是单次解析的
- * 资源占用，不是工程的规模。
- *
- * 解析过程可选上报进度（见 notify）：离线提供器把每个配置、每个测试模块交给宿主，
- * 界面据此显示当前 cfg，宿主据此按 cfg 分别计算停滞超时。执行阶段不传回调。
- */
+import { moduleCases, projectIndex } from "@sdk/canoe/project_index.js";
+// 离线扫描和执行共用解析器。扫描调用方可以传入进度回调。
 import * as fs from "@atech/fs";
 
 import {
@@ -18,7 +7,7 @@ import {
     parseTestEnvironment,
     resolveProjectReference,
     referenceNameCandidates
-} from "./canoe_test_environment.js";
+} from "@sdk/canoe/canoe_test_environment.js";
 import {
     caplSourceCases,
     compiledModuleCases,
@@ -27,7 +16,7 @@ import {
     moduleSuffix,
     testNodeModuleReferences,
     testSetupReferences
-} from "./canoe_test_modules.js";
+} from "@sdk/canoe/canoe_test_modules.js";
 
 const MAX_CASE_NAME_LENGTH = 4096;
 const MAX_GROUP_NAME_LENGTH = 256;
@@ -45,11 +34,6 @@ const PARSED_MODULE_SUFFIXES = [".vxt", ".xml", ".can", ".cin", ".c", ".cbf", ".
  * 不能因此把其它配置的用例并进来。.tse 也记录，便于定位断链位置。
  */
 const MISSING_MODULE_SUFFIXES = PARSED_MODULE_SUFFIXES.concat([".tse"]);
-/* 测试模块文本单文件上限；超限按“枚举不完整”处理，不用单个模块阻断任务。 */
-/*
- * .cbf 编译产物按整文件扫描：宿主单次读取上限 64 MiB；这里取更小的值作为
- * 输入规模边界（限制单次解析的内存占用），超过即记为“枚举不完整”，不做部分解析。
- */
 
 function fail(message) {
     throw new Error(message);
@@ -57,23 +41,6 @@ function fail(message) {
 
 function text(value) {
     return value === undefined || value === null ? "" : String(value).trim();
-}
-
-/*
- * 解析进度上报：只在调用方提供了 report 时调用，异常一律吞掉。
- *
- * 进度是给界面和宿主看门狗用的旁路信息，任何解释器差异都不能让工程解析失败；
- * 报文字段由 offline_cases.js 组装成宿主认识的标记。
- */
-function notify(report, update) {
-    if (report === null || report === undefined) {
-        return;
-    }
-    try {
-        report(update);
-    } catch (error) {
-        // 进度上报失败不影响解析结果。
-    }
 }
 
 function baseName(path) {
@@ -339,7 +306,7 @@ function parseCfgCases(content, file) {
     return units;
 }
 
-function testEnvironmentUnits(configurationFile, content, files, cache) {
+function testEnvironmentUnits(configurationFile, content, files, cache, report) {
     const byPath = new Map(files.map((file) => [file.relative.toLowerCase(), file]));
     const resolve = (fromRelative, reference) => {
         // 引用可能是 latin-1 兜底解码下的 UTF-8 乱码，按候选名逐个尝试。
@@ -393,6 +360,7 @@ function testEnvironmentUnits(configurationFile, content, files, cache) {
             continue;
         }
         seen.add(key);
+        if (report) report(file.relative);
         const environment = cachedStructureText(cache, file);
         if (environment === null) {
             fail("无法读取测试环境 " + file.relative);
@@ -658,11 +626,7 @@ function configurationUnits(configurationFile, content, files, cache, report) {
         const suffix = moduleSuffix(file.relative);
         // 只对真正要解析的测试模块上报：配置里还会引用 DLL 等无关文件。
         if (PARSED_MODULE_SUFFIXES.includes(suffix)) {
-            notify(report, {
-                stage: "module",
-                configuration: configurationFile.relative,
-                module: file.relative
-            });
+            if (report) report(file.relative);
         }
         if (suffix === ".vxt" || suffix === ".xml") {
             const parsed = cachedEnvironment(cache, file, cachedModuleText(cache, file));
@@ -706,18 +670,14 @@ function configurationUnits(configurationFile, content, files, cache, report) {
         }
     }
     if (units.length === 0) {
-        // 没有可用的测试节点模块：退回测试环境链路（配置 → 测试设置 → .vxt，
-        // 以及工程内全部 .vxt）。该链路不是平台口径，枚举结果记为不完整。
-        const fallback = testEnvironmentUnits(configurationFile, content, files, cache);
+        // 只沿当前配置的测试设置引用链补充模块，枚举结果记为不完整。
+        const fallback = testEnvironmentUnits(configurationFile, content, files, cache, report);
         units.push(...fallback.units);
         complete = false;
         if (!sources.includes(fallback.source)) {
             sources.push(fallback.source);
         }
     }
-    // associated：本配置确实引用了这批用例（测试节点链或配置链）时为真；
-    // 只有“包内全部 .vxt”的兜底推断时为假，执行计划不能据此把选中用例归到本工程。
-    // 已无“包内全部 .vxt”兜底：本配置的用例只会来自它自己的引用链，始终 associated。
     return { units, sources, complete, missing, associated: true };
 }
 
@@ -733,18 +693,16 @@ export function readProjectCases(project, options) {
     const files = project.files;
     const cache = newParseCache();
     return project.configurations.map(({ configuration, file }, index) => {
-        // 逐个配置上报：界面据此显示“正在解析哪个 cfg”，宿主据此按 cfg 分别计时。
-        notify(report, {
-            stage: "configuration",
-            index: index + 1,
-            total: project.configurations.length,
-            configuration: file.relative
-        });
+        const notify = report && ((detail) => report({
+            current: index + 1, total: project.configurations.length,
+            title: file.relative, detail
+        }));
+        if (notify) notify("");
         const content = cachedStructureText(cache, file);
         const jsonUnits = parseCfgCases(content, file);
-        const { units, complete, missing, associated } = jsonUnits === null
-            ? configurationUnits(file, content, files, cache, report)
-            : { units: jsonUnits, complete: true, missing: [], associated: true };
+        const { units, complete, missing, associated, sources } = jsonUnits === null
+            ? configurationUnits(file, content, files, cache, notify)
+            : { units: jsonUnits, sources: ["cfg-json"], complete: true, missing: [], associated: true };
         units.push(...exportedUnits(file, files, cache));
         const cases = [];
         for (const unit of units) {
@@ -757,7 +715,7 @@ export function readProjectCases(project, options) {
                 cases.push({ ...location, name, unit: unitName });
             }
         }
-        return { configuration, path: file.relative, cases, complete, associated, missing };
+        return { configuration, path: file.relative, cases, complete, associated, missing, sources };
     });
 }
 

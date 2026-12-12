@@ -1,3 +1,6 @@
+import { CaseResults } from "@utils/results.js";
+import { progressInRange } from "@utils/progress.js";
+import { optionalRequirementText, requiredChoices } from "@utils/input.js";
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 
@@ -30,7 +33,7 @@ import {
 } from "./vcarea/protocol.js";
 import { downloadReport } from "./vcarea/report.js";
 import * as taskCase from "@atech/task/case";
-import { parseCaseSelectionText, executionNodes } from "./case_tree.js";
+import { parseCaseSelectionText, executionNodes } from "@utils/cases.js";
 import { planIndex } from "./vcarea/selection.js";
 
 // 导出名称与阶段切分保持和 CANoe 测试适配器一致：prepare、launch、
@@ -75,13 +78,14 @@ let testbenchConfigurationPath = "";
 let requestedPlans = [];
 let selectedPlans = [];
 let reportTypes = [];
+let caseResults = new CaseResults();
 let executionResults = [];
 let reportDownloads = [];
 let collectionErrors = [];
 let activeExecutionResult = null;
 let activeEventStart = 0;
 
-// EA 协议没有原地暂停；宿主仅在阶段边界和已结束的 Plan 之后调用检查点。
+// EA 协议没有原地暂停。仅在就绪查询、阶段边界和已结束的 Plan 之后设置检查点。
 task.setPauseHandlers(() => {}, () => {});
 /**
  * 工程文件清单与扩展名索引缓存。
@@ -127,29 +131,6 @@ function optionalDevice(key) {
     }
 }
 
-function optionalRequirement(key) {
-    try {
-        return task.requirement(key);
-    } catch (_) {
-        return "";
-    }
-}
-
-function optionalRequirementText(key) {
-    const value = optionalRequirement(key);
-    if (value === undefined || value === null || String(value).trim() === "") {
-        return "";
-    }
-    try {
-        if (fs.exists(value)) {
-            return fs.readText(value);
-        }
-    } catch (_) {
-        // 插件调试时允许直接传入字面量，正式任务输入仍由清单快照为文件。
-    }
-    return String(value);
-}
-
 function baseName(path) {
     const parts = String(path).replace(/\\/g, "/").split("/");
     return parts[parts.length - 1];
@@ -171,31 +152,9 @@ function isAbsoluteNativePath(value) {
         || /^[A-Za-z]:[\\/]/.test(path);
 }
 
-function uniqueStrings(values) {
-    const result = [];
-    for (const value of values) {
-        if (!result.includes(value)) {
-            result.push(value);
-        }
-    }
-    return result;
-}
-
 function parseReportTypes() {
-    const text = optionalRequirementText("VCAR_EA_REPORT_TYPE");
-    const selected = uniqueStrings(String(text).split(",")
-        .map((item) => item.trim().toLowerCase())
-        .filter((item) => item !== ""));
-    if (selected.length === 0) {
-        throw new Error("VCAR_EA_REPORT_TYPE 必须选择至少一种报告格式");
-    }
-    for (const type of selected) {
-        if (!SUPPORTED_REPORT_TYPES.includes(type)) {
-            throw new Error(
-                `不支持的 VCarEA 报告格式 [${type}]，可选值：`
-                + SUPPORTED_REPORT_TYPES.join("、"));
-        }
-    }
+    const selected = requiredChoices("VCAR_EA_REPORT_TYPE", SUPPORTED_REPORT_TYPES,
+        value => value.toLowerCase());
     const legacyFormats = selected.filter((type) => type !== "zip");
     if (legacyFormats.length > 0) {
         // 接口固定推送 ZIP（实测内含 html/pdf/xlsx），旧版格式将从 ZIP 中提取。
@@ -293,6 +252,7 @@ function resetExecutionState() {
     requestedPlans = [];
     selectedPlans = [];
     reportTypes = [];
+    caseResults = new CaseResults();
     executionResults = [];
     reportDownloads = [];
     collectionErrors = [];
@@ -880,7 +840,6 @@ export function execute() {
         task.checkpoint();
         task.checkCancelled();
         const selected = selectedPlans[index];
-        taskCase.start(selected.caseId, { configId: "vcarea" });
         activePlanPath = selected.NativePath;
         activeEventStart = reportEventCount();
         activeExecutionResult = {
@@ -903,6 +862,7 @@ export function execute() {
                 + `${selected.Path}（包含 ${activeExecutionResult.ContainedCases.length} 个 Case）`);
             // Plan/Execute 应答与执行结束事件共享单个 Plan 的执行超时预算。
             const planDeadline = Date.now() + executionTimeout();
+            caseResults.start("vcarea", selected.caseId);
             activePlanExecuting = true;
             const response = request(
                 TOPICS.planExecuteRequest,
@@ -919,10 +879,8 @@ export function execute() {
             activeExecutionResult.ReportEvents = snapshot.Events;
             activeExecutionResult.DroppedReportEventCount = snapshot.DroppedEventCount;
             activeExecutionResult.Status = evaluatePlanStatus(snapshot.Events);
-            taskCase.finish(selected.caseId, {
-                configId: "vcarea",
-                result: activeExecutionResult.Status === "completed" ? "none" : activeExecutionResult.Status
-            });
+            caseResults.finish("vcarea", selected.caseId, baseName(selected.Path),
+                activeExecutionResult.Status === "completed" ? "none" : activeExecutionResult.Status);
         } catch (error) {
             activeExecutionResult.Error = String(error.message || error);
             throw error;
@@ -930,7 +888,7 @@ export function execute() {
         closeActivePlan(cleanupTimeout());
         activeExecutionResult = null;
         task.resetTimeout();
-        task.progress(55 + Math.round((index + 1) / selectedPlans.length * 35));
+        task.progress(progressInRange(55, 90, index + 1, selectedPlans.length));
         task.checkpoint();
     }
 }
@@ -983,12 +941,7 @@ export function collectArtifacts() {
         }
     }
     publishExecutionSummary();
-    const cases = executionResults.filter(item => item.Status === "passed" || item.Status === "failed")
-        .map(item => ({caseId: item.CaseId, name: baseName(item.Plan), result: item.Status, durationMs: 0}));
-    if (cases.length) {
-        const passed = cases.filter(item => item.result === "passed").length;
-        task.reportResult({total: cases.length, passed, failed: cases.length - passed, cases});
-    }
+    if (caseResults.summary.total) task.reportResult(caseResults.summary);
     const failedPlans = executionResults
         .filter((result) => result.Status === "failed")
         .map((result) => result.Plan);

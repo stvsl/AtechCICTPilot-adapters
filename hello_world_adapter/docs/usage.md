@@ -177,7 +177,7 @@ source、configurationCount、configurations、项目用例总数、本次执行
 
 入口 scripts/hello_world.js 只组合并导出各阶段函数。工程解析在
 scripts/hello_world/project_cases.js；平台列表解析在
-scripts/hello_world/case_selection.js；执行在 workload.js；报告在 report.js；
+@utils/cases.js；执行在 workload.js；报告在 report.js；
 状态在 state.js。修改工程包契约时同步核对清单、本说明和
 scripts/offline_cases.js。
 

@@ -70,15 +70,15 @@
 
 1. 核验 `.cfg` 版本，并调用 `Application.Open` 打开配置；配置切换前停止旧工程的
    Measurement，释放旧 Configuration / Measurement COM 句柄。
-2. 按目标选择 TestEnvironment 和 TestModule，或选择 TestConfiguration。切换并确认变体，重新枚举，用组路径和 ident 等信息唯一定位用例。先启用模块或单元及父组，最后设置全部叶子用例，
-   再读回完整启用范围。存在未选用例或指定项未启用时配置失败；未指定用例时复用
-   工程内已有的启用项。
+2. 输出“正在选择用例”，定位测试环境及模块或测试配置，切换变体并核实。用完整 XML 分组路径排除无关组，无分组信息时遍历所有候选用例。只写入需要变化的状态，启用上级后重新检查下级。未选组不能整体禁用时逐项取消。重新枚举并核对实际勾选范围，确认禁用的分组不再展开。未指定选择时保留工程原有勾选。输出“用例选择结束”、批次、已确认数量和耗时。定位不唯一、读取中断或复核不一致时记录原因并中止该批次。
 3. 保存报告文件基线、设置所选原生报告格式并启动 Measurement。
-4. 串行运行配置中的测试，轮询用例 Verdict、记录结果和进度。
+4. 串行运行配置中的测试。通信模块按已启动用例的 Verdict 收齐结果，vTESTstudio 还需等待测试配置停止运行。
 5. 测试结束后等待 CANoe 报告写入完成，按需转换格式并立即发布当前工程报告。
 6. 停止测试和 Measurement，释放本工程 COM 句柄，但保留 CANoe 应用会话供下一个工程使用。
 
 ### 用例判定
+
+执行树发布时，所有选中用例均为待执行。模块或配置启动成功后，按 CANoe 勾选回读顺序标记一条用例为执行中，取得判定后先结束这一条，再推进到下一条。界面显示的是串行执行顺序推定的当前项。自动化接口未提供逐条开始信号，启用随机排序或并发时，当前项可能与 CANoe 窗口不同。测试中断时清除运行标记，保留已取得的判定，未取得判定的用例不计为通过或失败。
 
 `Verdict` 是 CANoe 枚举，宿主按整数交给脚本：`0` 表示 NotAvailable（该用例还没有
 判定），`1` 表示通过，其余为失败类判定。只有拿到非 `0` 的判定才算该用例执行完毕，
@@ -114,10 +114,10 @@ HTML 由目标 CANoe 安装中的 `Exec64/sabcmd.exe` 使用 `Report/onepage.xsl
 
 准备阶段按 CFG 向“测试详情”发布已选用例，初始状态为“待执行”。未指定用例时，
 打开 CFG 并确认实际启用项后发布列表。CANoe 拒绝启动测量时保留已有列表。
-每条用例取得 Verdict 后更新对应行，不同 CFG 或测试单元的同名用例各自保留判定。
+模块成功启动后只标记本模块的用例为运行中，按批次和本批已完成数量分配 10% 至 95% 的进度，正常汇总后到 100%。每条用例取得 Verdict 后更新对应行，不同 CFG 或测试单元的同名用例各自保留判定。
 
 收尾阶段（`collectArtifacts`）还会通过 `task.reportResult()` 把逐用例 Verdict 与
-通过 / 失败统计上报宿主：`caseId` 由“工程序号 / 测试单元 / 用例 ID”组成，`result`
+通过 / 失败统计上报宿主。显式选择时 `caseId` 沿用 V2 叶子 ID，未指定时采用批次内生成的 ID。`result`
 为 `passed` / `failed`，`message` 记录原始 Verdict。统计覆盖全部已执行用例，逐用例
 明细按实际结果全量上报（不再有 5000 条上限）。未执行任何用例时不上报，
 不会把“未执行”伪造成“全部通过”。
@@ -162,8 +162,8 @@ HTML 由目标 CANoe 安装中的 `Exec64/sabcmd.exe` 使用 `Report/onepage.xsl
 - [工作流](../StepConfig.groovy)
 - [插件清单](../PackageInfo.json)
 - [入口和逐工程执行](../scripts/canoe_test.js)
-- [工程规划和用例树校验](../scripts/canoe_test/project_plan.js)
-- [CANoe 会话和配置切换](../scripts/canoe_test/session.js)
+- [工程规划和用例树校验](../../sdk/canoe/project_plan.js)
+- [CANoe 会话和配置切换](../../sdk/canoe/session.js)
 - [报告自动化](../scripts/canoe_test/report_automation.js)
 - [报告文件跟踪](../scripts/canoe_test/report_files.js)
 - [用例判定映射](../scripts/canoe_test/verdicts.js)

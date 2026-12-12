@@ -24,9 +24,9 @@ const { setFixtureRoot } = await import("./support/atech_fs_stub.mjs");
 const hello = await import(
     "../hello_world_adapter/scripts/hello_world/project_cases.js");
 const canoePlan = await import(
-    "../canoe_test_adapter/scripts/canoe_test/project_plan.js");
+    "../sdk/canoe/project_plan.js");
 const canoe = await import(
-    "../canoe_test_adapter/scripts/canoe_test/project_cases.js");
+    "../sdk/canoe/project_cases.js");
 
 /*
  * 合成工程包：同时覆盖 JSON .cfg、配置 → 测试设置 → 测试环境链路、测试节点引用的
@@ -238,4 +238,19 @@ test("hello_world 按 ID 只执行所属配置的同名用例", (t) => {
     assert.throws(() => hello.buildExecutionCases(project, [
         { caseName: "C1", variant: "pkg/gone.cfg" }
     ]), /ID/);
+});
+
+test("嵌套清单保留完整配置路径，允许引用归档内的上级目录模块", t => {
+    const root = writeFixture({
+        "pkg/canoe.json": '[{"CanoeVersion":"19","Configuration":["one.cfg"]}]',
+        "pkg/one.cfg": 'VCaplTestNode 7 Begin_Of_Object\n  <VFileName V9 QL> 1 "../shared.vxt"\nEnd_Of_Object VCaplTestNode 7',
+        "shared.vxt": '<testmodule ident="M"><testcase ident="ONE"/></testmodule>'
+    });
+    cleanup(t, root);
+    const helloResult = parseWithHelloWorld();
+    const canoeResult = parseWithCanoe();
+    assert.deepEqual(helloResult.tree, canoeResult.tree);
+    assert.equal(canoeResult.plan.configurations[0].configuration, "one.cfg");
+    assert.equal(canoeResult.tree.nodes[0].name, "pkg/one.cfg");
+    assert.equal(canoeResult.configurations[0].cases[0].name, "ONE");
 });

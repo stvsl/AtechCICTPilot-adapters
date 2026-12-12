@@ -3,7 +3,7 @@ import * as cli from "@atech/cli";
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 
-import {Poller, errorMessage} from "./poller.js";
+import {Poller, errorMessage} from "@utils/wait.js";
 
 const CANOE_PROG_ID = "CANoe.Application";
 const CANOE_EXECUTABLE_ID = "CANOE_EXECUTABLE";
@@ -21,7 +21,7 @@ function normalizeCanoeVersion(value) {
     const version = String(value === undefined || value === null ? "" : value).trim();
     if (!SUPPORTED_CANOE_VERSIONS.includes(version)) {
         throw new Error(
-            `Unsupported CANoe version "${version}"; expected one of `
+            `不支持 CANoe 版本“${version}”，可选版本为 `
             + SUPPORTED_CANOE_VERSIONS.join(", "));
     }
     return version;
@@ -62,10 +62,7 @@ function optionalProperty(object, name) {
     try {
         return object.get(name);
     } catch (error) {
-        if (isAutomationDisconnectFailure(error)) {
-            error.canoeFatal = true;
-            throw error;
-        }
+        throwIfAutomationDisconnected(error);
         return undefined;
     }
 }
@@ -130,10 +127,6 @@ function isTransientActivationFailure(error) {
             .test(errorMessage(error));
 }
 
-function isTransientOpenFailure(error) {
-    return /COM invocation failed/i.test(errorMessage(error));
-}
-
 function normalizeNativePath(value) {
     let path = String(value === undefined || value === null ? "" : value).trim();
     if (path.length >= 2
@@ -165,7 +158,7 @@ function registeredCanoeExecutable(comApi, allowMissing) {
             return "";
         }
         const wrapped = contextualError(
-            "Unable to inspect the CANoe Automation COM registration", error);
+            "无法检查 CANoe 自动化服务的 COM 注册信息", error);
         wrapped.canoeFatal = true;
         throw wrapped;
     }
@@ -178,11 +171,11 @@ export function ensureCanoeComRegistration(executable, {
 } = {}) {
     const expectedExecutable = String(executable || "").trim();
     if (normalizeNativePath(expectedExecutable) === "") {
-        throw new Error("CANoe executable is required for COM registration");
+        throw new Error("注册 COM 需要指定 CANoe 可执行文件");
     }
     const before = registeredCanoeExecutable(comApi, true);
     if (normalizeNativePath(before) === normalizeNativePath(expectedExecutable)) {
-        task.info(`CANoe Automation COM registration already matches ${expectedExecutable}`);
+        task.info(`CANoe 自动化服务的 COM 注册信息已匹配 ${expectedExecutable}`);
         return {changed: false, before, after: before};
     }
 
@@ -191,12 +184,12 @@ export function ensureCanoeComRegistration(executable, {
         registrar = cliApi.resolveExecutable(CANOE_COM_REGISTRAR_ID);
     } catch (error) {
         const wrapped = contextualError(
-            "Unable to locate the configured CANoe COM registrar", error);
+            "找不到指定的 CANoe COM 注册程序", error);
         wrapped.canoeFatal = true;
         throw wrapped;
     }
-    task.info("Switching CANoe Automation COM registration to the configured "
-        + "version; approve the Windows administrator prompt");
+    task.info("正在将 CANoe 自动化服务的 COM 注册信息切换到指定版本，"
+        + "请在 Windows 管理员提示中确认");
     let result;
     try {
         result = cliApi.runElevated({
@@ -207,7 +200,7 @@ export function ensureCanoeComRegistration(executable, {
         });
     } catch (error) {
         const wrapped = contextualError(
-            "Unable to switch the CANoe Automation COM registration", error);
+            "无法切换 CANoe 自动化服务的 COM 注册信息", error);
         wrapped.canoeFatal = true;
         throw wrapped;
     }
@@ -215,7 +208,7 @@ export function ensureCanoeComRegistration(executable, {
         const output = processOutput(result);
         const suffix = output === "" ? "" : `: ${output}`;
         const error = new Error(
-            `CANoe COM registrar failed with exit code ${result && result.exitCode}${suffix}`);
+            `CANoe COM 注册失败，退出码为 ${result && result.exitCode}${suffix}`);
         error.code = CANOE_COM_REGISTRATION_FAILED_CODE;
         error.canoeFatal = true;
         throw error;
@@ -224,14 +217,14 @@ export function ensureCanoeComRegistration(executable, {
     const after = registeredCanoeExecutable(comApi, false);
     if (normalizeNativePath(after) !== normalizeNativePath(expectedExecutable)) {
         const error = new Error(
-            "CANoe Automation COM registration still points to the wrong executable "
-            + `after registration: expected="${expectedExecutable}", actual="${after || "unknown"}"`);
+            "CANoe 自动化服务注册后仍指向错误的程序，"
+            + `预期路径为“${expectedExecutable}”，实际路径为"${after || "unknown"}"`);
         error.code = CANOE_COM_REGISTRATION_FAILED_CODE;
         error.details = {expectedExecutable, registeredExecutable: after};
         error.canoeFatal = true;
         throw error;
     }
-    task.info(`CANoe Automation COM registration now points to ${after}`);
+    task.info(`CANoe 自动化服务现已注册到 ${after}`);
     return {changed: true, before, after};
 }
 
@@ -253,13 +246,15 @@ function versionText(version) {
 }
 
 export class CanoeSession {
-    constructor({version, intervalMs = 250, debug = null} = {}) {
+    constructor({version, intervalMs = 250, debug = null, diagnoseOpen = null} = {}) {
+        this.diagnoseOpen = diagnoseOpen;
         this.version = normalizeCanoeVersion(version);
-        this.waiter = new Poller({intervalMs, debug});
+        this.waiter = new Poller({intervalMs, debug, isFatal: error => error?.canoeFatal === true});
         this.debug = typeof debug === "function" ? debug : () => {};
         this.application = null;
         this.measurement = null;
         this.configuration = null;
+        this.configurationUri = "";
         this.process = null;
         this.ownsProcess = false;
         this.attached = false;
@@ -277,27 +272,28 @@ export class CanoeSession {
         const fail = (reason, message) => {
             // 版本不匹配提示仅展示双方版本，路径保留在结构化诊断信息中。
             const error = new Error(reason === "versionMismatch" ? message
-                : `${message} (configuration: ${configurationUri}; `
-                    + `project version: ${details.projectVersion}; CANOE_VERSION: ${this.version})`);
+                : `${message}（配置文件 ${configurationUri}，`
+                    + `工程版本 ${details.projectVersion}，CANOE_VERSION 为 ${this.version}）`);
             error.code = "INVALID_ARGUMENT";
             error.details = {...details, reason};
+            error.canoeFatal = true;
             throw error;
         };
         if (!configurationUri.toLowerCase().endsWith(".cfg")) {
-            fail("invalidConfiguration", "CANoe configuration must be a .cfg file");
+            fail("invalidConfiguration", "CANoe 配置必须为 .cfg 文件");
         }
         let header;
         try {
             header = configurationHeader(fs.readBytes(configurationUri, 4096));
         } catch (error) {
-            fail("unreadableHeader", `Unable to read CANoe configuration header: ${errorMessage(error)}`);
+            fail("unreadableHeader", `无法读取 CANoe 配置文件头，${errorMessage(error)}`);
         }
         const lines = header.split("\n");
         // 首个数字是配置格式号，第二个数字才是 CANoe 软件主版本。
         const signature = /^;CANoe Version[ \t]+\|[0-9]+\|([1-9][0-9]*)\|[0-9]+\|/
             .exec((lines[0] || "").trim());
         if (!signature || Number(signature[1]) > 0xffffffff) {
-            fail("unknownVersion", "Unable to identify CANoe software version in .cfg header");
+            fail("unknownVersion", "无法从 .cfg 文件头识别 CANoe 软件版本");
         }
         details.projectVersion = signature[1];
         const secondLine = (lines[1] || "").trim();
@@ -305,18 +301,18 @@ export class CanoeSession {
             const softwareVersion = /^Version:[ \t]*([1-9][0-9]*)\.[0-9]+(?:[. \t]|$)/
                 .exec(secondLine);
             if (!softwareVersion || softwareVersion[1] !== signature[1]) {
-                fail("conflictingVersions", "Conflicting CANoe version records in .cfg header");
+                fail("conflictingVersions", ".cfg 文件头中的 CANoe 版本记录冲突");
             }
         }
         // 能力配置指定实际运行版本，仅允许加载同版本或更低版本的工程。
         if (Number(details.projectVersion) > Number(this.version)) {
-            fail("versionMismatch", "CANoe version mismatch. "
-                + `Project version is ${details.projectVersion}, `
-                + `but CANoe version is ${this.version}.`);
+            fail("versionMismatch", "CANoe 版本不匹配，"
+                + `工程版本为 ${details.projectVersion}，`
+                + `当前 CANoe 版本为 ${this.version}。`);
         }
         task.info(Number(details.projectVersion) === Number(this.version)
-            ? `CANoe versions match: project and CANOE_VERSION are ${this.version} (${configurationUri})`
-            : `CANoe versions are compatible: project ${details.projectVersion}, CANOE_VERSION ${this.version} (${configurationUri})`);
+            ? `CANoe 版本一致，工程版本和 CANOE_VERSION 均为 ${this.version} (${configurationUri})`
+            : `CANoe 版本兼容，工程版本为 ${details.projectVersion}，CANOE_VERSION 为 ${this.version} (${configurationUri})`);
     }
 
     installedExecutable() {
@@ -332,9 +328,9 @@ export class CanoeSession {
         }
         try {
             existingApplication.call("Quit");
-            task.info("Closed existing CANoe instance before starting a new one");
+            task.info("已在启动新实例前关闭原有 CANoe 实例");
         } catch (error) {
-            throw contextualError("Unable to close existing CANoe instance", error);
+            throw contextualError("无法关闭原有 CANoe 实例", error);
         } finally {
             release(existingApplication);
         }
@@ -350,7 +346,7 @@ export class CanoeSession {
             }
         }, {
             timeoutMs,
-            description: "the existing CANoe Automation server to stop",
+            description: "原有 CANoe 自动化服务停止",
             isReady: (value) => value === true
         });
     }
@@ -369,13 +365,13 @@ export class CanoeSession {
         const executablePath = executable === undefined || executable === null
             ? "" : String(executable).trim();
         if (executablePath === "") {
-            throw new Error("CANoe executable is required when starting a new instance");
+            throw new Error("启动新实例需要指定 CANoe 可执行文件");
         }
         await this.clearExisting(clearTimeoutMs);
         ensureCanoeComRegistration(executablePath);
 
         try {
-            this.debug(`launch: starting configured CANoe executable: ${executablePath}`);
+            this.debug(`正在启动指定的 CANoe 程序 ${executablePath}`);
             this.process = cli.start({
                 executable: executablePath,
                 arguments: ["-embedding"]
@@ -384,7 +380,7 @@ export class CanoeSession {
             this.launchedAt = Date.now();
             this.ownsProcess = true;
         } catch (error) {
-            throw contextualError("Unable to start configured CANoe executable", error);
+            throw contextualError("无法启动指定的 CANoe 程序", error);
         }
     }
 
@@ -394,16 +390,16 @@ export class CanoeSession {
             result = cli.wait(this.process, 0);
         } catch (error) {
             const wrapped = contextualError(
-                "Unable to inspect the configured CANoe process after it stopped", error);
+                "CANoe 进程停止后无法读取进程信息", error);
             wrapped.canoeFatal = true;
             return wrapped;
         }
-        const state = result.crashed ? "crashed" : "exited";
+        const state = result.crashed ? "崩溃" : "退出";
         const output = processOutput(result);
         const suffix = output === "" ? "" : `: ${output}`;
         const error = new Error(
-            `Configured CANoe process ${state} unexpectedly with code ${result.exitCode} `
-            + `(pid=${this.process.pid}, executable=${this.executable})${suffix}`);
+            `CANoe 进程意外${state}，退出码为 ${result.exitCode} `
+            + `(PID=${this.process.pid}，程序路径为 ${this.executable})${suffix}`);
         error.canoeFatal = true;
         return error;
     }
@@ -411,7 +407,7 @@ export class CanoeSession {
     ensureLaunchedProcessRunning() {
         if (this.process === null) {
             const error = new Error(
-                "CANoe process was not started during the launch stage");
+                "启动阶段未启动 CANoe 进程");
             error.canoeFatal = true;
             throw error;
         }
@@ -434,7 +430,7 @@ export class CanoeSession {
             applicationVersion = versionText(version);
         } catch (error) {
             throw contextualError(
-                "Unable to identify the CANoe Automation version", error);
+                "无法识别 CANoe 自动化服务版本", error);
         } finally {
             release(version);
         }
@@ -447,7 +443,7 @@ export class CanoeSession {
                 applicationPath = application.get("Path");
             } catch (error) {
                 throw contextualError(
-                    "Unable to identify the started CANoe Automation executable", error);
+                    "无法识别已启动的 CANoe 自动化服务程序", error);
             }
 
             const expected = normalizeNativePath(this.executable);
@@ -459,10 +455,10 @@ export class CanoeSession {
             const actual = String(fullName || applicationPath || "").trim();
             if (!matches) {
                 const versionDetail = applicationVersion
-                    ? `, version=${applicationVersion}` : "";
+                    ? `，版本为 ${applicationVersion}` : "";
                 const error = new Error(
-                    `CANoe Automation instance mismatch: configured executable="${this.executable}", `
-                    + `connected executable="${actual || "unknown"}"${versionDetail}`);
+                    `CANoe 自动化服务实例不匹配，指定程序为 "${this.executable}", `
+                    + `实际连接的程序为 "${actual || "unknown"}"${versionDetail}`);
                 error.code = CANOE_INSTANCE_MISMATCH_CODE;
                 error.canoeFatal = true;
                 throw error;
@@ -472,21 +468,21 @@ export class CanoeSession {
         const actualMajorVersion = applicationVersion.split(".")[0];
         if (actualMajorVersion !== this.version) {
             const error = new Error(
-                `CANoe Automation version mismatch: configured version="${this.version}", `
-                + `connected version="${applicationVersion || "unknown"}"`);
+                `CANoe 自动化服务版本不匹配，指定版本为 "${this.version}", `
+                + `实际连接的版本为 "${applicationVersion || "unknown"}"`);
             error.code = CANOE_VERSION_MISMATCH_CODE;
             error.canoeFatal = true;
             throw error;
         }
 
         if (this.executable === "") {
-            this.debug(`connect: verified CANoe Automation version=${applicationVersion}`);
+            this.debug(`已确认 CANoe 自动化服务版本为 ${applicationVersion}`);
             return {fullName: "", path: "", version: applicationVersion};
         }
 
         const actual = String(fullName || applicationPath || "").trim();
-        this.debug(`connect: verified CANoe Automation executable=${actual}`
-            + (applicationVersion ? `, version=${applicationVersion}` : ""));
+        this.debug(`已确认 CANoe 自动化服务程序为 ${actual}`
+            + (applicationVersion ? `，版本为 ${applicationVersion}` : ""));
         return {
             fullName: String(fullName || ""),
             path: String(applicationPath || ""),
@@ -510,7 +506,7 @@ export class CanoeSession {
                 throw error;
             }
             if (error && error.code === CANOE_INSTANCE_MISMATCH_CODE) {
-                this.debug(`connect: rejected active CANoe instance: ${errorMessage(error)}`);
+                this.debug(`未使用当前运行的 CANoe 实例，${errorMessage(error)}`);
             }
             return false;
         }
@@ -527,7 +523,7 @@ export class CanoeSession {
             return Date.now() - this.launchedAt >= CANOE_CLASS_FACTORY_GRACE_MS;
         }, {
             timeoutMs,
-            description: "configured CANoe process to initialize its Automation server",
+            description: "CANoe 进程初始化自动化服务",
             isReady: (ready) => ready === true
         });
     }
@@ -552,7 +548,7 @@ export class CanoeSession {
             }
         }, {
             timeoutMs,
-            description: "configured CANoe Automation server to accept COM activation",
+            description: "指定的 CANoe 自动化服务接受 COM 激活",
             isReady: (value) => value === true,
             retryOnError: (error) => isTransientActivationFailure(error)
         });
@@ -573,7 +569,7 @@ export class CanoeSession {
             }
         }, {
             timeoutMs,
-            description: "CANoe Measurement Automation object to become available",
+            description: "CANoe 测量对象就绪",
             isReady: (value) => value === true
         });
     }
@@ -589,7 +585,7 @@ export class CanoeSession {
         if (this.attached) {
             await this.waiter.until(() => this.tryConnect(), {
                 timeoutMs,
-                description: "CANoe Automation server to become available",
+                description: "CANoe 自动化服务就绪",
                 isReady: (value) => value === true
             });
             return;
@@ -637,13 +633,15 @@ export class CanoeSession {
 
     refreshMeasurement() {
         if (this.application === null || this.application === undefined) {
-            throw new Error("CANoe Automation is not connected");
+            const error = new Error("尚未连接 CANoe 自动化服务");
+            error.canoeFatal = true;
+            throw error;
         }
         let candidate = null;
         try {
             candidate = this.application.get("Measurement");
             if (candidate === null || candidate === undefined) {
-                const error = new Error("CANoe Measurement is not available yet");
+                const error = new Error("CANoe 测量对象尚未就绪");
                 error.code = CANOE_NOT_READY_CODE;
                 throw error;
             }
@@ -691,7 +689,7 @@ export class CanoeSession {
     }
 
     async readMeasurementRunning(timeoutMs = DEFAULT_TIMEOUT_MS,
-        description = "CANoe Measurement Automation object to become available") {
+        description = "CANoe 测量对象就绪") {
         return this.waiter.until(() => {
             this.ensureOwnedProcessRunning();
             if (this.measurement === null || this.measurement === undefined) {
@@ -721,7 +719,7 @@ export class CanoeSession {
             }
             // 调用返回失败时先读取真实状态，避免重复触发已经生效的命令。
             const running = await this.readMeasurementRunning(
-                timeoutMs, "CANoe Measurement Automation object to recover");
+                timeoutMs, "CANoe 测量对象恢复");
             if (running === expectedRunning) {
                 return;
             }
@@ -747,16 +745,16 @@ export class CanoeSession {
 
     async stopMeasurementBeforeOpening(timeoutMs = DEFAULT_TIMEOUT_MS) {
         const running = await this.readMeasurementRunning(
-            timeoutMs, "CANoe Measurement Automation object to become available");
+            timeoutMs, "CANoe 测量对象就绪");
         if (!running) {
             this.measurementRunning = false;
             return;
         }
-        this.debug("openConfiguration: stopping existing measurement");
+        this.debug("正在停止原有测量");
         await this.callMeasurementCommand("Stop", false, timeoutMs);
         await this.waitForMeasurementState(
             false, timeoutMs,
-            "CANoe Measurement to stop before opening the configuration");
+            "打开配置前停止 CANoe 测量");
         this.measurementRunning = false;
     }
 
@@ -783,12 +781,12 @@ export class CanoeSession {
             return true;
         }
         if (Number(resultCode) === 2) {
-            task.warning(`CANoe opened the configuration with a warning${
+            task.warning(`CANoe 打开配置时出现警告${
                 openError ? `: ${openError}` : ""}`);
             return true;
         }
-        const detail = openError ? `: ${openError}` : ` with result ${resultCode}`;
-        const error = new Error(`CANoe configuration open failed${detail}`);
+        const detail = openError ? `: ${openError}` : `，返回码为 ${resultCode}`;
+        const error = new Error(`CANoe 打开配置失败${detail}`);
         error.canoeFatal = true;
         throw error;
     }
@@ -806,7 +804,7 @@ export class CanoeSession {
             return this.checkOpenResult();
         }, {
             timeoutMs,
-            description: "CANoe configuration to finish loading",
+            description: "CANoe 配置加载完成",
             isReady: (value) => value === true,
             retryOnError: (error) => this.recoverConfiguration(error)
         });
@@ -814,36 +812,62 @@ export class CanoeSession {
 
     async openConfiguration(configurationUri, {
         setupReady = null,
-        setupDescription = "CANoe project test setup to finish loading",
+        setupDescription = "CANoe 完成测试配置加载",
         configurationTimeoutMs = DEFAULT_TIMEOUT_MS,
         setupTimeoutMs = DEFAULT_TIMEOUT_MS,
         measurementStopTimeoutMs = DEFAULT_TIMEOUT_MS
     } = {}) {
         if (this.application === null || this.application === undefined) {
-            throw new Error("CANoe Automation is not connected");
+            const error = new Error("尚未连接 CANoe 自动化服务");
+            error.canoeFatal = true;
+            throw error;
         }
         this.ensureOwnedProcessRunning();
+        const requestedUri = String(configurationUri);
+        const currentUri = String(this.configurationUri || "");
+        if (this.configuration !== null && this.configuration !== undefined
+                && currentUri.toLowerCase() !== requestedUri.toLowerCase()) {
+            await this.closeConfiguration({timeoutMs: measurementStopTimeoutMs});
+        }
         if (this.configuration === null || this.configuration === undefined) {
-            await this.stopMeasurementBeforeOpening(measurementStopTimeoutMs);
-            release(this.measurement);
-            this.measurement = null;
             try {
-                this.debug(`openConfiguration: calling Application.Open (${configurationUri})`);
-                const result = this.application.call(
-                    "Open", fs.nativePath(configurationUri), true, false);
+                await this.stopMeasurementBeforeOpening(measurementStopTimeoutMs);
+                release(this.measurement);
+                this.measurement = null;
+                this.debug(`正在调用 Application.Open 打开工程 (${configurationUri})`);
+                const nativePath = fs.nativePath(configurationUri);
+                const startedAt = Date.now();
+                let result;
+                try {
+                    result = this.application.call("Open", nativePath, true, false);
+                } catch (error) {
+                    const failure = contextualError("CANoe 调用 Application.Open 失败", error);
+                    try {
+                        const message = this.diagnoseOpen && await this.diagnoseOpen(error, configurationUri, this.version,
+                            this.process && this.process.pid, startedAt, cli, task);
+                        if (message) task.warning(message);
+                    } finally {
+                        // 诊断不可用或记录被取消时仍交回原始 COM 回执。
+                        throw failure;
+                    }
+                }
                 this.checkOpenResult(result);
+                this.configurationUri = requestedUri;
             } catch (error) {
-                if (isTransientOpenFailure(error)) {
-                    const disconnected = contextualError(
-                        "CANoe Application became unavailable after initialization",
-                        error);
-                    disconnected.canoeFatal = true;
-                    throw disconnected;
+                if (error && typeof error === "object") {
+                    error.canoeFatal = true;
                 }
                 throw error;
             }
         }
-        await this.waitForConfiguration(configurationTimeoutMs);
+        try {
+            await this.waitForConfiguration(configurationTimeoutMs);
+        } catch (error) {
+            if (error && typeof error === "object") {
+                error.canoeFatal = true;
+            }
+            throw error;
+        }
         if (typeof setupReady === "function") {
             await this.waiter.until(() => {
                 this.ensureOwnedProcessRunning();
@@ -858,16 +882,37 @@ export class CanoeSession {
         return this.configuration;
     }
 
+    async closeConfiguration({timeoutMs = DEFAULT_TIMEOUT_MS} = {}) {
+        let closeError = null;
+        try {
+            if (this.application !== null && this.application !== undefined) {
+                await this.stopMeasurementBeforeOpening(timeoutMs);
+            }
+        } catch (error) {
+            closeError = error;
+        } finally {
+            release(this.configuration);
+            release(this.measurement);
+            this.configuration = null;
+            this.measurement = null;
+            this.configurationUri = "";
+            this.measurementRunning = false;
+        }
+        if (closeError !== null) {
+            throw closeError;
+        }
+    }
+
     async ensureMeasurementStarted({readyTimeoutMs = DEFAULT_TIMEOUT_MS,
         startTimeoutMs = DEFAULT_TIMEOUT_MS} = {}) {
         const running = await this.readMeasurementRunning(
             readyTimeoutMs,
-            "CANoe Measurement Automation object to become available");
+            "CANoe 测量对象就绪");
         if (!running) {
             await this.callMeasurementCommand("Start", true, readyTimeoutMs);
         }
         await this.waitForMeasurementState(
-            true, startTimeoutMs, "CANoe Measurement to start");
+            true, startTimeoutMs, "CANoe 测量启动");
         this.measurementRunning = true;
         return running;
     }
@@ -880,14 +925,14 @@ export class CanoeSession {
                     this.measurement.call("Stop");
                 }
             } catch (error) {
-                task.warning(`Unable to stop CANoe Measurement: ${errorMessage(error)}`);
+                task.warning(`无法停止 CANoe 测量，${errorMessage(error)}`);
             }
             try {
                 if (this.application !== null && quit) {
                     this.application.call("Quit");
                 }
             } catch (error) {
-                task.warning(`Unable to quit CANoe: ${errorMessage(error)}`);
+                task.warning(`无法退出 CANoe，${errorMessage(error)}`);
             }
             this.releaseProcess();
         } finally {
@@ -897,6 +942,7 @@ export class CanoeSession {
             this.attached = false;
             this.measurementRunning = false;
             this.executable = "";
+            this.configurationUri = "";
             this.launchedAt = 0;
         }
     }
@@ -910,12 +956,12 @@ export class CanoeSession {
                 cli.terminate(this.process, 3000);
             }
         } catch (error) {
-            task.warning(`Unable to terminate CANoe process: ${errorMessage(error)}`);
+            task.warning(`无法终止 CANoe 进程，${errorMessage(error)}`);
         }
         try {
             cli.release(this.process);
         } catch (error) {
-            task.warning(`Unable to release CANoe process: ${errorMessage(error)}`);
+            task.warning(`无法释放 CANoe 进程，${errorMessage(error)}`);
         }
         this.process = null;
     }
@@ -927,10 +973,90 @@ export class CanoeSession {
         this.configuration = null;
         this.measurement = null;
         this.application = null;
+        this.configurationUri = "";
     }
 }
 
+function canoeStartMode() {
+    let value;
+    try {
+        value = task.device("NEW_CANOE_WHEN_START");
+    } catch (_) {
+        const attachExisting = Boolean(task.option("AttachExisting", false));
+        return {attachExisting};
+    }
+    if (value === undefined || value === null || String(value).trim() === "") {
+        const attachExisting = Boolean(task.option("AttachExisting", false));
+        return {attachExisting};
+    }
+    if (typeof value === "boolean") {
+        return {attachExisting: !value};
+    }
+    const normalized = String(value).trim().toLowerCase();
+    if (normalized === "true") {
+        return {attachExisting: false};
+    }
+    if (normalized === "false") {
+        return {attachExisting: true};
+    }
+    throw new Error("NEW_CANOE_WHEN_START 必须为 true 或 false");
+}
+
+function collectionCount(collection) {
+    try {
+        const count = Number(collection.get("Count"));
+        return Number.isFinite(count) && count >= 0 ? Math.floor(count) : 0;
+    } catch (error) {
+        throwIfAutomationDisconnected(error);
+        return 0;
+    }
+}
+
+function collectionItem(collection, index) {
+    try {
+        return collection.item(index + 1);
+    } catch (error) {
+        throwIfAutomationDisconnected(error);
+        return collection.item(index);
+    }
+}
+
+function collectionItems(collection) {
+    if (Array.isArray(collection)) {
+        return collection.slice();
+    }
+    const items = [];
+    const count = collectionCount(collection);
+    for (let index = 0; index < count; ++index) {
+        try {
+            items.push(collectionItem(collection, index));
+        } catch (error) {
+            throwIfAutomationDisconnected(error);
+            break;
+        }
+    }
+    return items;
+}
+
+function throwIfAutomationDisconnected(error) {
+    if (!isAutomationDisconnectFailure(error)) {
+        return;
+    }
+    if (error && typeof error === "object") {
+        error.canoeFatal = true;
+        throw error;
+    }
+    const disconnected = new Error(`CANoe 自动化服务已断开，${error}`);
+    disconnected.canoeFatal = true;
+    throw disconnected;
+}
+
 export {
+    canoeStartMode,
+    collectionCount,
+    collectionItems,
+    propertyOr,
+    throwIfAutomationDisconnected,
     errorMessage,
     isAutomationDisconnectFailure,
     isTransientComFailure,
