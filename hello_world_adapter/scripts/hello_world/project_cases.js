@@ -4,28 +4,14 @@ import * as fs from "@atech/fs";
 import { readProjectCases } from "../sdk/canoe/project_cases.js";
 import { loadProjectPlan } from "../sdk/canoe/project_plan.js";
 
-const MAX_CASE_NAME_LENGTH = 4096;
-const MAX_GROUP_NAME_LENGTH = 256;
-
 function fail(message) {
     throw new Error(message);
 }
 
-function limitProject(configurations) {
-    // 工程统计按叶子计数，同名用例独立保留。
-    const names = [];
-    for (const configuration of configurations) {
-        for (const item of configuration.cases) {
-            if (item.unit.length > MAX_GROUP_NAME_LENGTH) {
-                fail("测试单元名过长: " + item.unit);
-            }
-            if (item.name.length > MAX_CASE_NAME_LENGTH) {
-                fail("用例名过长: " + item.name);
-            }
-            names.push(item.name);
-        }
-    }
-    return names;
+function caseNames(configurations) {
+    // 工程统计按叶子计数，同名用例独立保留；名称长度由共享解析器统一校验。
+    return configurations.flatMap(configuration =>
+        configuration.cases.map(item => item.name));
 }
 
 /*
@@ -46,10 +32,10 @@ export function loadProjectCases(projectUri, options) {
     const plan = loadProjectPlan(extractionRoot, settings.versionHint);
     const configurations = readProjectCases(plan, settings);
     const source = Array.from(new Set(configurations.flatMap(cfg => cfg.sources))).join("+");
-    const caseNames = limitProject(configurations);
+    const names = caseNames(configurations);
     return {
         configurations,
-        caseNames,
+        caseNames: names,
         version: plan.version,
         source,
         complete: configurations.every(cfg => cfg.complete),

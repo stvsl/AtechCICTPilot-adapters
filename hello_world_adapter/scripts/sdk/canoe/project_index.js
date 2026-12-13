@@ -1,5 +1,5 @@
-import { caseIndex } from "@atech/utils/cases.js";
 import * as task from "@atech/task";
+import { caseIndex } from "@atech/utils/cases.js";
 
 // 本地索引包含执行定位信息。跨平台传输时只暴露纯目录树。
 export function projectIndex(configurations) {

@@ -272,3 +272,41 @@ test("嵌套清单保留完整配置路径，允许引用归档内的上级目�
     assert.equal(canoeResult.tree.nodes[0].name, "pkg/one.cfg");
     assert.equal(canoeResult.configurations[0].cases[0].name, "ONE");
 });
+
+test("hello 与 canoe 按同一 CANOE_VERSION 选择兼容配置组", (t) => {
+    const cfg = (module) => `VCaplTestNode 7 Begin_Of_Object
+  <VFileName V9 QL> 1 "${module}"
+End_Of_Object VCaplTestNode 7`;
+    const root = writeFixture({
+        "pkg/canoe.json": JSON.stringify([
+            {CanoeVersion: "18", Configuration: ["a.cfg"]},
+            {CanoeVersion: "19", Configuration: ["b.cfg"]}
+        ]),
+        "pkg/a.cfg": cfg("a.vxt"),
+        "pkg/b.cfg": cfg("b.vxt"),
+        "pkg/a.vxt": '<testmodule ident="A"><testcase ident="A_1"/></testmodule>',
+        "pkg/b.vxt": '<testmodule ident="B"><testcase ident="B_1"/></testmodule>'
+    });
+    cleanup(t, root);
+    for (const version of ["18", "19"]) {
+        const helloProject = hello.loadProjectCases("temp://root", {
+            extractionRoot: "temp://hello-version-" + version,
+            versionHint: version
+        });
+        const plan = canoePlan.loadProjectPlan("temp://root", version);
+        const canoeConfigurations = canoe.readProjectCases(plan);
+        assert.deepEqual(
+            canoe.projectCaseTree(canoeConfigurations),
+            hello.projectCaseTree(helloProject),
+            "版本 " + version + " 的树必须一致"
+        );
+        assert.deepEqual(
+            canoeConfigurations.map((entry) => ({
+                path: entry.path, cases: entry.cases, complete: entry.complete
+            })),
+            helloProject.configurations.map((entry) => ({
+                path: entry.path, cases: entry.cases, complete: entry.complete
+            }))
+        );
+    }
+});

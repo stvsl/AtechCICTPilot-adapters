@@ -94,9 +94,10 @@ export async function validateInput(testCaseDurationUri) {
     if (projectUri === "") {
         throw new Error("必须提供 CANOE_PROJECT");
     }
-    // 本插件不声明设备属性，也不查询设备绑定：canoe.json 版本组取最高组。
+    // 与 canoe_test_adapter 一致：按设备 CANOE_VERSION 选择兼容配置组。
     const project = loadProjectCases(projectUri, {
-        extractionRoot: projectExtractionUriPrefix + "-" + Date.now()
+        extractionRoot: projectExtractionUriPrefix + "-" + Date.now(),
+        versionHint: task.device("CANOE_VERSION")
     });
     const selection = task.input("TEST_CASE_PATHS") ?? null;
     const execution = buildExecutionCases(project, selection);
