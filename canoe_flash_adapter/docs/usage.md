@@ -82,7 +82,7 @@ GUI 与 TUI 使用同一组清单属性。实例选择的节点选项与默认�
 ## 维护与验证
 
 入口：[canoe_flash.js](../scripts/canoe_flash.js)、
-[会话实现](../../sdk/canoe/session.js)、[工作流](../StepConfig.groovy)。
+[会话实现](../scripts/sdk/canoe/session.js)、[工作流](../StepConfig.groovy)。
 版本扩展见[本插件版本指南](version-support.md)。
 
 ```sh

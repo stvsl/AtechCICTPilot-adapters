@@ -1,3 +1,4 @@
+import {deadline} from "@atech/utils/time.js";
 import * as cli from "@atech/cli";
 import {openLibrary} from "./connector_sdk/index.js";
 import * as fs from "@atech/fs";
@@ -209,10 +210,9 @@ export function ensureVcareaProcessRunning() {
 }
 
 function waitForConnectionService(key) {
-    const startedAt = Date.now();
-    const deadline = startedAt + READINESS_TIMEOUT_MS;
+    const budget = deadline(READINESS_TIMEOUT_MS, task.monotonicMs);
     let attempts = 0;
-    while (Date.now() < deadline) {
+    while (budget.remainingMs() > 0) {
         task.checkCancelled();
         ensureVcareaProcessRunning();
         attempts += 1;
@@ -221,14 +221,13 @@ function waitForConnectionService(key) {
             return;
         }
         if (attempts % READINESS_REPORT_ATTEMPTS === 0
-                && Date.now() < deadline) {
-            const waitedSeconds = Math.round((Date.now() - startedAt) / 1000);
+                && budget.remainingMs() > 0) {
+            const waitedSeconds = Math.round(budget.elapsedMs() / 1000);
             task.info(
                 `已等待连接服务 [${key}] ${waitedSeconds} 秒`
                 + `（上限 ${READINESS_TIMEOUT_MS / 1000} 秒）`);
         }
-        task.delay(Math.min(
-            READINESS_POLL_MS, Math.max(1, deadline - Date.now())));
+        budget.sleep(READINESS_POLL_MS);
     }
     throw new Error(
         `等待 VCarEA 宿主连接服务 [${key}] 超时（${READINESS_TIMEOUT_MS} ms）：`

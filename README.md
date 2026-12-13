@@ -15,27 +15,20 @@ JavaScript / Python 脚本、随包依赖与插件文档。主程序把本仓库
 
 插件的操作、等待、结果和错误说明使用中文。保留厂商原始消息、错误码、路径、判定值和协议标识，便于与原始日志核对。
 
-## 共享模块与随包 SDK
+## 插件私有 SDK
+
+每个插件的源码目录就是构建边界。厂商 SDK、插件私有辅助代码和第三方库由该
+插件随源码维护并打进归档。客户端提供的通用工具随语言运行时交付，不打进插件。
+单独复制一个插件目录即可构建，各插件可以独立维护自己的厂商 SDK。
 
 ```js
-import {optionalRequirementText} from "@utils/input.js";
-import {parseCaseSelectionText} from "@utils/cases.js";
-import {loadProjectPlan} from "@sdk/canoe/project_plan.js";
+import * as task from "@atech/task";
+import {deadline} from "@atech/utils/time.js";
+import {loadProjectPlan} from "./sdk/canoe/project_plan.js";
 ```
 
-| 源码位置 | 适用范围 |
-| --- | --- |
-| `utils/javascript/input.js` | 可选绑定、只读 URI 和多选值校验 |
-| `utils/javascript/cases.js` | V2 目录、叶子 ID、选择解析、执行树裁剪 |
-| `utils/javascript/results.js` | 按配置及用例 ID 管理开始和完成事件，汇总明确判定 |
-| `utils/javascript/progress.js` | 进度区间和批次比例 |
-| `utils/javascript/wait.js` | 取消、暂停、超时和显式重试策略 |
-| `sdk/canoe/` | 工程规划、配置解析、Automation 会话和故障诊断 |
-| 插件自身目录 | 私有 SDK、DLL、脚本、资源，继续按清单授权 |
-
-直接从插件源码目录构建即可。静态导入和转导出使用上述字面量，工具名、厂商名、模块名限小写英文字母、数字、下划线与短横线，后缀为 `.js`。共享模块之间同样写完整别名。不要用动态拼接、路径转义或跨目录相对引用。开发时插件和共享目录为同级，`@utils` 和 `@sdk` 保留给打包器。独立 Python 工具按这些书写约定识别依赖，Rust 编译器使用 JavaScript 语法树。
-
-打包器递归加入已引用文件，未引用的共享代码不进入包。已发布插件只使用归档内的版本。修改共享代码后，重新构建引用它的插件。复制单个插件源码到新环境开发时需同时提供它所依赖的共享目录。安装、离线扫描和执行只需要完整发布包。新包要求客户端提供 `task.optionalRequirement` 和 `task.scanProgress`。
+Python 使用 `from atech.utils.time import deadline` 导入对应工具。`@atech/utils` 和 `atech.utils` 由客户端保留，插件不能覆盖。所有插件统一声明 `Runtime.ApiVersion: "1.0"`，宿主接口和通用工具随客户端实现提供。
+厂商探测、重试策略、工程格式和结果解释由各自插件实现。
 
 ## 插件目录
 
@@ -112,7 +105,7 @@ node --test tests/canoe_test_report_files.test.mjs         # CANoe 报告发现�
 `build/` 下始终只保留一个最新归档，旧轮次归档在打包成功后删除，展开目录、回执与
 构建期临时目录都不落盘（中间物写在系统临时目录，随本次构建清理）。`build/` 不进忽略列表。
 
-独立发布使用 `tools/plugin_pack.py`。Rust 客户端另有本地编译器，两者分别计入自身工具身份，避免交替使用同一版本账本。调试插桩仅支持可静态分析的函数子集。受限工作台不读取提交目录之外的共享源码。
+独立发布使用 `tools/plugin_pack.py`。添加 `--host-validator=<客户端路径>` 可由目标宿主校验静态导入和清单权限。工程根目录下的 `.atech-dev/`、`jsconfig.json` 和 `pyrightconfig.json` 不参与打包或指纹。Rust 客户端另有本地编译器，两者分别计入自身工具身份，避免交替使用同一版本账本。调试插桩仅支持可静态分析的函数子集。受限工作台与发布构建均使用当前插件目录的源码快照。
 
 ## 修改流程
 

@@ -16,6 +16,7 @@ export function cleanupProcess() {
 export async function executeCommand(executable, arguments_, id, timeoutMs,
     reportProgress = false) {
     const startedAt = Date.now();
+    const started = task.monotonicMs();
     let lastProgress = -1;
     let progressUpdates = 0;
     let result = null;
@@ -33,8 +34,7 @@ export async function executeCommand(executable, arguments_, id, timeoutMs,
             : `刷写进度：${progress.toFixed(1)}%`);
     });
     const stderr = new OutputCollector((line) => task.warning("刷写工具错误输出 · " + line.substring(0, 4096)));
-    const collect = () => {
-        const output = cli.read(activeProcess);
+    const collect = (output = cli.read(activeProcess)) => {
         stdout.read(output.standardOutput);
         stderr.read(output.standardError);
     };
@@ -50,7 +50,7 @@ export async function executeCommand(executable, arguments_, id, timeoutMs,
         acceptProgress = allowProgress;
         try {
             if (activeProcess !== null) {
-                cli.terminate(activeProcess, 1000);
+                if (result === null) cli.terminate(activeProcess);
                 collect();
             }
             stdout.finish();
@@ -58,7 +58,7 @@ export async function executeCommand(executable, arguments_, id, timeoutMs,
             save();
             const diagnostic = {executable, arguments: arguments_,
                 adapterVersion: JSON.parse(fs.readText("plugin://PackageInfo.json")).PackageVersion,
-                startedAt, durationMs: Date.now() - startedAt, lastProgress, progressUpdates,
+                startedAt, durationMs: task.monotonicMs() - started, lastProgress, progressUpdates,
                 result: result && {exitCode: result.exitCode, crashed: result.crashed},
                 failure: failure || interruption};
             fs.writeText(`artifact://bootload/${id}-diagnostic.json`,
@@ -81,7 +81,6 @@ export async function executeCommand(executable, arguments_, id, timeoutMs,
             }
         } finally {
             if (activeProcess !== null) {
-                cli.terminate(activeProcess, 1000);
                 cli.release(activeProcess);
                 activeProcess = null;
             }
@@ -92,25 +91,25 @@ export async function executeCommand(executable, arguments_, id, timeoutMs,
     try {
         activeProcess = cli.start({executable, arguments: arguments_,
             workingDirectoryUri: "executable://", timeoutMs});
-        let savedAt = 0;
+        let savedAt = started - 1000;
         while (true) {
-            collect();
-            if (Date.now() - savedAt >= 1000) {
+            const output = cli.observe(activeProcess);
+            collect(output);
+            const now = task.monotonicMs();
+            if (now - savedAt >= 1000) {
                 save();
-                savedAt = Date.now();
+                savedAt = now;
             }
-            task.checkCancelled();
-            if (!cli.isRunning(activeProcess)) {
+            if (!output.running) {
+                result = output.result;
                 break;
             }
-            if (Date.now() - startedAt >= timeoutMs) {
+            const remaining = timeoutMs - (now - started);
+            if (remaining <= 0) {
                 throw new Error(`CLI ${id} 超过宿主执行期限 ${timeoutMs / 1000} 秒`);
             }
-            await task.delay(100);
+            task.sleep(Math.min(100, remaining));
         }
-        // wait 仅在退出后取结果，不能用短超时 wait 轮询，否则会终止 CLI。
-        result = cli.wait(activeProcess);
-        collect();
         if (result.crashed || result.exitCode !== 0) {
             const reasons = {1: "参数、文件、设备连接或刷写失败",
                 2: "CLI 超时、进度停滞或被停止", 64: "命令格式错误"};

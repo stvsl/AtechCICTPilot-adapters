@@ -81,7 +81,7 @@ export async function verifyResult() {
 
     task.info("Hello World 结果校验通过");
     task.progress(90);
-    await task.delay(100);
+    task.sleep(100);
 }
 
 export async function publishReport() {
@@ -98,5 +98,5 @@ export async function publishReport() {
         task.info("已发布 Hello World 测试报告 " + report.file);
     }
     task.progress(100);
-    await task.delay(100);
+    task.sleep(100);
 }

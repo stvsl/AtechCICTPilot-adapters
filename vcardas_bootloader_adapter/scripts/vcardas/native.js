@@ -1,6 +1,7 @@
 import * as cli from "@atech/cli";
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
+import {deadline} from "@atech/utils/time.js";
 
 // 固定目录只能经显式授权的本机辅助脚本访问，不交给任务 URI 解析器。
 export class NativeTools {
@@ -46,13 +47,14 @@ export class NativeTools {
             fs.remove(readyUri);
         }
         this.guard = this.request("guard", {readyPath: fs.nativePath(readyUri)}, 0, true);
-        const deadline = Date.now() + 15000;
+        const budget = deadline(15000, task.monotonicMs);
         while (!fs.exists(readyUri)) {
             this.checkGuard();
-            if (Date.now() >= deadline) {
+            const remaining = budget.remainingMs();
+            if (remaining === 0) {
                 throw new Error("等待固定刷写目录独占锁超时");
             }
-            task.delay(100);
+            task.sleep(Math.min(100, remaining));
         }
     }
 

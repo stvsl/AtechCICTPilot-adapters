@@ -1,8 +1,8 @@
-import { executionNodes } from "@utils/cases.js";
-import { projectIndex } from "@sdk/canoe/project_index.js";
+import { executionNodes } from "@atech/utils/cases.js";
+import { projectIndex } from "../sdk/canoe/project_index.js";
 import * as fs from "@atech/fs";
-import { readProjectCases } from "@sdk/canoe/project_cases.js";
-import { loadProjectPlan } from "@sdk/canoe/project_plan.js";
+import { readProjectCases } from "../sdk/canoe/project_cases.js";
+import { loadProjectPlan } from "../sdk/canoe/project_plan.js";
 
 const MAX_CASE_NAME_LENGTH = 4096;
 const MAX_GROUP_NAME_LENGTH = 256;

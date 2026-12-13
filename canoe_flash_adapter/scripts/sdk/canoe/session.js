@@ -3,7 +3,8 @@ import * as cli from "@atech/cli";
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 
-import {Poller, errorMessage} from "@utils/wait.js";
+import {Poller, errorMessage} from "@atech/utils/wait.js";
+import {deadline} from "@atech/utils/time.js";
 
 const CANOE_PROG_ID = "CANoe.Application";
 const CANOE_EXECUTABLE_ID = "CANOE_EXECUTABLE";
@@ -377,7 +378,7 @@ export class CanoeSession {
                 arguments: ["-embedding"]
             });
             this.executable = executablePath;
-            this.launchedAt = Date.now();
+            this.launchedAt = task.monotonicMs();
             this.ownsProcess = true;
         } catch (error) {
             throw contextualError("无法启动指定的 CANoe 程序", error);
@@ -520,7 +521,7 @@ export class CanoeSession {
             if (this.tryAdoptStartedApplication()) {
                 return true;
             }
-            return Date.now() - this.launchedAt >= CANOE_CLASS_FACTORY_GRACE_MS;
+            return task.monotonicMs() - this.launchedAt >= CANOE_CLASS_FACTORY_GRACE_MS;
         }, {
             timeoutMs,
             description: "CANoe 进程初始化自动化服务",
@@ -590,13 +591,12 @@ export class CanoeSession {
             });
             return;
         }
-        const started = Date.now();
-        const remaining = () => Math.max(0, timeoutMs - (Date.now() - started));
-        await this.waitForClassFactory(remaining());
+        const budget = deadline(timeoutMs);
+        await this.waitForClassFactory(budget.remainingMs());
         if (this.application === null || this.application === undefined) {
-            await this.activateStartedApplication(remaining());
+            await this.activateStartedApplication(budget.remainingMs());
         }
-        await this.waitForMeasurement(remaining());
+        await this.waitForMeasurement(budget.remainingMs());
     }
 
     tryConnect() {
@@ -836,7 +836,7 @@ export class CanoeSession {
                 this.measurement = null;
                 this.debug(`正在调用 Application.Open 打开工程 (${configurationUri})`);
                 const nativePath = fs.nativePath(configurationUri);
-                const startedAt = Date.now();
+                const startedAt = task.monotonicMs();
                 let result;
                 try {
                     result = this.application.call("Open", nativePath, true, false);

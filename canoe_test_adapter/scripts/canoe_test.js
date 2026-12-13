@@ -1,8 +1,9 @@
+import { deadline } from "@atech/utils/time.js";
 import { selectedCases, selectionItems } from "./canoe_test/automation_selection.js";
-import { openFaultDiagnostic } from "@sdk/canoe/open_diagnostics.js";
-import { CaseResults } from "@utils/results.js";
-import { progressInRange } from "@utils/progress.js";
-import { optionalRequirementText, requiredChoices } from "@utils/input.js";
+import { openFaultDiagnostic } from "./sdk/canoe/open_diagnostics.js";
+import { CaseResults } from "@atech/utils/results.js";
+import { progressInRange } from "@atech/utils/progress.js";
+import { requiredChoices } from "@atech/utils/input.js";
 import * as fs from "@atech/fs";
 import * as cli from "@atech/cli";
 import * as task from "@atech/task";
@@ -23,10 +24,10 @@ import {
     CanoeSession, canoeStartMode, collectionCount, collectionItems,
     errorMessage, optionalProperty, propertyOr, release, throwIfAutomationDisconnected,
     isAutomationDisconnectFailure
-} from "@sdk/canoe/session.js";
-import { parseCaseSelectionText, planSelectedCases } from "./canoe_test/case_selection.js";
-import { readProjectCases } from "@sdk/canoe/project_cases.js";
-import { loadProjectPlan, relativePath } from "@sdk/canoe/project_plan.js";
+} from "./sdk/canoe/session.js";
+import { planSelectedCases } from "./canoe_test/case_selection.js";
+import { readProjectCases } from "./sdk/canoe/project_cases.js";
+import { loadProjectPlan, relativePath } from "./sdk/canoe/project_plan.js";
 import {
     VERDICT_PASSED,
     VERDICT_UNAVAILABLE,
@@ -172,29 +173,23 @@ function assignReportPrefixes(plans) {
 }
 
 function nativePathToWorkspaceUri(nativePath) {
-    if (!nativePath || !run.projectRootUri) {
-        return "";
-    }
-    const root = fs.nativePath(run.projectRootUri).replace(/\\/g, "/").replace(/\/$/, "");
+    if (!nativePath || !run.projectRootUri) return "";
     let candidate = String(nativePath).trim().replace(/\\/g, "/");
-    if (candidate.toLowerCase().startsWith("file://")) {
-        candidate = candidate.substring("file://".length).replace(/^\/+/, "");
+    if (/^file:\/\/\//i.test(candidate)) {
+        candidate = candidate.slice(7).replace(/^\/(?=[a-z]:\/)/i, "");
+    } else if (/^file:\/\//i.test(candidate)) {
+        candidate = candidate.slice(5);
     }
-    const isAbsolute = candidate.startsWith("/")
-        || candidate.startsWith("//") || /^[a-z]:\//i.test(candidate);
-    if (!isAbsolute) {
-        const relative = candidate.replace(/^\/+/, "");
-        if (relative.split("/").some((part) => part === "..")) {
-            return "";
-        }
-        return relative === "" ? run.projectRootUri : `${run.projectRootUri}/${relative}`;
+    if (!candidate.startsWith("/") && !/^[a-z]:\//i.test(candidate)) {
+        if (!candidate || candidate.split("/").some(part => part === "..")) return "";
+        candidate = `${fs.nativePath(run.projectRootUri)}/${candidate}`;
     }
-    const lowerRoot = root.toLowerCase();
-    const lowerCandidate = candidate.toLowerCase();
-    if (lowerCandidate !== lowerRoot && !lowerCandidate.startsWith(`${lowerRoot}/`)) {
-        return "";
+    try {
+        return fs.uriWithin(run.projectRootUri, candidate);
+    } catch (error) {
+        if (["NOT_FOUND", "PERMISSION_DENIED", "INVALID_URI", "INVALID_ARGUMENT"].includes(error.code)) return "";
+        throw error;
     }
-    return `${run.projectRootUri}/${candidate.substring(root.length).replace(/^\/+/, "")}`;
 }
 
 function addReportError(message) {
@@ -324,9 +319,9 @@ function pollTestCases(stopped = false) {
                 clearInterruptedCase();
                 continue;
             }
-            if (!read.readable || Date.now() - batch.lastCaseProgressAt >= CANOE_TEST_CASE_REFRESH_STALL_MS) {
+            if (!read.readable || task.monotonicMs() - batch.lastCaseProgressAt >= CANOE_TEST_CASE_REFRESH_STALL_MS) {
                 debug("正在刷新 CANoe 用例句柄 " + item.name);
-                batch.lastCaseProgressAt = Date.now();
+                batch.lastCaseProgressAt = task.monotonicMs();
                 refreshSelectedTestCaseObjects();
             }
             // 只轮询当前用例，避免长列表每轮都请求尚未执行的用例。
@@ -341,7 +336,7 @@ function pollTestCases(stopped = false) {
         batch.runningCaseId = null;
         batch.pendingCases.delete(nodeId);
         batch.results.push({nodeId, testUnit, id, name, verdict, passed});
-        batch.lastCaseProgressAt = Date.now();
+        batch.lastCaseProgressAt = task.monotonicMs();
         task.resetTimeout();
         task.info(`[CANoe 用例结果] ${batch.results.length}/${batch.expectedResultCount} · `
             + `${id} · ${passed ? "通过" : "未通过"}（原始判定 ${verdict}）`);
@@ -458,13 +453,12 @@ async function runReportViewer(nativeReportUri, option, outputUri, type,
         throw new Error(`找不到 CANoe 报告查看器需要的源报告 ${nativeReportPath}`);
     }
     const timeoutMs = CANOE_REPORT_CONVERSION_TIMEOUT_MS;
-    const startedAt = Date.now();
+    const budget = deadline(timeoutMs, task.monotonicMs);
     let attempt = 0;
     let lastFailure = "";
     while (true) {
         task.checkCancelled();
-        const elapsed = Math.max(0, Date.now() - startedAt);
-        if (attempt > 0 && elapsed >= timeoutMs) {
+        if (attempt > 0 && budget.remainingMs() === 0) {
             throw new Error(lastFailure);
         }
         if (fs.exists(outputUri)) {
@@ -472,7 +466,7 @@ async function runReportViewer(nativeReportUri, option, outputUri, type,
             fs.remove(outputUri);
         }
         ++attempt;
-        const remaining = timeoutMs - elapsed;
+        const remaining = Math.max(1, budget.remainingMs());
         const result = cli.run({
             executable,
             arguments: [
@@ -499,7 +493,7 @@ async function runReportViewer(nativeReportUri, option, outputUri, type,
             // 失败尝试可能留下不完整文件，立即清理，避免污染后续产物收集。
             fs.remove(outputUri);
         }
-        const retryRemaining = timeoutMs - Math.max(0, Date.now() - startedAt);
+        const retryRemaining = budget.remainingMs();
         if (!isTransientReportViewerFailure(result) || retryRemaining <= 1) {
             throw new Error(failure);
         }
@@ -672,8 +666,7 @@ function flushNativeReportOutputs() {
 
 async function generateSelectedReports({ignoreCancellation = false,
                                         flushImmediately = false} = {}) {
-    const settleStartedAt = Date.now();
-    const settleTimeoutMs = flushImmediately ? 0 : CANOE_REPORT_SETTLE_TIMEOUT_MS;
+    const settle = deadline(flushImmediately ? 0 : CANOE_REPORT_SETTLE_TIMEOUT_MS, task.monotonicMs);
     let flushRequested = false;
     const nativeReportUris = await waitForNativeReportOutputs({
         requested: nativeReportRequested(),
@@ -681,7 +674,7 @@ async function generateSelectedReports({ignoreCancellation = false,
             async () => {
                 const found = stableNativeReportUris();
                 if (found.length > 0 || flushRequested
-                        || Date.now() - settleStartedAt < settleTimeoutMs) {
+                        || settle.remainingMs() > 0) {
                     return found;
                 }
                 flushRequested = true;
@@ -691,8 +684,7 @@ async function generateSelectedReports({ignoreCancellation = false,
             {
                 timeoutMs: CANOE_REPORT_GENERATION_TIMEOUT_MS,
                 description: "CANoe 生成报告",
-                isReady: (value) => value.length > 0,
-                ignoreCancellation
+                isReady: (value) => value.length > 0
             }),
         abortOnError: throwIfAutomationDisconnected,
         recordError: addReportError
@@ -852,7 +844,7 @@ function configureCommunication(environments) {
 }
 
 async function configureProjectTests() {
-    const start = Date.now();
+    const start = task.monotonicMs();
     const plan = currentPlan();
     const batchName = "第 " + batch.activeProject.Index + "/" + run.configurationPlans.length
         + " 批，" + (plan.configuration || plan.configId);
@@ -862,12 +854,12 @@ async function configureProjectTests() {
     try {
         await selectProjectTests();
     } catch (error) {
-        task.info("用例选择结束（" + batchName + "，耗时 " + (Date.now() - start)
+        task.info("用例选择结束（" + batchName + "，耗时 " + (task.monotonicMs() - start)
             + " 毫秒），选择未完成，" + errorMessage(error));
         throw error;
     }
     task.info("用例选择结束（" + batchName + "，已确认 " + batch.selectedTestCases.length
-        + " 条，耗时 " + (Date.now() - start) + " 毫秒）");
+        + " 条，耗时 " + (task.monotonicMs() - start) + " 毫秒）");
 }
 
 function selectProjectTests() {
@@ -964,8 +956,7 @@ export async function prepare(projectPackage) {
     const project = loadProjectPlan(run.projectRootUri, canoe.version);
     run.projectRootUri = project.rootUri;
     const configurations = readProjectCases(project);
-    const selectedText = optionalRequirementText("TEST_CASE_IDS");
-    const selection = parseCaseSelectionText(selectedText);
+    const selection = task.input("TEST_CASE_IDS") ?? [];
     const planned = planSelectedCases(configurations, selection);
     run.configurationPlans = assignReportPrefixes(planned.plans);
     if (run.configurationPlans.length === 0) {
@@ -1291,7 +1282,7 @@ async function execute() {
         batch.activeTestTarget = target;
         batch.testStarted = true;
         batch.startedTargets.push(target);
-        batch.lastCaseProgressAt = Date.now();
+        batch.lastCaseProgressAt = task.monotonicMs();
         for (const item of items) {
             batch.pendingCases.set(item.nodeId, item);
         }

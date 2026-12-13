@@ -1,6 +1,7 @@
-import { CaseResults } from "@utils/results.js";
-import { progressInRange } from "@utils/progress.js";
-import { optionalRequirementText, requiredChoices } from "@utils/input.js";
+import {deadline} from "@atech/utils/time.js";
+import { CaseResults } from "@atech/utils/results.js";
+import { progressInRange } from "@atech/utils/progress.js";
+import { requiredChoices } from "@atech/utils/input.js";
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 
@@ -26,6 +27,7 @@ import {
     reportEventCount,
     reportEventsSince,
     request,
+    requestWithin,
     resetProtocol,
     waitForProjectConfigurations,
     waitForProjectPlans,
@@ -33,7 +35,7 @@ import {
 } from "./vcarea/protocol.js";
 import { downloadReport } from "./vcarea/report.js";
 import * as taskCase from "@atech/task/case";
-import { parseCaseSelectionText, executionNodes } from "@utils/cases.js";
+import { executionNodes } from "@atech/utils/cases.js";
 import { planIndex } from "./vcarea/selection.js";
 
 // 导出名称与阶段切分保持和 CANoe 测试适配器一致：prepare、launch、
@@ -613,9 +615,9 @@ export function waitForReportRendered(reportPath) {
         DEFAULT_REPORT_RENDER_TIMEOUT_MS,
         1000,
         600000);
-    const deadline = Date.now() + timeoutMs;
+    const budget = deadline(timeoutMs, task.monotonicMs);
     let lastError = null;
-    while (Date.now() < deadline) {
+    while (budget.remainingMs() > 0) {
         task.checkCancelled();
         let names = [];
         try {
@@ -632,8 +634,7 @@ export function waitForReportRendered(reportPath) {
             names.some((name) => name.endsWith(`.${format}`)))) {
             return true;
         }
-        task.delay(Math.max(1, Math.min(
-            REPORT_RENDER_PROBE_INTERVAL_MS, deadline - Date.now())));
+        budget.sleep(REPORT_RENDER_PROBE_INTERVAL_MS);
     }
     task.warning(
         `等待 VCarEA 渲染报告超时（${timeoutMs} ms）：`
@@ -674,7 +675,7 @@ export function prepare(projectPackage) {
     if (planFiles.length === 0) {
         throw new Error("VCarEA 工程目录中未找到 .plan 测试计划文件");
     }
-    requestedPlans = parseCaseSelectionText(optionalRequirementText("TEST_PLAN_IDS"));
+    requestedPlans = task.input("TEST_PLAN_IDS") ?? [];
     planIndex(planFiles.map(entry => projectRelativePath(entry.uri))).resolve(requestedPlans);
     reportTypes = parseReportTypes();
     configuredWorkDirectory = optionalDevice("VCAR_EA_WORK_DIR");
@@ -766,13 +767,13 @@ export function configure() {
     const tbf = chooseConfiguration(configurations, ".tbf", "测试台配置");
     const constraintUpdate = optionBoolean("ConstraintUpdate", true);
     // 就绪后配置请求几乎总是一次成功，仍保留瞬态重试作为兜底。
-    const configurationDeadline = Date.now() + readyTimeoutMs;
+    const configurationBudget = deadline(readyTimeoutMs, task.monotonicMs);
     configureProjectConfiguration(
         0,
         tcf.NativePath,
         constraintUpdate,
-        Math.max(1, configurationDeadline - Date.now()));
-    const remainingReadyMs = configurationDeadline - Date.now();
+        configurationBudget.remainingMs());
+    const remainingReadyMs = configurationBudget.remainingMs();
     if (remainingReadyMs <= 0) {
         throw new Error(
             `等待 VCarEA 工程配置就绪超时（${readyTimeoutMs} ms）：`
@@ -802,18 +803,18 @@ export function startMeasurement() {
     }
     // 请求超时时无法确认环境是否已经启动，因此发送前就进入待清理状态。
     environmentStarted = true;
-    const startedAt = Date.now();
+    const startedAt = task.monotonicMs();
     request(
         TOPICS.environmentRequest,
         TOPICS.environmentResponse,
         {OperationType: 0});
     task.info(
-        `VCarEA 实验环境已启动（应答耗时 ${Date.now() - startedAt} ms）`);
+        `VCarEA 实验环境已启动（应答耗时 ${task.monotonicMs() - startedAt} ms）`);
 
     const settleMs = optionInteger(
         "EnvironmentSettleMs", DEFAULT_ENVIRONMENT_SETTLE_MS, 0, 60000);
     if (settleMs > 0) {
-        task.delay(settleMs);
+        task.sleep(settleMs);
     }
     // 实测 1.8.4.0826 对执行端口查询接口无任何应答：只做一次有界观察并
     // 记录，不作为环境就绪或失败判据（环境启动应答即为就绪信号）。
@@ -861,19 +862,19 @@ export function execute() {
                 `执行 VCarEA Plan ${index + 1}/${selectedPlans.length}：`
                 + `${selected.Path}（包含 ${activeExecutionResult.ContainedCases.length} 个 Case）`);
             // Plan/Execute 应答与执行结束事件共享单个 Plan 的执行超时预算。
-            const planDeadline = Date.now() + executionTimeout();
+            const planBudget = deadline(executionTimeout(), task.monotonicMs);
             caseResults.start("vcarea", selected.caseId);
             activePlanExecuting = true;
-            const response = request(
+            const response = requestWithin(
                 TOPICS.planExecuteRequest,
                 TOPICS.planExecuteResponse,
                 executionRequestData(activePlanPath),
-                Math.max(1, planDeadline - Date.now()));
+                planBudget);
             activeExecutionResult.Response = response;
             activeExecutionResult.ReportPath = String(
                 response && response.Data && response.Data.ReportPath || "").trim();
             // 子 Case 的停止事件不能结束 Plan；只等待 Plan/Stop 或 Run/Stop。
-            waitForPlanStop(activeEventStart, Math.max(1, planDeadline - Date.now()));
+            waitForPlanStop(activeEventStart, planBudget);
             activePlanExecuting = false;
             const snapshot = reportEventsSince(activeEventStart);
             activeExecutionResult.ReportEvents = snapshot.Events;

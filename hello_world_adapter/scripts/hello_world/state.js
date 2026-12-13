@@ -3,6 +3,8 @@
  * -> verifyResult -> publishReport -> cleanup。prepareWorkspace 每次都会重置，
  * 避免复用上一次执行结果。
  */
+import * as task from "@atech/task";
+
 let testCaseDurationMs = null;
 // 本次实际执行的工程用例位置（配置/单元/用例），来自工程包与平台选择。
 let executionCases = [];
@@ -56,13 +58,13 @@ export function executionState() {
 }
 
 export function startWorkload() {
-    startedAt = Date.now();
+    startedAt = task.monotonicMs();
     completedAt = 0;
     helloWorldCompleted = false;
 }
 
 export function completeWorkload(summary) {
-    completedAt = Date.now();
+    completedAt = task.monotonicMs();
     helloWorldCompleted = true;
     testCaseSummary = {
         total: summary.total,

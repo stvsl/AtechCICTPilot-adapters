@@ -10,19 +10,8 @@ export function parseConfiguration(source) {
     return configurationValues(readFields(source));
 }
 
-function requirement(key, optional = false) {
-    try {
-        return task.requirement(key);
-    } catch (error) {
-        if (optional && error.code === "NOT_FOUND") {
-            return "";
-        }
-        throw error;
-    }
-}
-
 export function prepareConfiguration() {
-    const packageUri = requirement("CONFIG_PACKAGE");
+    const packageUri = task.input("CONFIG_PACKAGE");
     if (typeof packageUri !== "string" || !/\.zip$/i.test(packageUri)) {
         throw new Error("配置参数包必须是 ZIP 文件");
     }
@@ -38,12 +27,8 @@ export function prepareConfiguration() {
     // 内部系统全量接受：YAML 配置字节数不再设上限，只保留“ZIP 内唯一 YAML”校验。
     const config = parseConfiguration(fs.readText(files[0].uri));
     for (const [input, option] of Object.entries(FIRMWARE)) {
-        const value = requirement(input, input !== "APP_FILE");
-        if ((value === "" || value === null || value === undefined
-                || (Array.isArray(value) && value.length === 0))
-                && input !== "APP_FILE") {
-            continue;
-        }
+        const value = task.input(input);
+        if (value === undefined) continue;
         const multiple = input !== "FLASH_DRIVER";
         if (multiple && (!Array.isArray(value) || value.length === 0)) {
             throw new Error(`${input} 必须至少选择一个固件文件`);
@@ -55,7 +40,7 @@ export function prepareConfiguration() {
                     || fs.stat(uri).type !== "file") {
                 throw new Error(`${input} 必须是 .hex、.vbf、.s19、.mot、.sre、.mbf 或 .srec 固件文件`);
             }
-            return fs.nativePath(uri);
+            return uri;
         });
         config[option] = multiple ? paths : paths[0];
     }
@@ -79,8 +64,10 @@ export function commandArguments(config) {
         }
         result.push(`--${key}`);
         if (value !== true) {
-            // 多文件选项只出现一次，各路径独立传参，保留选择顺序和路径内空格。
-            result.push(...(Array.isArray(value) ? value : [String(value)]));
+            // CLI 在宿主侧解析资源 URI 为临时硬链接，本插件不接触任务输入的本机路径。
+            const values = Array.isArray(value) ? value : [value];
+            result.push(...values.map((item) => typeof item === "string" && item.startsWith("input://")
+                ? {uri: item} : String(item)));
         }
     }
     return result;

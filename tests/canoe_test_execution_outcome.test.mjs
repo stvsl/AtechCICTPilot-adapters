@@ -20,7 +20,9 @@ const runtimeStub = "data:text/javascript," + encodeURIComponent(`
     export function isCancelled() { return false; }
     export function checkCancelled() {}
     export function resetTimeout() {}
-    export function delay() {
+    export function activeTimeMs() { return events.polls * 250; }
+    export const monotonicMs = activeTimeMs;
+    export function sleep() {
         if (++events.polls > 5) throw new Error("Timed out waiting for verdict");
     }
     export function start(nodeId) {

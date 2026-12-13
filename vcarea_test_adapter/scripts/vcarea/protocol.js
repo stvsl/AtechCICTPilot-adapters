@@ -1,3 +1,4 @@
+import {deadline} from "@atech/utils/time.js";
 import * as mqtt from "@atech/mqtt";
 import * as task from "@atech/task";
 
@@ -511,7 +512,7 @@ export function busyRejectionMessage(message, responseTopic) {
  */
 export function reportBusyRetry(state, responseTopic, hostMessage) {
     state.count += 1;
-    const now = Date.now();
+    const now = task.monotonicMs();
     if (state.count > 1
             && now - state.reportedAt < BUSY_RETRY_REPORT_INTERVAL_MS) {
         return;
@@ -522,27 +523,23 @@ export function reportBusyRetry(state, responseTopic, hostMessage) {
         + `${hostMessage}（稍后自动重发）`);
 }
 
-export function waitForResponse(responseTopic,
-                                requestId,
-                                timeoutMs = responseTimeout(),
-                                accept = null,
-                                resend = null) {
+function waitForResponse(responseTopic, requestId, budget, accept, resend, renewOnCase) {
     requireConnected();
-    let deadline = Date.now() + timeoutMs;
     const busyState = {count: 0, reportedAt: 0};
     let lastBusyMessage = "";
-    while (Date.now() < deadline) {
+    while (budget.remainingMs() > 0) {
         task.checkCancelled();
-        const remaining = Math.max(
-            1, Math.min(RECEIVE_POLL_INTERVAL_MS, deadline - Date.now()));
+        const remaining = budget.remainingMs(RECEIVE_POLL_INTERVAL_MS);
+        if (!remaining) break;
         const message = receiveMessage(remaining);
         if (message === null || message === undefined) {
             continue;
         }
+        const before = reportEvents.length;
         if (routeProtocolMessage(message)) {
-            if (responseTopic === TOPICS.planExecuteResponse
+            if (renewOnCase && reportEvents.length > before
                     && message.topic === REPORT_TOPICS.caseStop) {
-                deadline = Date.now() + timeoutMs;
+                budget.restart();
             }
             continue;
         }
@@ -550,13 +547,8 @@ export function waitForResponse(responseTopic,
         if (busyMessage !== null) {
             lastBusyMessage = busyMessage;
             reportBusyRetry(busyState, responseTopic, busyMessage);
-            if (resend !== null) {
-                resend();
-            }
-            if (Date.now() < deadline) {
-                task.delay(Math.max(1, Math.min(
-                    busyRetryInterval(), deadline - Date.now())));
-            }
+            budget.sleep(busyRetryInterval());
+            resend();
             continue;
         }
         const response = responseFromMessage(message, responseTopic, requestId);
@@ -581,13 +573,21 @@ export function request(requestTopic,
                         data,
                         timeoutMs = responseTimeout(),
                         accept = null) {
+    return requestWithin(requestTopic, responseTopic, data,
+        deadline(timeoutMs, task.monotonicMs), accept);
+}
+
+// 发布、忙重试和接收共用本次请求的截止时间。只有启动 Plan 可按有效进展续期。
+export function requestWithin(requestTopic, responseTopic, data, budget, accept = null) {
     const requestData = createRequest(data);
-    const publishTimeoutMs = Math.min(timeoutMs, responseTimeout());
-    const resend = () =>
-        publishJson(requestTopic, requestData, publishTimeoutMs);
+    const publishLimit = responseTimeout();
+    const resend = () => {
+        const remaining = budget.remainingMs(publishLimit);
+        if (remaining > 0) publishJson(requestTopic, requestData, remaining);
+    };
     resend();
-    return waitForResponse(
-        responseTopic, requestData.ID, timeoutMs, accept, resend);
+    const renewOnCase = responseTopic === TOPICS.planExecuteResponse && data?.OperationType === 0;
+    return waitForResponse(responseTopic, requestData.ID, budget, accept, resend, renewOnCase);
 }
 
 /**
@@ -614,10 +614,10 @@ export function configureProjectConfiguration(operationType,
         throw new Error("VCarEA 工程配置就绪超时必须是正整数");
     }
 
-    const deadline = Date.now() + overallTimeoutMs;
+    const budget = deadline(overallTimeoutMs, task.monotonicMs);
     let attempts = 0;
     let lastError = null;
-    while (Date.now() < deadline) {
+    while (budget.remainingMs() > 0) {
         task.checkCancelled();
         attempts += 1;
         try {
@@ -629,25 +629,19 @@ export function configureProjectConfiguration(operationType,
                     ConstaraintUpdate: Boolean(constraintUpdate),
                     ConfigPath: path,
                 },
-                Math.min(
-                    configureResponseTimeout(),
-                    Math.max(1, deadline - Date.now())));
+                budget.remainingMs(configureResponseTimeout()));
         } catch (error) {
             if (!isProjectConfigurationRetryableError(error)) {
                 throw error;
             }
             lastError = error;
         }
-        if (attempts % 10 === 0 && Date.now() < deadline) {
+        if (attempts % 10 === 0 && budget.remainingMs() > 0) {
             task.info(
                 `VCarEA 工程配置仍在初始化，已重试 ${attempts} 次：`
                 + lastError.message);
         }
-        if (Date.now() < deadline) {
-            task.delay(Math.min(
-                PROJECT_CONFIGURATION_RETRY_INTERVAL_MS,
-                Math.max(1, deadline - Date.now())));
-        }
+        budget.sleep(PROJECT_CONFIGURATION_RETRY_INTERVAL_MS);
     }
     throw new Error(
         `等待 VCarEA 工程配置就绪超时（${overallTimeoutMs} ms）：`
@@ -707,31 +701,26 @@ function waitForProjectList(timeoutMs, probeIntervalMs, probe) {
     }
     const interval = Math.max(1, Math.floor(Number(probeIntervalMs) || 0));
     const responseBudget = Math.min(responseTimeout(), Math.max(2000, interval * 2));
-    let started = Date.now();
-    let lastReport = started;
+    const probeBudget = deadline(timeout);
+    let lastReport = 0;
     let reason = probe.pending;
-    while (Date.now() - started < timeout) {
-        task.checkCancelled();
-        started += Number(task.checkpoint()) || 0;
-        const remaining = () => Math.max(0, timeout - (Date.now() - started));
-        if (!remaining()) break;
+    while (probeBudget.remainingMs() > 0) {
         try {
             const response = request(probe.requestTopic, probe.responseTopic, undefined,
-                Math.min(responseBudget, Math.max(1, remaining())));
+                probeBudget.remainingMs(responseBudget));
             const entries = probe.select(Array.isArray(response.Data) ? response.Data : []);
-            if (entries.length) return { [probe.key]: entries, WaitedMs: Date.now() - started };
+            if (entries.length) return { [probe.key]: entries, WaitedMs: probeBudget.elapsedMs() };
             reason = probe.pending;
         } catch (error) {
             task.checkCancelled();
             reason = error.message;
         }
-        if (Date.now() - lastReport >= PROBE_REPORT_INTERVAL_MS) {
-            lastReport = Date.now();
+        if (probeBudget.elapsedMs() - lastReport >= PROBE_REPORT_INTERVAL_MS) {
+            lastReport = probeBudget.elapsedMs();
             task.info("VCarEA " + probe.title + "仍在初始化，已等待 "
-                + Math.round((lastReport - started) / 1000) + " 秒，" + reason);
+                + Math.round(lastReport / 1000) + " 秒，" + reason);
         }
-        const delay = Math.min(interval, remaining());
-        if (delay > 0) task.delay(delay);
+        probeBudget.sleep(interval);
     }
     throw new Error("等待 VCarEA " + probe.title + "就绪超时（" + timeout + " ms）：" + reason);
 }
@@ -838,11 +827,10 @@ export function connectEaApi(checkProcess = null) {
         DEFAULT_ACCESS_RESPONSE_TIMEOUT_MS,
         1,
         60000);
-    const startedAt = Date.now();
-    const deadline = startedAt + timeoutMs;
+    const budget = deadline(timeoutMs, task.monotonicMs);
     let attempts = 0;
     let lastError = null;
-    while (Date.now() < deadline) {
+    while (budget.remainingMs() > 0) {
         task.checkCancelled();
         if (checkProcess !== null) {
             checkProcess();
@@ -854,8 +842,7 @@ export function connectEaApi(checkProcess = null) {
                 TOPICS.accessRequest,
                 TOPICS.accessResponse,
                 {AccessAPPName: APPLICATION_NAME, Target: "VCarEA"},
-                Math.min(
-                    responseTimeoutMs, Math.max(1, deadline - Date.now())));
+                budget.remainingMs(responseTimeoutMs));
             task.info(
                 `VCarEA API 客户端登记成功：${response.Msg || "succeed"}`);
             return;
@@ -869,16 +856,13 @@ export function connectEaApi(checkProcess = null) {
                 disconnectCurrentConnection();
             }
         }
-        if (attempts % 10 === 0 && Date.now() < deadline) {
-            const waitedSeconds = Math.round((Date.now() - startedAt) / 1000);
+        if (attempts % 10 === 0 && budget.remainingMs() > 0) {
+            const waitedSeconds = Math.round(budget.elapsedMs() / 1000);
             task.info(
                 `已等待 VCarEA API 接入就绪 ${waitedSeconds} 秒，最近错误：`
                 + lastError.message);
         }
-        if (Date.now() < deadline) {
-            task.delay(Math.min(
-                ACCESS_RETRY_INTERVAL_MS, Math.max(1, deadline - Date.now())));
-        }
+        budget.sleep(ACCESS_RETRY_INTERVAL_MS);
     }
     throw new Error(
         `等待 VCarEA API 接入就绪超时（${timeoutMs} ms）`
@@ -912,44 +896,44 @@ export function reportEventsSince(index) {
  * 收到首个终止事件后保留 ReportEventSettleMs 收尾窗口吸纳迟到事件；超过
  * timeoutMs 仍未收到终止事件才报错。
  */
-export function waitForPlanStop(startIndex, timeoutMs) {
+export function waitForPlanStop(startIndex, budget) {
     const settleMs = optionInteger(
         "ReportEventSettleMs", DEFAULT_REPORT_EVENT_SETTLE_MS, 0, 60000);
-    let deadline = Date.now() + timeoutMs;
-    let stopObservedAt = 0;
+    let stopObservedAt = null;
     let scanned = startIndex;
-    const scanBufferedEvents = () => {
+    const scanBufferedEvents = (newEvents) => {
         const snapshot = reportEventsSince(scanned);
         scanned += snapshot.Events.length;
         for (const event of snapshot.Events) {
-            if (event.Topic === REPORT_TOPICS.caseStop && stopObservedAt === 0) {
-                deadline = Date.now() + executionTimeout();
+            // 已缓存的 Case/Stop 在等待应答期间已续期，不重复计时。
+            if (newEvents && event.Topic === REPORT_TOPICS.caseStop && stopObservedAt === null) {
+                budget.restart();
             }
-            if (stopObservedAt === 0
+            if (stopObservedAt === null
                     && (event.Topic === REPORT_TOPICS.planStop
                         || event.Topic === REPORT_TOPICS.runStop)) {
-                stopObservedAt = Date.now();
+                stopObservedAt = task.monotonicMs();
             }
         }
     };
-    scanBufferedEvents();
-    while (Date.now() < deadline) {
+    scanBufferedEvents(false);
+    while (budget.remainingMs() > 0) {
         task.checkCancelled();
-        if (stopObservedAt > 0 && Date.now() - stopObservedAt >= settleMs) {
-            return;
-        }
-        const message = receiveMessage(Math.max(
-            1, Math.min(RECEIVE_POLL_INTERVAL_MS, deadline - Date.now())));
+        const limit = stopObservedAt === null ? RECEIVE_POLL_INTERVAL_MS
+            : Math.min(RECEIVE_POLL_INTERVAL_MS, settleMs - (task.monotonicMs() - stopObservedAt));
+        const remaining = budget.remainingMs(limit);
+        if (!remaining) break;
+        const message = receiveMessage(remaining);
         if (message === null || message === undefined) {
             continue;
         }
         if (routeProtocolMessage(message)) {
-            scanBufferedEvents();
+            scanBufferedEvents(true);
         }
     }
-    if (stopObservedAt === 0) {
+    if (stopObservedAt === null) {
         throw new Error(
-            `等待 VCarEA Plan 执行完成超时（${timeoutMs} ms）：`
+            `等待 VCarEA Plan 执行完成超时（${budget.timeoutMs} ms）：`
             + "未收到 Plan/Stop 或 Run/Stop 报告事件");
     }
 }

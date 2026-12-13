@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {matchingEvents, openFaultDiagnostic} from "../sdk/canoe/open_diagnostics.js";
+import {matchingEvents, openFaultDiagnostic} from "../canoe_test_adapter/scripts/sdk/canoe/open_diagnostics.js";
 
 const fault = {code: "COM_ERROR", details: {member: "Open", hresult: "0x80010105"}};
 const guid = "00e546f2-f69e-4f72-bf33-15da77f3e4bc";
@@ -30,11 +30,11 @@ test("原始 Open 故障触发一次查询，无匹配、无 PID、读取失败�
     const cli = {readSystemEvents(channel, ms) {
         reads++;
         assert.equal(channel, "Application");
-        assert.ok(ms > 0 && ms <= 300000);
+        assert.equal(ms, 3600);
         return {records:[], truncated:false};
     }};
-    const task = {delay() {}};
-    const query = (e, pid, channel = cli) => openFaultDiagnostic(e, "input://dir/A.cfg", "18", pid, Date.now(), channel, task);
+    const task = {sleep(ms) { assert.equal(ms, 2000); }, monotonicMs() { return 2200; }};
+    const query = (e, pid, channel = cli) => openFaultDiagnostic(e, "input://dir/A.cfg", "18", pid, 100, channel, task);
     assert.equal(await query({...fault, details:{...fault.details, member:"Start"}}, 12), "");
     assert.equal(await query({...fault, details:{member:"Open", hresult:"0x80070057"}}, 12), "");
     assert.match(await query(fault, null), /未取得实例 PID/);

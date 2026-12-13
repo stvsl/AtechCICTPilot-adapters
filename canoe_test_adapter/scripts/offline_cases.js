@@ -12,18 +12,14 @@
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 
-import { projectCaseTree, readProjectCases } from "@sdk/canoe/project_cases.js";
-import { loadProjectPlan } from "@sdk/canoe/project_plan.js";
+import { projectCaseTree, readProjectCases } from "./sdk/canoe/project_cases.js";
+import { loadProjectPlan } from "./sdk/canoe/project_plan.js";
 
 export function provideCases(input) {
-    const files = input && typeof input === "object" ? input.files : null;
-    const projectUri = files && typeof files.CANOE_PROJECT === "string"
-        ? files.CANOE_PROJECT.trim() : "";
-    if (!projectUri) {
-        return { version: 2, nodes: [] };
-    }
-    const extractionRoot = "temp://canoe-offline-cases-" + Date.now()
-        + "-" + Math.floor(Math.random() * 1000000000);
+    if (!input?.files?.CANOE_PROJECT) return {version: 2, nodes: []};
+    const projectUri = task.input("CANOE_PROJECT");
+    // 每个扫描请求都有独立临时根。
+    const extractionRoot = "temp://canoe-offline-cases";
     fs.extractZip(projectUri, extractionRoot);
     const devices = input && typeof input === "object" ? input.devices : null;
     const deviceVersion = devices && typeof devices.CANOE_VERSION === "string"

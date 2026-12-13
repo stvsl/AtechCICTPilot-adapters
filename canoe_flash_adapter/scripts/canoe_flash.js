@@ -1,11 +1,10 @@
-import { optionalRequirement } from "@utils/input.js";
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 
 import {
     CanoeSession, canoeStartMode, collectionCount, collectionItems,
     errorMessage, optionalProperty, release, throwIfAutomationDisconnected
-} from "@sdk/canoe/session.js";
+} from "./sdk/canoe/session.js";
 
 /*
  * CANoe Automation 模型保留在适配器中；宿主只提供通用 COM 桥，
@@ -207,18 +206,13 @@ function verdictPassed(verdict) {
 }
 
 function nativePathToWorkspaceUri(nativePath) {
-    if (!nativePath || !projectRootUri) {
-        return "";
+    if (!nativePath || !projectRootUri) return "";
+    try {
+        return fs.uriWithin(projectRootUri, String(nativePath));
+    } catch (error) {
+        if (["NOT_FOUND", "PERMISSION_DENIED", "INVALID_URI", "INVALID_ARGUMENT"].includes(error.code)) return "";
+        throw error;
     }
-    const root = fs.nativePath(projectRootUri).replace(/\\/g, "/").replace(/\/$/, "");
-    const candidate = String(nativePath).replace(/\\/g, "/");
-    const lowerRoot = root.toLowerCase();
-    const lowerCandidate = candidate.toLowerCase();
-    if (lowerCandidate !== lowerRoot && !lowerCandidate.startsWith(`${lowerRoot}/`)) {
-        return "";
-    }
-    const relative = candidate.substring(root.length).replace(/^\/+/, "");
-    return relative ? `${projectRootUri}/${relative}` : projectRootUri;
 }
 
 function reportPathUri() {
@@ -328,7 +322,7 @@ export async function prepare(projectPackage, softwarePackage) {
     firmwareUri = `${inputDirectoryUri}/${firmwareName}`;
     fs.copy(softwarePackage, firmwareUri, true);
 
-    const parametersUri = optionalRequirement("FLASH_PARAMETERS");
+    const parametersUri = task.input("FLASH_PARAMETERS");
     if (parametersUri) {
         const parameters = readJson(parametersUri, "FLASH_PARAMETERS");
         const variables = parameters.sysVariables || parameters.SysVariables
@@ -427,7 +421,7 @@ export async function flash() {
     flashModule.set("ExecuteRepeatedly", false);
     flashModule.call("Start");
     flashStarted = true;
-    await wait.delay(100, {onCancel: stopFlashModule});
+    await wait.delay(100);
     await wait.until(() => {
         const finished = moduleFinished();
         if (!finished) {
@@ -439,8 +433,7 @@ export async function flash() {
         timeoutMs: timeout,
         intervalMs: 500,
         description: "FlashDownLoad 刷写完成",
-        isReady: (value) => value === true,
-        onCancel: stopFlashModule
+        isReady: (value) => value === true
     });
     reportUri = reportPathUri();
     const reportedVersion = extractReportedVersion(reportUri);

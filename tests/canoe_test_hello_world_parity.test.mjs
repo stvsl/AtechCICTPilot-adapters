@@ -24,9 +24,9 @@ const { setFixtureRoot } = await import("./support/atech_fs_stub.mjs");
 const hello = await import(
     "../hello_world_adapter/scripts/hello_world/project_cases.js");
 const canoePlan = await import(
-    "../sdk/canoe/project_plan.js");
+    "../canoe_test_adapter/scripts/sdk/canoe/project_plan.js");
 const canoe = await import(
-    "../sdk/canoe/project_cases.js");
+    "../canoe_test_adapter/scripts/sdk/canoe/project_cases.js");
 
 /*
  * 合成工程包：同时覆盖 JSON .cfg、配置 → 测试设置 → 测试环境链路、测试节点引用的

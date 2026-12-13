@@ -15,7 +15,7 @@ import {
     isVxtModule,
     moduleSuffix,
     testReferences
-} from '../sdk/canoe/canoe_test_modules.js';
+} from '../hello_world_adapter/scripts/sdk/canoe/canoe_test_modules.js';
 
 const CFG = [
     'VModule 1 Begin_Of_Object',

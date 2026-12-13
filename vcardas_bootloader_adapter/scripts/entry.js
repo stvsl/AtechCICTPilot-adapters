@@ -53,7 +53,7 @@ function saveSnapshot(name, snapshot, startedAt) {
             && snapshot.Executed === snapshot.Total && snapshot.Failed === 0
             && snapshot.Passed === snapshot.Total
             ? "passed" : completed ? "failed" : "none",
-        durationMs: previous && previous.finished ? previous.durationMs : Date.now() - startedAt,
+        durationMs: previous && previous.finished ? previous.durationMs : task.monotonicMs() - startedAt,
         finished: completed,
         message: `${snapshot.Result || snapshot.State || "运行中"} / ${snapshot.EndReason || ""}`});
     reportResults();
@@ -64,9 +64,9 @@ export function prepare() {
     packedOutputs.clear();
     const rootUri = "workspace://project";
     task.info("解压工程，完整校验全部目标、CAPL、DLL、profile.ini 和打包依赖");
-    fs.extractArchive(task.requirement("CONFIG_PACKAGE"), rootUri);
+    fs.extractArchive(task.input("CONFIG_PACKAGE"), rootUri);
     plan = createExecutionPlan(rootUri,
-        task.requirement("APP_FILE"), task.requirement("DRIVER_FILE"));
+        task.input("APP_FILE"), task.input("DRIVER_FILE"));
     prepareTestSetupLayout(plan.projectUri);
     taskCase.publish({configId: "vcardas", name: "VCarDAS 刷写目标",
         nodes: plan.targets.map((target) => ({nodeId: target.name, name: target.name, type: "case"}))});
@@ -145,7 +145,7 @@ export function selectModules() {
 
 export function runTarget(index) {
     const target = plan.targets[index];
-    const startedAt = Date.now();
+    const startedAt = task.monotonicMs();
     task.checkpoint();
     try {
         taskCase.start(target.name, {configId: "vcardas"});
@@ -161,7 +161,7 @@ export function runTarget(index) {
     } catch (error) {
         const current = results.get(target.name);
         results.set(target.name, {...current, name: target.name, result: "failed",
-            durationMs: Date.now() - startedAt, finished: true,
+            durationMs: task.monotonicMs() - startedAt, finished: true,
             message: String(error.message || error).substring(0, 4096)});
         reportResults();
         activeTarget = null;
@@ -186,7 +186,7 @@ export function cleanup() {
         const current = results.get(activeTarget.name);
         if (!current || !current.finished) {
             results.set(activeTarget.name, {...current, name: activeTarget.name,
-                result: "failed", finished: true, durationMs: Date.now() - activeTarget.startedAt,
+                result: "failed", finished: true, durationMs: task.monotonicMs() - activeTarget.startedAt,
                 message: "执行中断，详见任务错误及本轮收尾快照"});
         }
         activeTarget = null;

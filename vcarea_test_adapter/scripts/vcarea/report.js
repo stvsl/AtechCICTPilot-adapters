@@ -1,3 +1,4 @@
+import {deadline} from "@atech/utils/time.js";
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 
@@ -10,13 +11,14 @@ import {
     receiveMessage,
     reportBusyRetry,
     reportTimeout,
+    responseTimeout,
     request,
     responseFromMessage,
     routeProtocolMessage,
     subscribe,
     unsubscribe,
 } from "./protocol.js";
-import {sha256Hex} from "./sha256.js";
+import {sha256Hex} from "@atech/utils/hash.js";
 
 // 内部系统全量接受：报告包数量与报告总字节数不再设上限（用户口径）。
 const RECEIVE_POLL_INTERVAL_MS = 250;
@@ -216,19 +218,23 @@ export function downloadReport(reportPath, reportIndex, requestedTypes = []) {
     const packets = Object.create(null);
     let receivedPacketCount = 0;
     const pushRequest = createRequest({PushVoucher: metadata.voucher});
-    const deadline = Date.now() + reportTimeout();
+    const budget = deadline(reportTimeout(), task.monotonicMs);
+    const sendPush = () => {
+        const remaining = budget.remainingMs(responseTimeout());
+        if (remaining > 0) publishJson(TOPICS.reportPushRequest, pushRequest, remaining);
+    };
     let pushAcknowledged = false;
     const busyState = {count: 0, reportedAt: 0};
     try {
         // 必须先订阅报告主题再请求推送，避免首包在订阅完成前丢失。
-        publishJson(TOPICS.reportPushRequest, pushRequest);
+        sendPush();
         while (receivedPacketCount < metadata.packetCount || !pushAcknowledged) {
             task.checkCancelled();
-            if (Date.now() >= deadline) {
+            const remaining = budget.remainingMs(RECEIVE_POLL_INTERVAL_MS);
+            if (!remaining) {
                 throw new Error("等待 VCarEA 报告数据包超时");
             }
-            const message = receiveMessage(Math.max(
-                1, Math.min(RECEIVE_POLL_INTERVAL_MS, deadline - Date.now())));
+            const message = receiveMessage(remaining);
             if (message === null || message === undefined) {
                 continue;
             }
@@ -240,9 +246,8 @@ export function downloadReport(reportPath, reportIndex, requestedTypes = []) {
                     // 已收到的分包按 index 去重，重复推送也不会污染结果。
                     reportBusyRetry(
                         busyState, TOPICS.reportPushResponse, busyMessage);
-                    publishJson(TOPICS.reportPushRequest, pushRequest);
-                    task.delay(Math.max(1, Math.min(
-                        busyRetryInterval(), deadline - Date.now())));
+                    budget.sleep(busyRetryInterval());
+                    sendPush();
                     continue;
                 }
                 const response = responseFromMessage(

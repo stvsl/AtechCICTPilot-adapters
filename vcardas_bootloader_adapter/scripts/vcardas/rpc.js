@@ -1,5 +1,6 @@
 import * as websocket from "@atech/websocket";
 import * as task from "@atech/task";
+import {deadline} from "@atech/utils/time.js";
 
 const SDK_URL = "ws://localhost:8777";
 
@@ -37,9 +38,9 @@ export class RpcConnection {
         }
         let response;
         try {
-            const deadline = Date.now() + timeoutMs;
+            const budget = deadline(timeoutMs, this.task.monotonicMs);
             this.api.sendText(this.handle, JSON.stringify(request), timeoutMs);
-            const remaining = deadline - Date.now();
+            const remaining = budget.remainingMs();
             if (remaining <= 0) {
                 throw new Error(`${method} RPC 超时`);
             }

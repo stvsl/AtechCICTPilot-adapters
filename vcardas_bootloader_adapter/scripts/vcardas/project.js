@@ -8,15 +8,6 @@ function parentUri(uri) {
     return uri.substring(0, uri.lastIndexOf("/"));
 }
 
-function sourceFileName(uri, propertyId) {
-    const name = fileName(uri);
-    const parent = parentUri(uri);
-    // 离线任务直接执行和导出重载的目录不同，但都会给文件增加六位序号。
-    const isSnapshot = parent === `input://${propertyId}_files`
-        || parent === `input://${propertyId}/files`;
-    return isSnapshot ? name.replace(/^\d{6}_/, "") : name;
-}
-
 export function readFirmwareGroups(uris, propertyId) {
     if (propertyId !== "APP_FILE" && propertyId !== "DRIVER_FILE") {
         throw new Error(`不支持的刷写文件类别：${propertyId}`);
@@ -33,7 +24,7 @@ export function readFirmwareGroups(uris, propertyId) {
         if (fs.stat(uri).type !== "file") {
             throw new Error(`${propertyId} 输入不是文件：${uri}`);
         }
-        const name = sourceFileName(uri, propertyId);
+        const name = fs.stat(uri).name;
         const dot = name.lastIndexOf(".");
         const extension = name.substring(dot).toLowerCase();
         const supported = extension === ".rsa" || extension === ".hex"

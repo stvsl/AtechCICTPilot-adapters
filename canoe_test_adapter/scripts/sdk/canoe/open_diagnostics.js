@@ -71,8 +71,8 @@ export async function openFaultDiagnostic(error, cfg, version, processId, starte
     const label = prefix + " · PID=" + pid;
     try {
         // 给 Windows 错误报告留出落盘时间，每次 Open 故障只发起一次有界读取。
-        await task.delay(2000);
-        const interval = Math.min(300000, Math.max(1, Date.now() - startedAt + 1500));
+        task.sleep(2000);
+        const interval = Math.min(300000, Math.max(1, task.monotonicMs() - startedAt + 1500));
         const response = cli.readSystemEvents("Application", interval);
         const rows = matchingEvents(response.records, pid);
         const summary = rows.length ? rows.slice(0, 6).join("\n") : "未查到与此进程匹配的事件";

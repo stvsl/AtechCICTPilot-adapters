@@ -13,7 +13,9 @@ const taskStub = "data:text/javascript," + encodeURIComponent(`
     export function isCancelled() { return false; }
     export function checkCancelled() {}
     export function checkpoint() { return 0; }
-    export function delay() {}
+    export function activeTimeMs() { return 0; }
+    export const monotonicMs = activeTimeMs;
+    export function sleep() {}
     export function publish() {}
     export function start() {}
     export function finish() {}

@@ -615,21 +615,22 @@ def validate_manifest_metadata(files: dict[str, bytes], manifest: dict) -> None:
 def distributed(name: str) -> bool:
     """判断条目是否进入分发包；生成物与调试专用文件只在源目录保留。"""
     parts = name.split("/")
-    return (parts[0] != ".git"
+    return (parts[0] not in (".git", ".atech-dev")
+            and name not in ("jsconfig.json", "pyrightconfig.json")
             and "ui_src" not in parts
             and "__pycache__" not in parts
             and not name.lower().endswith(".pyc")
             and parts[-1] not in SOURCE_ONLY)
 
 
-def shared_imports(data: bytes) -> set[str]:
-    """按构建约定收集静态依赖，保持包内路径与源码导入完全一致。"""
+def local_alias_imports(data: bytes) -> set[str]:
+    """识别旧别名的静态导入，供本包文件校验。"""
     if b"@utils/" not in data and b"@sdk/" not in data:
         return set()
     try:
         source = data.decode("utf-8-sig")
     except UnicodeDecodeError as error:
-        raise contract(f"invalid UTF-8 shared import: {error}") from error
+        raise contract(f"invalid UTF-8 package import: {error}") from error
     found = set()
     # 独立打包器仅依赖 Python 标准库。按项目约定识别静态声明，跳过注释与字符串。
     token = re.compile(
@@ -643,62 +644,55 @@ def shared_imports(data: bytes) -> set[str]:
             continue
         if (not is_safe_path(name)
                 or not re.fullmatch(r"@(?:utils|sdk/[a-z0-9_-]+)/[a-z0-9_-]+\.js", name)):
-            raise contract(f"invalid shared module: {name}")
+            raise contract(f"invalid package module: {name}")
         found.add(name)
     return found
 
 
-def bundle_shared(root: Path, files: dict[str, bytes]) -> None:
-    pending = set()
-    for name, data in files.items():
-        if distributed(name) and name.endswith((".js", ".mjs")):
-            pending.update(shared_imports(data))
-    total = sum(map(len, files.values()))
-    while pending:
-        name = pending.pop()
-        if name in files:
-            continue
-        relative = name.replace("@utils/", "utils/javascript/").removeprefix("@")
-        path = root.parent
-        for part in relative.split("/"):
-            path = path / part
-            if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
-                raise contract(f"linked shared module: {name}")
-        if (not path.is_file() or path.resolve().as_posix() != path.as_posix()
-                or path.stat().st_size > 8 * 1024 * 1024):
-            raise contract(f"missing, unsafe or oversized shared module: {name}")
-        with path.open("rb") as stream:
-            data = stream.read(8 * 1024 * 1024 + 1)
-        total += len(data)
-        if len(data) > 8 * 1024 * 1024 or total > ARCHIVE_BYTES_LIMIT or len(files) >= 100_000:
-            raise contract(f"shared module exceeds package limits: {name}")
-        pending.update(shared_imports(data))
-        files[name] = data
+def checked_source(source: Path) -> Path:
+    source = source.absolute()
+    for path in (*reversed(source.parents), source):
+        if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+            raise contract(f"plugin source must not traverse a link: {path}")
+    root = source.resolve()
+    if root != source:
+        raise contract(f"plugin source must not traverse a link: {source}")
+    return root
 
 
 def snapshot(source: Path) -> dict[str, bytes]:
-    """有界源码快照：拒绝符号链接、非普通文件与不安全路径。"""
-    root = source.resolve()
+    """源码快照只读取插件目录内的普通文件。"""
+    root = checked_source(source)
     if not root.is_dir():
         raise PackError("io", f"plugin source is not a directory: {root}")
     files: dict[str, bytes] = {}
     for path in sorted(root.rglob("*")):
-        if path.relative_to(root).parts[0].lower() in ("@utils", "@sdk"):
-            raise contract(f"reserved shared module path: {path}")
-        if path.is_symlink():
-            raise contract(f"plugin input must not be a symbolic link: {path}")
+        if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+            raise contract(f"plugin input must not be a link: {path}")
         if not path.is_file():
             continue
+        resolved = path.resolve()
+        if resolved != path or not resolved.is_relative_to(root):
+            raise contract(f"plugin input escapes its source root: {path}")
         relative = path.relative_to(root).as_posix()
         parts = relative.split("/")
+        if (relative.startswith("scripts/sdk/utils/")
+                or relative.startswith("@atech/utils/")
+                or relative.startswith("atech/utils/")):
+            raise contract(f"{relative}: generic utilities are provided by the client runtime")
         # 本地调试配置与已生成的产物既不进包，也不参与内容摘要：它们变化不消耗轮次。
         # DSL 源文件不在此列——它是构建输入，但要由 distributed() 挡在分发包之外。
-        if (parts[0] == ".git" or "ui_src" in parts or "__pycache__" in parts
+        if (parts[0] in (".git", ".atech-dev") or "ui_src" in parts or "__pycache__" in parts
+                or relative in ("jsconfig.json", "pyrightconfig.json")
                 or relative.lower().endswith(".pyc")
                 or parts[-1] in GENERATED_ONLY):
             continue
         files[relative] = path.read_bytes()
-    bundle_shared(root, files)
+    for path, data in files.items():
+        if distributed(path) and path.endswith((".js", ".mjs")):
+            for name in local_alias_imports(data):
+                if not distributed(name) or name not in files:
+                    raise contract(f"{path}: module must be packaged locally: {name}")
     return files
 
 
@@ -1037,7 +1031,7 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
           force: bool = False, policy: str = "advance", expected: str | None = None,
           if_needed: bool = False, host_validator: Path | None = None) -> dict:
     """打包一次：与 Qt 版相同的目录布局与回执，账本在成功后才推进。"""
-    source = source.resolve()
+    source = checked_source(source)
     output_root = output_root.resolve()
     ledger_path = ledger_path.resolve()
     if output_root.is_relative_to(source) or ledger_path.is_relative_to(source):
@@ -1282,7 +1276,7 @@ def main(argv: list[str]) -> int:
             result = verify(repo, output_root, ledger_path)
         elif args.action == "validate":
             ledger = load_ledger(ledger_path) if args.ledger is not None else {"builds": []}
-            _, result, data = prepare_archive(args.source.resolve(), ledger, "advance", None,
+            _, result, data = prepare_archive(args.source, ledger, "advance", None,
                                               args.host_validator)
             result.update({"ok": True, "status": "valid", "archive_bytes": len(data),
                            "archive_sha256": checksum(data)})

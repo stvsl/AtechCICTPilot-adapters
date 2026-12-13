@@ -1,4 +1,4 @@
-import { moduleCases, projectIndex } from "@sdk/canoe/project_index.js";
+import { moduleCases, projectIndex } from "./project_index.js";
 // 离线扫描和执行共用解析器。扫描调用方可以传入进度回调。
 import * as fs from "@atech/fs";
 
@@ -6,7 +6,7 @@ import {
     parseTestEnvironment,
     resolveProjectReference,
     referenceNameCandidates
-} from "@sdk/canoe/canoe_test_environment.js";
+} from "./canoe_test_environment.js";
 import {
     caplSourceCases,
     compiledModuleCases,
@@ -14,7 +14,7 @@ import {
     groupModuleCases,
     moduleSuffix,
     testReferences
-} from "@sdk/canoe/canoe_test_modules.js";
+} from "./canoe_test_modules.js";
 
 const MAX_CASE_NAME_LENGTH = 4096;
 const MAX_GROUP_NAME_LENGTH = 256;

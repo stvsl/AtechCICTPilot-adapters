@@ -27,13 +27,13 @@ if (typeof nodeModule.registerHooks === "function") {
 
 const { setFixtureRoot, readCount } = await import("./support/atech_fs_stub.mjs");
 const { loadProjectPlan } = await import(
-    "../sdk/canoe/project_plan.js");
+    "../canoe_test_adapter/scripts/sdk/canoe/project_plan.js");
 const { projectCaseTree, readProjectCases } = await import(
-    "../sdk/canoe/project_cases.js");
-const { parseCaseSelectionText, planSelectedCases } = await import(
+    "../canoe_test_adapter/scripts/sdk/canoe/project_cases.js");
+const { planSelectedCases } = await import(
     "../canoe_test_adapter/scripts/canoe_test/case_selection.js");
 const modules = await import(
-    "../sdk/canoe/canoe_test_modules.js");
+    "../canoe_test_adapter/scripts/sdk/canoe/canoe_test_modules.js");
 
 /* 测试替身用 temp://root/<包内相对路径> 表示工程包；固定根名便于断言。 */
 const FIXTURE_ROOT_URI = "temp://root";
@@ -286,8 +286,7 @@ test("V2 同名用例按叶子 ID 分发到唯一 CFG", (t) => {
     const second = leaves(tree.nodes[1])[0];
     assert.notEqual(first.id, second.id);
     assert.deepEqual(Object.keys(second).sort(), ["id", "name", "type"]);
-    const selection = parseCaseSelectionText(JSON.stringify({version: 2, caseIds: [second.id]}));
-    const { plans } = planSelectedCases(configurations, selection);
+    const { plans } = planSelectedCases(configurations, [second.id]);
     assert.deepEqual(plans.map(item => item.configuration), ["b.cfg"]);
     assert.deepEqual(plans[0].testCaseNames, ["C1"]);
     assert.equal(leaves({children: plans[0].nodes})[0].nodeId, second.id);
@@ -296,11 +295,12 @@ test("V2 同名用例按叶子 ID 分发到唯一 CFG", (t) => {
     assert.throws(() => planSelectedCases(configurations, ["gone"]));
 });
 
-test("拒绝旧格式、空选择和重复 ID", () => {
-    for (const invalid of [[{caseName:"x"}], [], {version:2,caseIds:[]},
-        {version:2,caseIds:["c","c"]}, {version:2,caseIds:["c"],variant:"A"}]) {
-        assert.throws(() => parseCaseSelectionText(JSON.stringify(invalid)));
-    }
+test("未指定选择时按配置全量执行，重复选择同一工程叶子不生成批次", t => {
+    const configurations = sharedEnvironmentProject(t);
+    const {plans} = planSelectedCases(configurations, []);
+    assert.deepEqual(plans.map(plan => plan.configuration), ["a.cfg", "b.cfg"]);
+    const id = leaves(projectCaseTree(configurations).nodes[0])[0].id;
+    assert.throws(() => planSelectedCases(configurations, [id, id]), /重复/);
 });
 
 test("XML Variant 继承组条件，公共用例按变体独立分批，同名同级保留身份", t => {

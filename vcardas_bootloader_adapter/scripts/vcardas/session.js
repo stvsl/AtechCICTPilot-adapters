@@ -1,4 +1,5 @@
 import * as task from "@atech/task";
+import {deadline} from "@atech/utils/time.js";
 
 import {RpcConnection} from "./rpc.js";
 
@@ -90,7 +91,7 @@ function selectedCaseCount(nodes, moduleName) {
 export class VcardasSession {
     constructor(native, {
         taskApi = task, rpcFactory = () => new RpcConnection(),
-        now = () => Date.now(), readyTimeoutMs = 120000, runTimeoutMs = 1800000,
+        now = taskApi.monotonicMs, readyTimeoutMs = 120000, runTimeoutMs = 1800000,
         reportTimeoutMs = 60000, destroyTimeoutMs = 120000, pollMs = 500
     } = {}) {
         this.native = native;
@@ -110,13 +111,14 @@ export class VcardasSession {
     }
 
     wait(read, accept, timeoutMs, description, cleanup = false) {
-        const deadline = this.now() + timeoutMs;
+        const budget = deadline(timeoutMs, this.now);
         while (true) {
             if (!cleanup) { this.task.checkCancelled(); this.native.checkGuard(); }
             const result = read();
             if (accept(result)) { return result; }
-            if (this.now() >= deadline) { throw new Error(`等待${description}超时`); }
-            this.task.delay(Math.min(this.limits.pollMs, deadline - this.now()), cleanup);
+            const remaining = budget.remainingMs();
+            if (remaining === 0) { throw new Error(`等待${description}超时`); }
+            this.task.sleep(Math.min(this.limits.pollMs, remaining));
         }
     }
 
@@ -344,13 +346,14 @@ export class VcardasSession {
                 this.limits.runTimeoutMs, `${module.name} 测试结束`);
         }
         const finalResult = snapshot.Result;
-        const deadline = this.now() + this.limits.reportTimeoutMs;
+        const budget = deadline(this.limits.reportTimeoutMs, this.now);
         while (!["Ready", "Failed", "Unavailable"].includes(snapshot.ReportState)) {
-            if (this.now() >= deadline) {
+            const remaining = budget.remainingMs();
+            if (remaining === 0) {
                 this.task.warning(`${module.name} 本轮测试已结束，等待报告超时`);
                 break;
             }
-            this.task.delay(this.limits.pollMs);
+            this.task.sleep(Math.min(this.limits.pollMs, remaining));
             snapshot = read();
             if (!snapshot.IsFinal || snapshot.Result !== finalResult) {
                 throw new Error(`${module.name} 本轮终态发生不一致变化`);

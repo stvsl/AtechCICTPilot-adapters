@@ -6,7 +6,7 @@
     "PackageId": "vcardas_bootloader_adapter",
     "PackageNameCN": "VCarDAS Boot刷写适配器",
     "PackageNameEN": "VCarDAS BootLoader Flash Tool Adapter",
-    "PackageVersion": "1.2.0",
+    "PackageVersion": "1.3.1",
     "DescriptionCN": "VCarDAS Boot刷写工具",
     "DescriptionEN": "Match App and Driver firmware to BOOT flashing test modules in a VCarDAS project",
     "Author": "DOTRUST",

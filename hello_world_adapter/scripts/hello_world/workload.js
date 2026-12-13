@@ -1,11 +1,9 @@
-import { CaseResults } from "@utils/results.js";
-import { progressInRange } from "@utils/progress.js";
-import { optionalRequirementText, optionalRequirement } from "@utils/input.js";
+import { CaseResults } from "@atech/utils/results.js";
+import { progressInRange } from "@atech/utils/progress.js";
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 import * as taskCase from "@atech/task/case";
 
-import { parseCaseSelectionText } from "@utils/cases.js";
 import {
     buildExecutionCases,
     loadProjectCases,
@@ -62,7 +60,7 @@ async function simulateTestCases(executionCases, testCaseDurationMs) {
         results.start(item.configId, item.caseId, item.name);
         task.info("正在执行 " + item.configName + " / "
                   + (item.unit === "" ? item.name : item.unit + " / " + item.name));
-        await task.delay(testCaseDurationMs);
+        task.sleep(testCaseDurationMs);
         task.resetTimeout();
 
         const casePassed = testCasePassed();
@@ -91,7 +89,7 @@ export async function validateInput(testCaseDurationUri) {
         0,
         maximumTestCaseDurationMs);
 
-    const projectUri = optionalRequirement("CANOE_PROJECT");
+    const projectUri = task.input("CANOE_PROJECT");
     if (projectUri === "") {
         throw new Error("必须提供 CANOE_PROJECT");
     }
@@ -99,7 +97,7 @@ export async function validateInput(testCaseDurationUri) {
     const project = loadProjectCases(projectUri, {
         extractionRoot: projectExtractionUriPrefix + "-" + Date.now()
     });
-    const selection = parseCaseSelectionText(optionalRequirementText("TEST_CASE_IDS"));
+    const selection = task.input("TEST_CASE_IDS") ?? [];
     const execution = buildExecutionCases(project, selection);
     if (project.configurations.length === 0 || project.caseNames.length === 0) {
         throw new Error("工程包没有可枚举的测试用例：请提供配置引用的测试环境 "
@@ -136,7 +134,7 @@ export async function validateInput(testCaseDurationUri) {
                  ? "（其中 " + projectSummary.unenumeratedCaseCount
                    + " 条仅存在于平台用例树）" : ""));
     task.progress(10);
-    await task.delay(100);
+    task.sleep(100);
 }
 
 /*

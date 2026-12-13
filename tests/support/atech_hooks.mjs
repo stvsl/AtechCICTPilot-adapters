@@ -13,19 +13,17 @@ const STUBS = {
     "@atech/fs": new URL("./atech_fs_stub.mjs", import.meta.url).href,
     "@atech/task": new URL("./atech_task_stub.mjs", import.meta.url).href
 };
+const CLIENT_UTILS = new URL("../../../runtime/language/javascript/src/client_utils/", import.meta.url);
 
-function moduleUrl(specifier) {
-    if (specifier.startsWith("@utils/")) {
-        return new URL("../../utils/javascript/" + specifier.slice(7), import.meta.url).href;
-    }
-    if (specifier.startsWith("@sdk/")) {
-        return new URL("../../" + specifier.slice(1), import.meta.url).href;
-    }
-    return STUBS[specifier];
+function clientUtility(specifier) {
+    if (!specifier.startsWith("@atech/utils/")) return undefined;
+    return new URL(specifier.slice("@atech/utils/".length), CLIENT_UTILS).href;
 }
 
 export function resolveSync(specifier, context, nextResolve) {
-    const stub = moduleUrl(specifier);
+    const utility = clientUtility(specifier);
+    if (utility !== undefined) return {url: utility, shortCircuit: true};
+    const stub = STUBS[specifier];
     if (stub !== undefined) {
         return { url: stub, shortCircuit: true };
     }
@@ -33,7 +31,9 @@ export function resolveSync(specifier, context, nextResolve) {
 }
 
 export async function resolve(specifier, context, nextResolve) {
-    const stub = moduleUrl(specifier);
+    const utility = clientUtility(specifier);
+    if (utility !== undefined) return {url: utility, shortCircuit: true};
+    const stub = STUBS[specifier];
     if (stub !== undefined) {
         return { url: stub, shortCircuit: true };
     }

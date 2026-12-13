@@ -1,5 +1,5 @@
 import * as task from "@atech/task";
-import { optionalProperty, propertyOr, throwIfAutomationDisconnected } from "@sdk/canoe/session.js";
+import { optionalProperty, propertyOr, throwIfAutomationDisconnected } from "../sdk/canoe/session.js";
 
 // CANoe 集合从 1 开始。执行前定位不能忽略中途失败的项，否则会漏掉仍被勾选的用例。
 export function selectionItems(collection) {
@@ -184,14 +184,14 @@ function applySelection(nodes, xml, tick, parentChanged = false) {
 
 export function selectedCases(units, mode, targets, configure = false) {
     const xml = mode === "communication";
-    let nextLog = Date.now() + 5000;
+    let nextLog = task.monotonicMs() + 5000;
     let visited = 0;
     const tick = () => {
         if (++visited % 16 !== 0) return;
         task.checkpoint();
-        if (configure && Date.now() >= nextLog) {
+        if (configure && task.monotonicMs() >= nextLog) {
             task.info("正在选择用例，累计检查了 " + visited + " 个节点（含回读）");
-            nextLog = Date.now() + 5000;
+            nextLog = task.monotonicMs() + 5000;
         }
     };
     task.checkCancelled();

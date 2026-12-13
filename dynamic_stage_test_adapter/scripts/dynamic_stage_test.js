@@ -10,19 +10,8 @@ const state = {
 };
 
 function integerInput(key, fallback, minimum, maximum) {
-    let value = task.option(key, fallback);
-    let uri;
-    try {
-        // 与离线和平台任务保持一致：需求值来自宿主隔离的输入文件。
-        uri = task.requirement(key);
-    } catch (error) {
-        if (error.code !== "NOT_FOUND") {
-            throw error;
-        }
-    }
-    if (uri !== undefined) {
-        value = fs.readText(uri).trim();
-    }
+    const input = task.input(key) ?? task.option(key, fallback);
+    const value = typeof input === "string" ? input.trim() : input;
     if ((typeof value !== "string" && typeof value !== "number")
         || String(value).trim() === "" || !/^[0-9]+$/.test(String(value))) {
         throw new Error(key + " 必须为非负整数");
@@ -100,7 +89,7 @@ export function executeDynamicStage(index, context) {
     }
     task.info("正在执行动态阶段 dynamic_" + index);
     task.checkpoint();
-    task.delay(state.config.delayMs);
+    task.sleep(state.config.delayMs);
     if (state.config.failAtStage === index) {
         throw new Error("按测试配置注入失败：dynamic_" + index);
     }

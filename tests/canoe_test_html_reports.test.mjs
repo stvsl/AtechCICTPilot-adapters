@@ -8,6 +8,8 @@ const entryUrl = new URL("../canoe_test_adapter/scripts/canoe_test.js", import.m
 const runtimeStub = "data:text/javascript," + encodeURIComponent(`
     export const fixture = {};
     export function device() { return "19"; }
+    export function activeTimeMs() { return 0; }
+    export const monotonicMs = activeTimeMs;
     export function setPauseHandlers() {}
     export function info() {}
     export function checkCancelled() {}
