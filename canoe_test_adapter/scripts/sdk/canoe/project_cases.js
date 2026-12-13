@@ -365,7 +365,7 @@ function testEnvironmentUnits(configurationFile, content, files, cache, report) 
             fail("无法读取测试环境 " + file.relative);
         }
         const parsed = cachedEnvironment(cache, file, environment);
-        units.push({targets: moduleCases(file, environmentPath, parsed, environment)});
+        units.push({targets: moduleCases(file, environmentPath, parsed)});
     }
     return { units, source };
 }
@@ -620,7 +620,7 @@ function configurationUnits(configurationFile, content, files, cache, report) {
                 complete = false;
                 continue;
             }
-            units.push({targets: moduleCases(file, environmentPath, parsed, cachedModuleText(cache, file))});
+            units.push({targets: moduleCases(file, environmentPath, parsed)});
             if (!sources.includes("test-environment")) {
                 sources.push("test-environment");
             }

@@ -45,7 +45,7 @@ registerHooks({
                 batch = createBatchState();
                 canoe.configuration = configuration;
                 batch.activeProject = { Index: 1, TestCaseNames: names.slice() };
-                run.configurationPlans = [{ configId: "fixture", testCaseNames: names.slice(), targets: locations || names.map((name,i) => ({name,caseId:"id"+i})) }];
+                run.configurationPlans = [{ configId: "fixture", testCaseNames: names.slice(), targets: locations || names.map((name,i) => ({name,casePath:["fixture",name],executionNodeId:"case_"+(i+1)})) }];
                 await configureProjectTests();
                 return batch.selectedTestCases.map((item) => item.name);
             }
@@ -212,7 +212,7 @@ for (const mode of ["communication", "vtest"]) {
     });
 }
 
-test("TestVariant 切换后重新枚举，仅勾选 ident 对应的同名用例", async () => {
+test("TestVariant 切换后重新枚举，同路径的同名用例全部勾选", async () => {
     const state = fixture("communication");
     const module = state.module;
     const first = new Element("common", [], {Ident:"T1"});
@@ -224,13 +224,37 @@ test("TestVariant 切换后重新枚举，仅勾选 ident 对应的同名用例"
         }
         set(name,value);
     };
-    const target = {caseId:"c2",module:"module",modulePath:"module.vxt",variant:"Sport",
-        name:"common",ident:"T2"};
-    assert.deepEqual(await configureFixture(state.configuration, ["common"],[target]), ["common"]);
-    assert.equal(first.get("Enabled"),false);
+    const target = {casePath:["module","Sport","common"],executionNodeId:"case_1",
+        module:"module",modulePath:"module.vxt",variant:"Sport",name:"common"};
+    const duplicate = {...target,executionNodeId:"case_2"};
+    assert.deepEqual(await configureFixture(state.configuration, ["common"],[target,duplicate]), ["common","common"]);
+    assert.equal(first.get("Enabled"),true);
     assert.equal(second.get("Enabled"),true);
     assert.equal(module.get("TestVariant"),"Sport");
-    await assert.rejects(configureFixture(state.configuration,["common"],[{...target,ident:""}]),/唯一定位/);
+});
+
+test("重复用例不依赖 Automation Ident 并全部选择", async () => {
+    const state = fixture("communication");
+    const first = new Element("DuplicateTitleProbe", [], {Ident: "tcid-first"});
+    const second = new Element("DuplicateTitleProbe", [], {Ident: "tcid-second"});
+    state.module.children = [first, second];
+    const target = {casePath:["cfg","module","DuplicateTitleProbe"],
+        executionNodeId:"case_1",module:"module",modulePath:"module.vxt",
+        name:"DuplicateTitleProbe"};
+    const duplicate = {...target,executionNodeId:"case_2"};
+    assert.deepEqual(await configureFixture(state.configuration,
+        ["DuplicateTitleProbe","DuplicateTitleProbe"], [target,duplicate]),
+        ["DuplicateTitleProbe","DuplicateTitleProbe"]);
+    assert.equal(first.get("Enabled"), true);
+    assert.equal(second.get("Enabled"), true);
+});
+
+test("编译 TestUnit 用例按名称选择", async () => {
+    const state = fixture("vtest");
+    const target = {casePath:["cfg","chosen"],executionNodeId:"case_1",name:"chosen"};
+    assert.deepEqual(await configureFixture(state.configuration, ["chosen"], [target]), ["chosen"]);
+    assert.equal(state.chosen.get("Enabled"), true);
+    assert.equal(state.sibling.get("Enabled"), false);
 });
 
 test("TestVariant 回读未生效时中止配置", async () => {
@@ -238,7 +262,8 @@ test("TestVariant 回读未生效时中止配置", async () => {
     state.module.set = () => {};
     state.module.properties.TestVariant = "A";
     await assert.rejects(configureFixture(state.configuration,["chosen"],[
-        {caseId:"c",module:"module",modulePath:"module.vxt",variant:"B",name:"chosen"}
+        {casePath:["cfg","module","B","chosen"],executionNodeId:"case_1",
+            module:"module",modulePath:"module.vxt",variant:"B",name:"chosen"}
     ]), /切换未生效/);
 });
 
@@ -255,7 +280,8 @@ test("按名称选择第二个 TestConfiguration，等待 Profile 生效再读�
             return ++reads < 2 ? "Basis" : "Comfort";
         }
     };
-    const target = {caseId:"c",testConfiguration:"tests",profile:"Comfort",unit:"module",name:"chosen"};
+    const target = {casePath:["cfg","tests","Comfort","module","chosen"],
+        executionNodeId:"case_1",testConfiguration:"tests",profile:"Comfort",unit:"module",name:"chosen"};
     assert.deepEqual(await configureFixture(state.configuration,["chosen"],[target]),["chosen"]);
     assert.ok(reads >= 3);
 });
@@ -291,7 +317,8 @@ function xmlFixture(sizes) {
     const { root, module, configuration } = state;
     root.properties.Enabled = module.properties.Enabled = true;
     module.properties.SequenceEx = new Collection(groups);
-    const target = { module: "module", name: "用例0", caseId: "id", groups: [{ name: "组0" }] };
+    const target = {module:"module",name:"用例0",casePath:["cfg","module","组0","用例0"],
+        executionNodeId:"case_1",groups:[{name:"组0"}]};
     const run = () => configureFixture(configuration, [target.name], [target]);
     return { ...state, groups, reads, writes, illegal, target, run };
 }

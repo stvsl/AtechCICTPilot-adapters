@@ -1,10 +1,9 @@
-import { caseIndex } from "@atech/utils/cases.js";
 import * as task from "@atech/task";
+import { caseIndex } from "@atech/utils/cases.js";
 
 // 本地索引包含执行定位信息。跨平台传输时只暴露纯目录树。
 export function projectIndex(configurations) {
-    const index = caseIndex("cfg-v2");
-    const occurrences = new Map();
+    const index = caseIndex("canoe");
     for (const cfg of configurations) {
         const root = index.directory(index.root, cfg.path);
         for (const item of cfg.cases) {
@@ -22,27 +21,34 @@ export function projectIndex(configurations) {
                 add("unit", item.unit);
             }
             for (const group of item.groups || []) {
-                add("group", group.name, [group.ident, group.name, group.position]);
+                add("group", group.name, [group.name, group.position]);
             }
-            const key = [item.name, item.ident || "", item.revision || ""];
-            const identity = JSON.stringify([parent.id, key]);
-            const ordinal = occurrences.get(identity) || 0;
-            occurrences.set(identity, ordinal + 1);
-            index.leaf(parent, [...key, ordinal], { ...item, cfg, configId: root.id });
+            const caseData = { ...item, cfg,
+                configId: "cfg_" + task.sha256(cfg.path) };
+            delete caseData.ident;
+            delete caseData.moduleIdent;
+            delete caseData.revision;
+            if (caseData.groups) {
+                caseData.groups = caseData.groups.map(({name}) => ({name}));
+            }
+            index.leaf(parent, caseData);
         }
     }
     return index;
 }
 
-export function moduleCases(file, environmentPath, parsed, source) {
+export function moduleCases(file, environmentPath, parsed) {
     const stem = path => path.split("/").pop().replace(/\.[^.]+$/, "");
-    const revision = task.sha256(source);
-    return parsed.cases.map(item => ({
-        ...item, revision,
-        unit: item.groups.map(group => group.name).join(" / "),
-        module: parsed.title || stem(file.relative),
-        moduleIdent: parsed.moduleIdent,
-        modulePath: file.relative,
-        environment: stem(environmentPath), environmentPath
-    }));
+    return parsed.cases.map(item => {
+        const {groups = [], ...caseData} = item;
+        delete caseData.ident;
+        return {
+            ...caseData,
+            groups: groups.map(({name}) => ({name})),
+            unit: groups.map(group => group.name).join(" / "),
+            module: parsed.title || stem(file.relative),
+            modulePath: file.relative,
+            environment: stem(environmentPath), environmentPath
+        };
+    });
 }

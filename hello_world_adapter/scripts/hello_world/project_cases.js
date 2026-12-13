@@ -1,4 +1,4 @@
-import { executionNodes } from "@atech/utils/cases.js";
+import { executionCaseNodeIds, executionNodes } from "@atech/utils/cases.js";
 import { projectIndex } from "../sdk/canoe/project_index.js";
 import * as fs from "@atech/fs";
 import { readProjectCases } from "../sdk/canoe/project_cases.js";
@@ -63,12 +63,24 @@ export function projectCaseTree(project) {
 
 export function buildExecutionCases(project, selection) {
     const index = projectIndex(project.configurations);
-    const cases = index.resolve(selection).map(({caseId, name, configId, cfg, unit}) =>
-        ({caseId, name, configId, configName: cfg.path, unit}));
-    const selected = new Set(cases.map(item => item.caseId));
-    const configurations = index.tree.nodes.map(root => ({
-        configId: root.id, name: root.name, nodes: executionNodes(root.children, selected)
-    })).filter(item => item.nodes.length);
+    const targets = index.resolve(selection);
+    const cases = [];
+    const configurations = [];
+    for (const root of index.tree.nodes) {
+        const selected = targets.filter(item => item.cfg.path === root.name);
+        if (!selected.length) continue;
+        const paths = new Set(selected.map(item => JSON.stringify(item.casePath.slice(1))));
+        const nodes = executionNodes(root.children, paths, selected[0].configId + "_");
+        const nodeIds = executionCaseNodeIds(nodes);
+        if (nodeIds.length !== selected.length) {
+            throw new Error("用例名称路径无法对应执行列表");
+        }
+        configurations.push({configId: selected[0].configId, name: root.name, nodes});
+        selected.forEach((item, index) => cases.push({
+            nodeId: nodeIds[index], casePath: item.casePath, name: item.name, configId: item.configId,
+            configName: item.cfg.path, unit: item.unit
+        }));
+    }
     return { configurations, cases, unenumerated: [], warnings: [] };
 }
 

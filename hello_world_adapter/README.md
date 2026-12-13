@@ -27,7 +27,7 @@ cmake --build --preset=dev-fast --target plugin_hello_world_adapter
    节点引用的测试模块（VXmlTestNode 只取 .vxt/.xml，VCaplTestNode 取
    .can/.cin/.c/.cbf）或 JSON .cfg 的 TestUnit/TestCase；可带 canoe.json 声明版本组
    与配置列表。
-2. 点击 TEST_CASE_IDS 的「选择用例」，树来自工程包解析结果；留空执行工程内
+2. 点击 TEST_CASE_PATHS 的「选择用例」，树来自工程包解析结果；留空执行工程内
    全部可枚举用例。
 3. 填写单条执行时长（短任务可用 0 毫秒）并提交。
 
@@ -68,7 +68,7 @@ Communication_Test.vxt  <testgroup ident="TG0"><capltestcase name="TG0_TC1_SC01"
   解析按模块分块进行，规模由工程本身决定；这不是解释器缺陷规避——脚本层曾用于绕开 Boa `indexOf`/`split` 二次复杂度的分块正则扫描已在
   引擎修复后移除（见 CHANGELOG 2026-12-08）。
 - 枚举完整时保持严格失败：选中工程包外的用例仍明确报
-  `TEST_CASE_IDS 中的用例不在工程包内`。
+  `TEST_CASE_PATHS 中的用例不在工程包内`。
 
 ## 文档与维护
 

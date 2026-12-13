@@ -142,7 +142,6 @@ export function parseTestEnvironment(content) {
     const stack = [];
     const items = [];
     let title = "";
-    let moduleIdent = "";
     const tags = TAG_PATTERN;
     tags.lastIndex = 0;
     let match;
@@ -156,11 +155,9 @@ export function parseTestEnvironment(content) {
         }
         const attr = attributesOf(match[3]);
         const name = displayName(attr);
-        const ident = (attr.ident || "").trim();
         const allowed = (attr.variants || "").trim().split(/\s+/).filter(Boolean);
         if (tag === "testmodule") {
             title = name;
-            moduleIdent = ident;
         } else if (tag === "variant") {
             const alias = (attr.name || "").trim();
             if (!alias || variants.includes(alias)) {
@@ -169,11 +166,11 @@ export function parseTestEnvironment(content) {
             variants.push(alias);
         } else if (tag === "testgroup") {
             if (!/\/\s*$/.test(match[3])) {
-                stack.push({ name, ident, allowed, position: match.index });
+                stack.push({ name, allowed, position: match.index });
             }
         } else if (name) {
             items.push({ name: (attr.name || "").trim() || name, title: name,
-                ident, groups: stack.slice(), allowed });
+                groups: stack.slice(), allowed });
         }
     }
     for (const item of items) {
@@ -193,5 +190,5 @@ export function parseTestEnvironment(content) {
             }
         }
     }
-    return { title, moduleIdent, cases };
+    return { title, cases };
 }

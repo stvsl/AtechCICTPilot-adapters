@@ -304,7 +304,7 @@ function clearInterruptedCase() {
     const item = batch.pendingCases.get(batch.runningCaseId);
     if (!item) return;
     run.caseResults.finish(currentPlan().configId, item.nodeId, item.name,
-        "none", "测试中断，未取得判定");
+        "none", "测试中断，未取得判定", item.casePath);
     batch.runningCaseId = null;
 }
 
@@ -328,18 +328,18 @@ function pollTestCases(stopped = false) {
             break;
         }
         if (stopped) startCase(item);
-        const {nodeId, testUnit, id, name} = item;
+        const {nodeId, testUnit, name, casePath} = item;
         const verdict = String(read.value);
         const passed = state === VERDICT_PASSED;
-        run.caseResults.finish(currentPlan().configId, nodeId, name || id,
-            passed ? "passed" : "failed", verdict);
+        run.caseResults.finish(currentPlan().configId, nodeId, name,
+            passed ? "passed" : "failed", verdict, casePath);
         batch.runningCaseId = null;
         batch.pendingCases.delete(nodeId);
-        batch.results.push({nodeId, testUnit, id, name, verdict, passed});
+        batch.results.push({nodeId, testUnit, name, verdict, passed});
         batch.lastCaseProgressAt = task.monotonicMs();
         task.resetTimeout();
         task.info(`[CANoe 用例结果] ${batch.results.length}/${batch.expectedResultCount} · `
-            + `${id} · ${passed ? "通过" : "未通过"}（原始判定 ${verdict}）`);
+            + `${name} · ${passed ? "通过" : "未通过"}（原始判定 ${verdict}）`);
     }
 }
 
@@ -351,15 +351,15 @@ function configureUnits(units) {
         throw new Error("CANoe 启用的用例数与执行计划不符");
     }
     if (!explicit) {
-        batch.selectedTestCases.forEach((item, i) => { item.nodeId = caseNodeId(plan, i); });
-        publishCaseList(plan, batch.selectedTestCases.map(item => item.name || item.id));
+        batch.selectedTestCases.forEach((item, i) => { item.nodeId = caseRunKey(plan, i); });
+        publishCaseList(plan, batch.selectedTestCases.map(item => item.name));
     }
     batch.expectedResultCount = batch.selectedTestCases.length;
     return Array.from(new Set(batch.selectedTestCases.map(item => item.owner)));
 }
 
-function caseNodeId(plan, position) {
-    return plan.configId + "_case_" + (position + 1);
+function caseRunKey(plan, position) {
+    return `${plan.configId}_case_${position + 1}`;
 }
 
 function configurationName(plan) {
@@ -377,7 +377,7 @@ function publishCaseList(plan, names) {
         configId: plan.configId,
         name: configurationName(plan),
         nodes: plan.nodes || names.map((name, index) => ({
-            nodeId: caseNodeId(plan, index), type: "case", name, status: "none"
+            nodeId: caseRunKey(plan, index), type: "case", name, status: "none"
         }))
     });
 }
@@ -956,11 +956,11 @@ export async function prepare(projectPackage) {
     const project = loadProjectPlan(run.projectRootUri, canoe.version);
     run.projectRootUri = project.rootUri;
     const configurations = readProjectCases(project);
-    const selection = task.input("TEST_CASE_IDS") ?? [];
+    const selection = task.input("TEST_CASE_PATHS") ?? [];
     const planned = planSelectedCases(configurations, selection);
     run.configurationPlans = assignReportPrefixes(planned.plans);
     if (run.configurationPlans.length === 0) {
-        throw new Error("TEST_CASE_IDS 没有对应的 CANoe 工程或用例");
+        throw new Error("TEST_CASE_PATHS 没有对应的 CANoe 工程或用例");
     }
     if (run.configurationPlans.length > 990) {
         throw new Error("CANOE_PROJECT 中的 .cfg 文件数量超过动态阶段上限");

@@ -5,10 +5,10 @@
 
 ## 工程发现顺序
 
-任务通过 `TEST_CASE_IDS` 平台用例选择指定用例。用例树由 `OfflineCaseProvider` 从
-工程包解析，选择结果按 V2 叶子 ID传给插件。
+任务通过 `TEST_CASE_PATHS` 平台用例选择指定用例。用例树由 `OfflineCaseProvider` 从
+工程包解析，选择结果按 V2 名称路径传给插件。同一路径匹配多个用例时全部执行。
 
-未提供 `TEST_CASE_IDS` 时，适配器在压缩包中查找唯一的 `canoe.json`：
+未提供 `TEST_CASE_PATHS` 时，适配器在压缩包中查找唯一的 `canoe.json`：
 
 - 找到时，筛选 `CanoeVersion` 小于或等于设备 `CANOE_VERSION` 的版本组，取其中最高版本；
 - 版本组内的 `Configuration` 按 JSON 数组顺序执行；
@@ -48,14 +48,16 @@ canoe-project.zip
 
 ## 指定测试用例
 
-`TEST_CASE_IDS` 只接受 V2 对象，例如 `{"version":2,"caseIds":["c_001"]}`。实际 ID 必须来自本次工程扫描。目录和用例均允许同名，ID 全树唯一。已选 ID 无法识别、重复、为空或无法唯一定位到 Automation 对象时停止相应执行，禁止猜测。
+`TEST_CASE_PATHS` 只接受 V2 对象，例如 `{"version":2,"paths":[["project/bench.cfg","环境","Variant B","TC_01"]]}`。每条路径必须来自当前工程扫描。树中目录和用例均允许同名。重复完整路径选择一次后会执行所有匹配项。未知路径、重复路径、空路径或路径未能匹配到预期 Automation 项时停止相应执行。
+
+CANoe 的 TCID 或 XML ident 不参与选择路径。插件按名称路径建立执行计划。同一路径有多个扫描项时会将它们全部加入计划，并逐项与 Automation 对象核对。
 
 XML 用例按 CFG、测试环境、测试模块、Variant、嵌套组、用例显示，省略缺失的层级。读取 `<variant name="A">描述</variant>` 的 name 作为别名，组和用例的 `variants="A B"` 条件逐层取交集。公共用例在每个适用别名下独立出现。显式选择按模块和别名分批，设置 `TestVariant` 后回读并重新枚举。
 
-vTESTstudio 可在真实 CFG 旁放置导出的可用用例清单，例如 `Bench.cfg.cases.json`。编译后的 TestUnit 无法直接离线枚举时需要此清单。支持以下数据，单元中的用例名称必须能在该 Profile 下唯一定位。
+vTESTstudio 可在真实 CFG 旁放置导出的可用用例清单，例如 `Bench.cfg.cases.json`。编译后的 TestUnit 无法直接离线枚举时需要此清单。用例项可用字符串或 `{Name, TCID}` 对象。选择按 Profile、TestUnit 和用例名称组成的路径传递。同一路径对应多条用例时全部执行。
 
 ```json
-{"TestConfigurations":[{"Name":"Seat","VariantProfiles":[{"Name":"Comfort","TestUnits":[{"Name":"UnitA","TestCases":["CheckSeat"]}]}]}]}
+{"TestConfigurations":[{"Name":"Seat","VariantProfiles":[{"Name":"Comfort","TestUnits":[{"Name":"UnitA","TestCases":[{"Name":"CheckSeat","TCID":"7c1a4dd1-33c0-4558-9019-4e577bafc5be"}]}]}]}]}
 ```
 
 按名称找到唯一 TestConfiguration，调用 `SetVariantProfileAsync`，等待 `GetCurrentVariantProfile` 返回目标名称，再读取 TestUnits。切换失败、超时或读回不符均不得启动该批次。没有 Profile 的配置可以直接在 TestConfiguration 下列出 TestUnits。

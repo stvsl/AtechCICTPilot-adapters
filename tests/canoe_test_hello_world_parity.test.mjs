@@ -203,7 +203,7 @@ test("未被引用的 .vxt 不进入任何配置（严格按 cfg 独立，无兜
     );
 });
 
-test("hello_world 按 ID 只执行所属配置的同名用例", (t) => {
+test("hello_world 按名称路径只执行所属配置的用例", (t) => {
     const root = writeFixture({
         "pkg/one.cfg": [
             "VCaplTestNode 7 Begin_Of_Object",
@@ -228,7 +228,7 @@ test("hello_world 按 ID 只执行所属配置的同名用例", (t) => {
         extractionRoot: "temp://hello-plan"
     });
     const allCases = hello.buildExecutionCases(project, []).cases;
-    const selected = hello.buildExecutionCases(project, [allCases[1].caseId]);
+    const selected = hello.buildExecutionCases(project, [allCases[1].casePath]);
     assert.deepEqual(selected.cases.map((item) => item.configName), ["pkg/two.cfg"]);
     assert.throws(() => hello.buildExecutionCases(project, [{caseName:"C1"}]));
     // 未选择时仍执行全部配置。
@@ -237,7 +237,7 @@ test("hello_world 按 ID 只执行所属配置的同名用例", (t) => {
         ["pkg/one.cfg", "pkg/two.cfg"]);
     assert.throws(() => hello.buildExecutionCases(project, [
         { caseName: "C1", variant: "pkg/gone.cfg" }
-    ]), /ID/);
+    ]), /名称路径/);
 });
 
 test("嵌套清单保留完整配置路径，允许引用归档内的上级目录模块", t => {

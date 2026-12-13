@@ -5,7 +5,7 @@
 | 输入 | 必填 | 规则 |
 | --- | --- | --- |
 | CANOE_PROJECT | 是 | .zip；CANoe 风格工程包，解析 canoe.json、配置引用的测试环境（.tse/.vxt）与 JSON .cfg |
-| TEST_CASE_IDS | 否 | case_selection；V2 选择对象；留空时执行工程内全部可枚举用例 |
+| TEST_CASE_PATHS | 否 | case_selection；V2 名称路径；同一路径匹配项全部执行；留空时执行工程内全部可枚举用例 |
 | TEST_CASE_DURATION_MS | 是 | 整数毫秒，0～60000；每条用例的模拟执行时长 |
 
 无设备属性，也不查询任何设备绑定：本插件只读清单输入与工程包，canoe.json 的
@@ -122,12 +122,12 @@ TestUnits[].TestCases / TestCaseNames 的每一项可以是字符串或 {"Name":
 
 - 配置数、用例数与出现次数都不设上限；工程包与单个文件大小也不设上限；
 - 只保留名称结构校验：用例名最长 4096 字符、测试单元名最长 256 字符；
-- 未知配置、缺失 .cfg、非法路径、空用例名、多个 canoe.json、重复用例名都
-  直接失败或在树中按首次出现合并，不静默丢弃。
+- 未知配置、缺失 .cfg、非法路径、空用例名和多个 canoe.json 会直接失败。
+  同名用例保留为独立叶子，同一完整名称路径会匹配并执行全部叶子。
 
 ## 选择树与选择语义
 
-`OfflineCaseProvider` 返回 V2 目录树。节点只有 `directory` 和 `case` 两种，每个节点具有全树唯一的 ID。配置、模块、变体和组均显示为目录。工作流输入 `TEST_CASE_IDS` 是 `{"version":2,"caseIds":["c_001"]}`，ID 必须来自实际扫描。执行事件与结构化结果复用该 ID。省略可选输入时执行所有可枚举用例，显式空数组、未知 ID、重复 ID 和旧格式均拒绝。
+`OfflineCaseProvider` 返回 V2 名称树。节点只有 `directory` 和 `case` 两种，不包含 ID。配置、模块、Variant 和组均显示为目录。工作流输入 `TEST_CASE_PATHS` 是 `{"version":2,"paths":[["project/a.cfg","Unit A","C01"]]}`。同一完整路径对应多个叶子时全部执行。省略可选输入时执行所有可枚举用例，空路径、未知路径、重复路径和旧格式均拒绝。
 
 ## 产物（模拟测试报告）
 
@@ -147,7 +147,7 @@ TestUnits[].TestCases / TestCaseNames 的每一项可以是字符串或 {"Name":
 | 阶段导出 | 行为 |
 | --- | --- |
 | prepareWorkspace | 创建 workspace://hello-world，重置状态并写入 context.json |
-| validateInput | 校验单条执行时长，解析 CANOE_PROJECT 与 TEST_CASE_IDS，发布待执行用例树 |
+| validateInput | 校验单条执行时长，解析 CANOE_PROJECT 与 TEST_CASE_PATHS，发布待执行用例树 |
 | helloWorld | 按工程配置/单元/用例逐条模拟；输出开始/结束日志与批量进度 |
 | verifyResult | 校验执行位置数、统计与三份随包报告可读，生成并回读工作区执行摘要 |
 | publishReport | 把三份随包报告复制到 artifact:// 并发布 REPORT_HTML/REPORT_PDF/REPORT_XML |

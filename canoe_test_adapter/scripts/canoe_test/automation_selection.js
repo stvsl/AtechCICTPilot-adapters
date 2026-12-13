@@ -37,40 +37,50 @@ function groupLabels(object, xml) {
 }
 
 function matchesGroup(group, labels) {
-    return labels.some(label => label && (label === group.name || label === group.ident));
+    return labels.some(label => label && label === group.name);
 }
 
 function matchesLocation(target, candidate) {
     if (target.unit && !target.module && target.unit !== candidate.testUnit) return false;
-    if (target.ident && candidate.ident && target.ident !== candidate.ident) return false;
-    if (!(target.ident && target.ident === candidate.ident)
-            && ![target.name, target.title].some(label => label
-                && (label === candidate.name || label === candidate.id))) return false;
+    if (![target.name, target.title].some(label => label
+            && (label === candidate.name || label === candidate.title))) return false;
     const groups = target.groups || [];
     if (!groups.length) return true;
     return groups.length === candidate.parents.length && groups.every((group, i) =>
-        (!group.name && !group.ident) || matchesGroup(group, candidate.parents[i].labels));
+        !group.name || matchesGroup(group, candidate.parents[i].labels));
 }
 
 // 分组位置只用于扫描标识。运行时不能凭顺序猜测两个同名对象的身份。
 function bindTargets(targets, cases) {
     const byLabel = new Map();
     for (const item of cases) {
-        for (const label of new Set([item.name, item.ident, item.id])) {
+        for (const label of new Set([item.name, item.title])) {
             if (!label) continue;
             if (!byLabel.has(label)) byLabel.set(label, []);
             byLabel.get(label).push(item);
         }
     }
+    const groups = new Map();
     for (const target of targets) {
-        const possible = new Set([target.ident, target.name, target.title]
+        const key = JSON.stringify(target.casePath);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(target);
+    }
+    for (const group of groups.values()) {
+        const target = group[0];
+        const possible = new Set([target.name, target.title]
             .flatMap(label => byLabel.get(label) || []));
         const found = Array.from(possible).filter(item => matchesLocation(target, item));
-        if (found.length !== 1 || found[0].nodeId) {
-            throw new Error("CANoe 无法唯一定位所选用例 " + target.name + " (" + target.caseId + ")");
+        if (found.length !== group.length || found.some(item => item.nodeId)) {
+            throw new Error("CANoe 用例名称路径无法唯一定位到全部预期执行项 " + target.name);
         }
-        found[0].nodeId = target.caseId;
-        for (const parent of found[0].parents) parent.selected = true;
+        found.forEach((item, index) => {
+            item.nodeId = group[index].executionNodeId;
+            item.casePath = group[index].casePath;
+        });
+        for (const item of found) {
+            for (const parent of item.parents) parent.selected = true;
+        }
     }
 }
 
@@ -92,19 +102,17 @@ function writeState(object, enabled) {
     }
 }
 
-function caseInfo(object, xml, needIdent) {
-    // 通信测试的组不支持 Ident / Verdict，用例不支持 SequenceEx。
-    const ident = xml && needIdent ? String(optionalProperty(object, "Ident") || "") : "";
+function caseInfo(object, xml, needTitle) {
     const name = String(propertyOr(object, xml ? ["Name"] : ["Caption", "Name"], "")
-        || (xml && optionalProperty(object, "Title")) || ident || "");
-    const id = xml ? ident || name : String(optionalProperty(object, "Id") || name);
-    return { name, id, ident };
+        || (xml && needTitle && optionalProperty(object, "Title")) || "");
+    const title = xml && needTitle ? String(optionalProperty(object, "Title") || name) : name;
+    return { name, title };
 }
 
 function readTree(units, xml, targets, verify, tick) {
     const explicit = targets.length > 0;
-    const needIdent = !explicit || targets.some(item => item.ident);
     const cases = [];
+    const needTitle = xml && explicit && targets.some(item => item.title && item.title !== item.name);
     // 仅 VXT 提供了完整的 XML 分组路径。无路径的目标保留全树匹配。
     const prune = xml && explicit && targets.every(item => item.groups?.length);
     function walk(collection, owner, testUnit, parents, enabled, paths) {
@@ -114,16 +122,17 @@ function readTree(units, xml, targets, verify, tick) {
             const checked = stateOf(object, explicit);
             const node = { object, checked, selected: false };
             if (leaf) {
-                const objectName = caseInfo(object, xml, needIdent);
+                const objectName = caseInfo(object, xml, needTitle);
                 const item = { ...objectName, object, owner, testUnit,
-                    parents, enabled: enabled && checked, location: JSON.stringify([testUnit, cases.length, objectName.id]) };
+                    parents, enabled: enabled && checked,
+                    location: JSON.stringify([testUnit, cases.length, objectName.name]) };
                 node.item = item;
                 cases.push(item);
             } else {
                 node.labels = groupLabels(object, xml);
                 const nested = prune ? paths.filter(item => {
                     const group = item.groups[parents.length];
-                    return group && ((!group.name && !group.ident) || matchesGroup(group, node.labels));
+                    return group && (!group.name || matchesGroup(group, node.labels));
                 }) : paths;
                 // 首次只记录无关组；复核时若组仍启用，则逐项核实其下的用例。
                 if (!prune || nested.length || (verify && enabled && checked)) {

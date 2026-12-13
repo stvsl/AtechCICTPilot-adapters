@@ -57,7 +57,7 @@ async function simulateTestCases(executionCases, testCaseDurationMs) {
     for (let index = 0; index < total; ++index) {
         task.checkCancelled();
         const item = executionCases[index];
-        results.start(item.configId, item.caseId, item.name);
+        results.start(item.configId, item.nodeId, item.name);
         task.info("正在执行 " + item.configName + " / "
                   + (item.unit === "" ? item.name : item.unit + " / " + item.name));
         task.sleep(testCaseDurationMs);
@@ -65,8 +65,9 @@ async function simulateTestCases(executionCases, testCaseDurationMs) {
 
         const casePassed = testCasePassed();
         task.info(item.name + (casePassed ? " 执行完成 -通过" : " 执行完成 -失败"));
-        results.finish(item.configId, item.caseId, item.name,
-            casePassed ? "passed" : "failed", casePassed ? "" : "模拟测试用例执行失败");
+        results.finish(item.configId, item.nodeId, item.name,
+            casePassed ? "passed" : "failed",
+            casePassed ? "" : "模拟测试用例执行失败", item.casePath);
 
         const executed = index + 1;
         if (executed % progressStep === 0 || executed === total) {
@@ -97,7 +98,7 @@ export async function validateInput(testCaseDurationUri) {
     const project = loadProjectCases(projectUri, {
         extractionRoot: projectExtractionUriPrefix + "-" + Date.now()
     });
-    const selection = task.input("TEST_CASE_IDS") ?? [];
+    const selection = task.input("TEST_CASE_PATHS") ?? [];
     const execution = buildExecutionCases(project, selection);
     if (project.configurations.length === 0 || project.caseNames.length === 0) {
         throw new Error("工程包没有可枚举的测试用例：请提供配置引用的测试环境 "
@@ -105,7 +106,7 @@ export async function validateInput(testCaseDurationUri) {
     }
 
     if (execution.cases.length === 0) {
-        throw new Error("工程包与 TEST_CASE_IDS 没有可执行用例");
+        throw new Error("工程包与 TEST_CASE_PATHS 没有可执行用例");
     }
     for (const warning of execution.warnings) {
         task.warning(warning);

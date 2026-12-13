@@ -87,7 +87,7 @@
             }
         },
         {
-            "id": "TEST_CASE_IDS",
+            "id": "TEST_CASE_PATHS",
             "nameCN": "测试用例",
             "nameEN": "Test Cases",
             "type": "case_selection",

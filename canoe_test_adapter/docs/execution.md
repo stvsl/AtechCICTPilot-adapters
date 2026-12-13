@@ -48,9 +48,9 @@
 
 优先级如下：
 
-1. 提供 `TEST_CASE_IDS` 时，按 V2 叶子 ID 查找配置、环境、模块、Variant 或 Profile 和用例。每个批次独立执行并分别发布报告。
+1. 提供 `TEST_CASE_PATHS` 时，按 V2 名称路径查找配置、环境、模块、Variant 或 Profile 和用例。每个批次独立执行并分别发布报告，同一路径匹配的全部用例都会执行。
    每个配置的 `.cfg` 路径相对于 `canoe.json` 所在目录。
-2. 未提供 `TEST_CASE_IDS` 且存在唯一 `canoe.json` 时，解析版本组，筛选
+2. 未提供 `TEST_CASE_PATHS` 且存在唯一 `canoe.json` 时，解析版本组，筛选
    `CanoeVersion <= CANOE_VERSION`，选择最高兼容版本。该版本组的 `Configuration`
    数组顺序就是执行顺序；路径相对于 `canoe.json` 所在目录。
 3. 没有 `canoe.json` 时，递归查找全部 `.cfg`，以相对路径排序后执行。
@@ -117,8 +117,7 @@ HTML 由目标 CANoe 安装中的 `Exec64/sabcmd.exe` 使用 `Report/onepage.xsl
 模块成功启动后只标记本模块的用例为运行中，按批次和本批已完成数量分配 10% 至 95% 的进度，正常汇总后到 100%。每条用例取得 Verdict 后更新对应行，不同 CFG 或测试单元的同名用例各自保留判定。
 
 收尾阶段（`collectArtifacts`）还会通过 `task.reportResult()` 把逐用例 Verdict 与
-通过 / 失败统计上报宿主。显式选择时 `caseId` 沿用 V2 叶子 ID，未指定时采用批次内生成的 ID。`result`
-为 `passed` / `failed`，`message` 记录原始 Verdict。统计覆盖全部已执行用例，逐用例
+通过 / 失败统计上报宿主。`result` 为 `passed` / `failed`，`message` 记录原始 Verdict。统计覆盖全部已执行用例，逐用例
 明细按实际结果全量上报（不再有 5000 条上限）。未执行任何用例时不上报，
 不会把“未执行”伪造成“全部通过”。
 
@@ -147,7 +146,7 @@ HTML 由目标 CANoe 安装中的 `Exec64/sabcmd.exe` 使用 `Report/onepage.xsl
 | 输入 | 要求 |
 | --- | --- |
 | `CANOE_PROJECT` | 必填 `.zip`，含一个或多个 `.cfg`，可含 `canoe.json` |
-| `TEST_CASE_IDS` | 可选平台用例选择列表，由离线用例树生成 |
+| `TEST_CASE_PATHS` | 可选平台用例选择路径，由 V2 离线用例树生成 |
 | `CANOE_REPORT_TYPE` | 必填多选：`vtestreport`、`XML`、`HTML`、`PDF` |
 | `CANOE_VERSION` | 必填 CANoe 主版本 15、16、17、18、19 或 20 |
 | `NEW_CANOE_WHEN_START` | 必填布尔值：启动新实例或附加当前实例 |

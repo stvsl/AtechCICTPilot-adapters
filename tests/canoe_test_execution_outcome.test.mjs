@@ -40,6 +40,9 @@ const runtimeStub = "data:text/javascript," + encodeURIComponent(`
 
 registerHooks({
     resolve(specifier, context, nextResolve) {
+        if (specifier.startsWith("@atech/utils/")) {
+            return resolveSync(specifier, context, nextResolve);
+        }
         if (specifier.startsWith("@atech/")) {
             return { url: runtimeStub, shortCircuit: true };
         }

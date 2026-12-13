@@ -3,6 +3,12 @@
 本文件记录本插件对外的行为变更。每次修改插件内容都要在这里追加一条，并确认
 `PackageInfo.json` 的 `PackageVersion` 已在本文中出现；`tools/plugin_pack.py` 会校验这一点。
 
+## 1.3.1 - 2026-12-13
+
+- 扫描到 CANoe 用例 TCID 时将其作为叶子和回执身份；同一 TCID 在多个配置、Variant 或组路径出现时附加稳定路径散列。
+- 执行时按 CANoe Automation `Ident` 核对 TCID；动态结果按配置和 TCID 生成 `nodeId`，缺少身份字段时使用配置内序号。
+- 编译后 TestUnit 的导出清单支持在用例项中附带 `TCID`，供离线选择树和执行定位共用。
+
 ## 1.3.0 - 2026-12-13
 
 - 通用时间、输入、进度和用例工具改由客户端运行时提供；CANoe 工程与会话 SDK 继续由本插件维护。运行时 API 保持 1.0。

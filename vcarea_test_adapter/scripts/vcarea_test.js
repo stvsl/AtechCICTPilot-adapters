@@ -35,7 +35,7 @@ import {
 } from "./vcarea/protocol.js";
 import { downloadReport } from "./vcarea/report.js";
 import * as taskCase from "@atech/task/case";
-import { executionNodes } from "@atech/utils/cases.js";
+import { executionCaseNodeIds, executionNodes } from "@atech/utils/cases.js";
 import { planIndex } from "./vcarea/selection.js";
 
 // 导出名称与阶段切分保持和 CANoe 测试适配器一致：prepare、launch、
@@ -431,11 +431,18 @@ function selectPlans(entries) {
     const plans = planIndex(available.map(item => item.RelativePath));
     const byPath = new Map(available.map(item => [item.RelativePath, item]));
     const selected = plans.resolve(requestedPlans);
+    const paths = new Set(selected.map(item => JSON.stringify(item.casePath)));
+    const nodes = executionNodes(plans.tree.nodes, paths);
+    const nodeIds = executionCaseNodeIds(nodes);
+    if (nodeIds.length !== selected.length) {
+        throw new Error("VCarEA Plan 名称路径无法对应执行列表");
+    }
     taskCase.publish({
         configId: "vcarea", name: "VCarEA",
-        nodes: executionNodes(plans.tree.nodes, new Set(selected.map(item => item.caseId)))
+        nodes
     });
-    return selected.map(item => ({ ...byPath.get(item.path), caseId: item.caseId }));
+    return selected.map((item, index) => ({ ...byPath.get(item.path),
+        nodeId: nodeIds[index], casePath: item.casePath }));
 }
 
 function updateVariables() {
@@ -675,7 +682,7 @@ export function prepare(projectPackage) {
     if (planFiles.length === 0) {
         throw new Error("VCarEA 工程目录中未找到 .plan 测试计划文件");
     }
-    requestedPlans = task.input("TEST_PLAN_IDS") ?? [];
+    requestedPlans = task.input("TEST_PLAN_PATHS") ?? [];
     planIndex(planFiles.map(entry => projectRelativePath(entry.uri))).resolve(requestedPlans);
     reportTypes = parseReportTypes();
     configuredWorkDirectory = optionalDevice("VCAR_EA_WORK_DIR");
@@ -844,7 +851,7 @@ export function execute() {
         activePlanPath = selected.NativePath;
         activeEventStart = reportEventCount();
         activeExecutionResult = {
-            CaseId: selected.caseId, Plan: selected.Path, ContainedCases: [], Status: "interrupted",
+            Plan: selected.Path, ContainedCases: [], Status: "interrupted",
             ReportPath: "", Response: null, ReportEvents: [],
             DroppedReportEventCount: 0, Error: ""
         };
@@ -863,7 +870,7 @@ export function execute() {
                 + `${selected.Path}（包含 ${activeExecutionResult.ContainedCases.length} 个 Case）`);
             // Plan/Execute 应答与执行结束事件共享单个 Plan 的执行超时预算。
             const planBudget = deadline(executionTimeout(), task.monotonicMs);
-            caseResults.start("vcarea", selected.caseId);
+            caseResults.start("vcarea", selected.nodeId);
             activePlanExecuting = true;
             const response = requestWithin(
                 TOPICS.planExecuteRequest,
@@ -880,8 +887,9 @@ export function execute() {
             activeExecutionResult.ReportEvents = snapshot.Events;
             activeExecutionResult.DroppedReportEventCount = snapshot.DroppedEventCount;
             activeExecutionResult.Status = evaluatePlanStatus(snapshot.Events);
-            caseResults.finish("vcarea", selected.caseId, baseName(selected.Path),
-                activeExecutionResult.Status === "completed" ? "none" : activeExecutionResult.Status);
+            caseResults.finish("vcarea", selected.nodeId, baseName(selected.Path),
+                activeExecutionResult.Status === "completed" ? "none" : activeExecutionResult.Status,
+                "", selected.casePath);
         } catch (error) {
             activeExecutionResult.Error = String(error.message || error);
             throw error;

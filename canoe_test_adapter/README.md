@@ -25,8 +25,9 @@ cmake --build --preset=dev-fast --target plugin_canoe_test_adapter
 
 在 GUI 或 TUI 中导入并启用生成的插件，配置 `CANOE_VERSION` 和
 `NEW_CANOE_WHEN_START`。任务需提供 `CANOE_PROJECT` ZIP，并在 `CANOE_REPORT_TYPE`
-中至少选择一种报告格式。需要筛选用例时，在 `TEST_CASE_IDS` 中选择平台用例树中的项目。用例树由离线提供器
+中至少选择一种报告格式。需要筛选用例时，在 `TEST_CASE_PATHS` 中选择平台用例树中的项目。用例树由离线提供器
 从 CANoe 工程包解析，并在 Automation 执行阶段再次核对实际用例。
+选择值使用 V2 名称路径，CANoe 的 `tcid` 不参与选择。同一路径匹配多个用例时全部执行。
 “测试详情”会在启动 CANoe 前按 CFG 列出已选用例，收到用例判定后更新通过或失败状态。
 
 清单字段、任务输入、设备配置与运行时权限见

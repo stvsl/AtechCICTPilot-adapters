@@ -143,7 +143,7 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 | `id` | 显示名称 | `type` | 必填 | `fileExtension` / 可选值 | `platform.type` | `platform.tags` |
 | --- | --- | --- | --- | --- | --- | --- |
 | `CANOE_PROJECT` | CANoe 工程文件 | `file` | 是 | `.zip` | `EngineeringPackage` | 两个工程包 ID，见第 3 节 |
-| `TEST_CASE_IDS` | 平台测试用例选择 | `case_selection` | 否 | — | `CaseSelection` | 空数组 |
+| `TEST_CASE_PATHS` | 平台测试用例名称路径 | `case_selection` | 否 | — | `CaseSelection` | 空数组 |
 | `CANOE_REPORT_TYPE` | CANoe 测试报告类型 | `enum_multi` | 是 | `vtestreport`、`XML`、`HTML`、`PDF` | `Original` | 空数组 |
 
 ### 6.1 CANOE_PROJECT
@@ -151,14 +151,17 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 必填 ZIP 文件，包含一个或多个 CANoe `.cfg` 工程及其依赖资源，可附带 `canoe.json`
 工程清单。这里应提供工程压缩包，而不是直接提供 `.cfg`。
 
-工程执行计划依次采用：`TEST_CASE_IDS` 中的工程与用例、唯一 `canoe.json` 中的最高
+工程执行计划依次采用：`TEST_CASE_PATHS` 中的工程与用例、唯一 `canoe.json` 中的最高
 兼容版本组、递归扫描并排序的 `.cfg` 文件。具体路径约束和示例见
 [工程包说明](project-package.md)。
 
-### 6.2 TEST_CASE_IDS
+### 6.2 TEST_CASE_PATHS
 
-平台用例选择列表由 `OfflineCaseProvider` 从 `CANOE_PROJECT` 解析的用例树生成。
-空列表表示沿用工程中启用的测试项，执行阶段仍通过 CANoe Automation 核对名称。`n`n### 6.3 CANOE_REPORT_TYPE
+平台用例选择值由 `OfflineCaseProvider` 从 `CANOE_PROJECT` 解析的 V2 名称路径生成。
+同一路径对应多条用例时执行全部匹配项。字段省略表示沿用工程中启用的测试项。
+执行阶段仍通过 CANoe Automation 核对名称路径。
+
+### 6.3 CANOE_REPORT_TYPE
 
 必填多选，至少选择一种报告类型。选项对象的 `id` 是脚本接收的值，
 `nameCN` / `nameEN` 仅用于显示。
@@ -246,7 +249,7 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 | 属性 | 示例值 |
 | --- | --- |
 | `CANOE_PROJECT` | `canoe-project.zip` 文件 |
-| `TEST_CASE_IDS` | 可选平台用例选择列表 |
+| `TEST_CASE_PATHS` | 可选平台用例名称路径列表 |
 | `CANOE_REPORT_TYPE` | 同时选择 `vtestreport` 和 `HTML` |
 
 这组配置表示：在 CANoe 19 环境中新建实例，依工程计划执行任务，并逐工程发布
