@@ -27,11 +27,11 @@
 | `id` | 显示名称 | `type` | 必填 | `platform.type` | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `VCAR_EA_PROJECT` | VCarEA 工程 | `file` | 是 | `EngineeringPackage` | `.zip` 工程包；解压后必须且只能包含一个 `.hlt`，并至少包含一个 `.plan` |
-| `TEST_PLAN_PATHS` | 测试计划（可选） | `case_selection` | 否 | `CaseSelection` | V2 名称路径指定计划，省略字段执行全部可执行 Plan |
+| `TEST_PLAN_PATHS` | 测试计划（可选） | `case_selection` | 否 | `CaseSelection` | V2 名称子树指定计划，省略字段执行全部可执行 Plan |
 | `VCAR_EA_REPORT_TYPE` | VCarEA 测试报告类型 | `enum_multi` | 是 | `Original` | `html`、`pdf`、`xlsx`、`zip` 至少选择一种 |
 
 `TEST_PLAN_PATHS` 不再声明 `fileExtension`，也不再接受 `.json`/`.txt` 用例文件。
-离线表单把它的值写成 V2 名称路径 JSON，任务运行时插件通过
+离线表单把选中叶子和祖先目录组成 V2 名称子树 JSON，任务运行时插件通过
 `task.requirement("TEST_PLAN_PATHS")` 读取该输入文件并 `JSON.parse`。
 
 ## OfflineCaseProvider

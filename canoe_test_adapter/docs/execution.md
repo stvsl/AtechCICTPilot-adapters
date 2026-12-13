@@ -48,7 +48,7 @@
 
 优先级如下：
 
-1. 提供 `TEST_CASE_PATHS` 时，按 V2 名称路径查找配置、环境、模块、Variant 或 Profile 和用例。每个批次独立执行并分别发布报告，同一路径匹配的全部用例都会执行。
+1. 提供 `TEST_CASE_PATHS` 时，按 V2 名称子树中的配置、环境、模块、Variant 或 Profile 和用例查找目标。每个批次独立执行并分别发布报告，子树中重复完整路径对应的所有用例都会执行。
    每个配置的 `.cfg` 路径相对于 `canoe.json` 所在目录。
 2. 未提供 `TEST_CASE_PATHS` 且存在唯一 `canoe.json` 时，解析版本组，筛选
    `CanoeVersion <= CANOE_VERSION`，选择最高兼容版本。该版本组的 `Configuration`
@@ -146,7 +146,7 @@ HTML 由目标 CANoe 安装中的 `Exec64/sabcmd.exe` 使用 `Report/onepage.xsl
 | 输入 | 要求 |
 | --- | --- |
 | `CANOE_PROJECT` | 必填 `.zip`，含一个或多个 `.cfg`，可含 `canoe.json` |
-| `TEST_CASE_PATHS` | 可选平台用例选择路径，由 V2 离线用例树生成 |
+| `TEST_CASE_PATHS` | 可选平台用例选择子树，由 V2 离线用例树裁剪生成 |
 | `CANOE_REPORT_TYPE` | 必填多选：`vtestreport`、`XML`、`HTML`、`PDF` |
 | `CANOE_VERSION` | 必填 CANoe 主版本 15、16、17、18、19 或 20 |
 | `NEW_CANOE_WHEN_START` | 必填布尔值：启动新实例或附加当前实例 |

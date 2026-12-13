@@ -48,14 +48,14 @@ EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结�
 | 输入 | 说明 |
 | --- | --- |
 | `VCAR_EA_PROJECT` | 必填的 VCarEA 工程 ZIP；解压后必须且只能包含一个 `.hlt` 文件 |
-| `TEST_PLAN_PATHS` | 可选的平台用例选择（`case_selection`）；按名称路径指定 `.plan`，留空时执行 Plans 接口返回的全部 Plan |
+| `TEST_PLAN_PATHS` | 可选的平台用例选择（`case_selection`）；按 V2 名称子树指定 `.plan`，省略时执行 Plans 接口返回的全部 Plan |
 | `VCAR_EA_REPORT_TYPE` | 必填；保留旧版 `html`、`pdf`、`xlsx`，并提供原生 `zip`。接口固定推送 ZIP（实测内含 html/pdf/xlsx/sqlite），旧版格式从 ZIP 中提取，ZIP 本体一并保留 |
 
 ## 离线用例选择
 
-提供器递归读取工程内的 `.plan`。每段目录均映射为一个 `directory`，叶子 `case` 只显示含扩展名的文件名。扫描与执行共用名称路径索引。同一名称路径匹配多个条目时全部执行。
+提供器递归读取工程内的 `.plan`。每段目录均映射为一个 `directory`，叶子 `case` 只显示含扩展名的文件名。选择值保留被选中的叶子和祖先目录。匹配到同名完整位置的所有 Plan 都会执行。
 
-`TEST_PLAN_PATHS` 使用 `{"version":2,"paths":[["b","sub","x.plan"]]}`。准备阶段验证名称路径，获取 Plans 后再次确认路径属于可执行计划，只运行匹配项。相同路径若对应多条 Plan，则全部执行。省略可选字段时执行全部可执行计划。未知路径、重复路径、目录路径、旧格式和显式空数组均拒绝执行。
+`TEST_PLAN_PATHS` 使用与扫描树相同的 V2 名称子树，例如 `{"version":2,"nodes":[{"type":"directory","name":"b","children":[{"type":"directory","name":"sub","children":[{"type":"case","name":"x.plan"}]}]}]}`。准备阶段验证选择树，获取 Plans 后再次确认每个叶子属于可执行计划，只运行匹配项。相同完整路径的叶子保留，执行所有匹配项。省略可选字段时执行全部可执行计划。未知用例、空目录和旧格式均拒绝执行。
 
 ## 工位属性
 

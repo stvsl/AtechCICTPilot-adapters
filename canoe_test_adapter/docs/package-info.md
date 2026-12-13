@@ -143,7 +143,7 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 | `id` | 显示名称 | `type` | 必填 | `fileExtension` / 可选值 | `platform.type` | `platform.tags` |
 | --- | --- | --- | --- | --- | --- | --- |
 | `CANOE_PROJECT` | CANoe 工程文件 | `file` | 是 | `.zip` | `EngineeringPackage` | 两个工程包 ID，见第 3 节 |
-| `TEST_CASE_PATHS` | 平台测试用例名称路径 | `case_selection` | 否 | — | `CaseSelection` | 空数组 |
+| `TEST_CASE_PATHS` | 平台测试用例子树 | `case_selection` | 否 | — | `CaseSelection` | 空数组 |
 | `CANOE_REPORT_TYPE` | CANoe 测试报告类型 | `enum_multi` | 是 | `vtestreport`、`XML`、`HTML`、`PDF` | `Original` | 空数组 |
 
 ### 6.1 CANOE_PROJECT
@@ -157,9 +157,7 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 
 ### 6.2 TEST_CASE_PATHS
 
-平台用例选择值由 `OfflineCaseProvider` 从 `CANOE_PROJECT` 解析的 V2 名称路径生成。
-同一路径对应多条用例时执行全部匹配项。字段省略表示沿用工程中启用的测试项。
-执行阶段仍通过 CANoe Automation 核对名称路径。
+平台用例选择值由 `OfflineCaseProvider` 从 `CANOE_PROJECT` 解析的 V2 名称树裁剪生成，只保留所选叶子和祖先目录。重复叶子按树保留，执行阶段通过 CANoe Automation 核对并执行所有匹配项。字段省略表示沿用工程中启用的测试项。
 
 ### 6.3 CANOE_REPORT_TYPE
 
@@ -249,7 +247,7 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 | 属性 | 示例值 |
 | --- | --- |
 | `CANOE_PROJECT` | `canoe-project.zip` 文件 |
-| `TEST_CASE_PATHS` | 可选平台用例名称路径列表 |
+| `TEST_CASE_PATHS` | 可选平台用例 V2 选择子树 |
 | `CANOE_REPORT_TYPE` | 同时选择 `vtestreport` 和 `HTML` |
 
 这组配置表示：在 CANoe 19 环境中新建实例，依工程计划执行任务，并逐工程发布

@@ -682,7 +682,7 @@ export function prepare(projectPackage) {
     if (planFiles.length === 0) {
         throw new Error("VCarEA 工程目录中未找到 .plan 测试计划文件");
     }
-    requestedPlans = task.input("TEST_PLAN_PATHS") ?? [];
+    requestedPlans = task.input("TEST_PLAN_PATHS") ?? null;
     planIndex(planFiles.map(entry => projectRelativePath(entry.uri))).resolve(requestedPlans);
     reportTypes = parseReportTypes();
     configuredWorkDirectory = optionalDevice("VCAR_EA_WORK_DIR");
@@ -696,7 +696,7 @@ export function prepare(projectPackage) {
     initializeProtocol();
     task.info(
         `VCarEA 工程已准备：${projectPath}；发现 Plan ${planFiles.length} 个；`
-        + `计划筛选 ${requestedPlans.length} 项；`
+        + `计划筛选 ${requestedPlans == null ? "全部" : "已选择子树"}；`
         + `报告格式 ${reportTypes.join("、")}`);
     task.progress(5);
 }

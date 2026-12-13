@@ -98,7 +98,7 @@ export async function validateInput(testCaseDurationUri) {
     const project = loadProjectCases(projectUri, {
         extractionRoot: projectExtractionUriPrefix + "-" + Date.now()
     });
-    const selection = task.input("TEST_CASE_PATHS") ?? [];
+    const selection = task.input("TEST_CASE_PATHS") ?? null;
     const execution = buildExecutionCases(project, selection);
     if (project.configurations.length === 0 || project.caseNames.length === 0) {
         throw new Error("工程包没有可枚举的测试用例：请提供配置引用的测试环境 "

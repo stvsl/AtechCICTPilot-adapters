@@ -6,7 +6,7 @@
 ## 工程发现顺序
 
 任务通过 `TEST_CASE_PATHS` 平台用例选择指定用例。用例树由 `OfflineCaseProvider` 从
-工程包解析，选择结果按 V2 名称路径传给插件。同一路径匹配多个用例时全部执行。
+工程包解析，选择结果以 V2 名称子树传给插件。同一完整路径匹配多个用例时全部执行。
 
 未提供 `TEST_CASE_PATHS` 时，适配器在压缩包中查找唯一的 `canoe.json`：
 
@@ -48,7 +48,7 @@ canoe-project.zip
 
 ## 指定测试用例
 
-`TEST_CASE_PATHS` 只接受 V2 对象，例如 `{"version":2,"paths":[["project/bench.cfg","环境","Variant B","TC_01"]]}`。每条路径必须来自当前工程扫描。树中目录和用例均允许同名。重复完整路径选择一次后会执行所有匹配项。未知路径、重复路径、空路径或路径未能匹配到预期 Automation 项时停止相应执行。
+`TEST_CASE_PATHS` 只接受 V2 名称子树，例如 `{"version":2,"nodes":[{"type":"directory","name":"project/bench.cfg","children":[{"type":"directory","name":"环境","children":[{"type":"directory","name":"Variant B","children":[{"type":"case","name":"TC_01"}]}]}]}]}`。每个选择节点必须来自当前工程扫描。树中目录和用例均允许同名。相同完整路径的多个叶子按扫描树保留，执行时全部匹配。未知用例、空目录或结构不合法时停止相应执行。
 
 CANoe 的 TCID 或 XML ident 不参与选择路径。插件按名称路径建立执行计划。同一路径有多个扫描项时会将它们全部加入计划，并逐项与 Automation 对象核对。
 

@@ -956,7 +956,7 @@ export async function prepare(projectPackage) {
     const project = loadProjectPlan(run.projectRootUri, canoe.version);
     run.projectRootUri = project.rootUri;
     const configurations = readProjectCases(project);
-    const selection = task.input("TEST_CASE_PATHS") ?? [];
+    const selection = task.input("TEST_CASE_PATHS") ?? null;
     const planned = planSelectedCases(configurations, selection);
     run.configurationPlans = assignReportPrefixes(planned.plans);
     if (run.configurationPlans.length === 0) {

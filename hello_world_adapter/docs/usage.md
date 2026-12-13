@@ -5,7 +5,7 @@
 | 输入 | 必填 | 规则 |
 | --- | --- | --- |
 | CANOE_PROJECT | 是 | .zip；CANoe 风格工程包，解析 canoe.json、配置引用的测试环境（.tse/.vxt）与 JSON .cfg |
-| TEST_CASE_PATHS | 否 | case_selection；V2 名称路径；同一路径匹配项全部执行；留空时执行工程内全部可枚举用例 |
+| TEST_CASE_PATHS | 否 | case_selection；V2 名称子树；省略时执行工程内全部可枚举用例 |
 | TEST_CASE_DURATION_MS | 是 | 整数毫秒，0～60000；每条用例的模拟执行时长 |
 
 无设备属性，也不查询任何设备绑定：本插件只读清单输入与工程包，canoe.json 的
@@ -127,7 +127,7 @@ TestUnits[].TestCases / TestCaseNames 的每一项可以是字符串或 {"Name":
 
 ## 选择树与选择语义
 
-`OfflineCaseProvider` 返回 V2 名称树。节点只有 `directory` 和 `case` 两种，不包含 ID。配置、模块、Variant 和组均显示为目录。工作流输入 `TEST_CASE_PATHS` 是 `{"version":2,"paths":[["project/a.cfg","Unit A","C01"]]}`。同一完整路径对应多个叶子时全部执行。省略可选输入时执行所有可枚举用例，空路径、未知路径、重复路径和旧格式均拒绝。
+`OfflineCaseProvider` 返回 V2 名称树。节点只有 `directory` 和 `case` 两种，不包含 ID。配置、模块、Variant 和组均显示为目录。工作流输入 `TEST_CASE_PATHS` 使用相同的树形结构，只保留选中的叶子和祖先目录，例如 `{"version":2,"nodes":[{"type":"directory","name":"project/a.cfg","children":[{"type":"directory","name":"Unit A","children":[{"type":"case","name":"C01"}]}]}]}`。重复叶子保留并全部执行。省略可选输入时执行所有可枚举用例，空树、未知用例、空目录和旧格式均拒绝。
 
 ## 产物（模拟测试报告）
 

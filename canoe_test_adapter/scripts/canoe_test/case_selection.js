@@ -2,7 +2,7 @@ import { projectIndex } from "../sdk/canoe/project_index.js";
 import { executionCaseNodeIds, executionNodes } from "@atech/utils/cases.js";
 
 export function planSelectedCases(configurations, selection) {
-    if (!selection.length) {
+    if (selection == null) {
         return { plans: configurations.map(({configuration, path}) =>
             ({configuration, path, testCaseNames: [], targets: []})) };
     }

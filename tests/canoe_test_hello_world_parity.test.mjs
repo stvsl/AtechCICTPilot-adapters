@@ -28,6 +28,25 @@ const canoePlan = await import(
 const canoe = await import(
     "../canoe_test_adapter/scripts/sdk/canoe/project_cases.js");
 
+function selectionTree(paths) {
+    const nodes = [];
+    for (const path of paths) {
+        let children = nodes;
+        for (const [index, name] of path.entries()) {
+            if (index === path.length - 1) children.push({type: "case", name});
+            else {
+                let directory = children.find(node => node.type === "directory" && node.name === name);
+                if (!directory) {
+                    directory = {type: "directory", name, children: []};
+                    children.push(directory);
+                }
+                children = directory.children;
+            }
+        }
+    }
+    return {version: 2, nodes};
+}
+
 /*
  * 合成工程包：同时覆盖 JSON .cfg、配置 → 测试设置 → 测试环境链路、测试节点引用的
  * CAPL 源码/编译产物/加密源码，以及一个未被任何配置引用的 .vxt（只有兜底规则才会
@@ -227,17 +246,16 @@ test("hello_world 按名称路径只执行所属配置的用例", (t) => {
     const project = hello.loadProjectCases("temp://root", {
         extractionRoot: "temp://hello-plan"
     });
-    const allCases = hello.buildExecutionCases(project, []).cases;
-    const selected = hello.buildExecutionCases(project, [allCases[1].casePath]);
+    const allCases = hello.buildExecutionCases(project, null).cases;
+    const selected = hello.buildExecutionCases(project, selectionTree([allCases[1].casePath]));
     assert.deepEqual(selected.cases.map((item) => item.configName), ["pkg/two.cfg"]);
     assert.throws(() => hello.buildExecutionCases(project, [{caseName:"C1"}]));
     // 未选择时仍执行全部配置。
-    const all = hello.buildExecutionCases(project, []);
+    const all = hello.buildExecutionCases(project, null);
     assert.deepEqual(all.cases.map((item) => item.configName),
         ["pkg/one.cfg", "pkg/two.cfg"]);
-    assert.throws(() => hello.buildExecutionCases(project, [
-        { caseName: "C1", variant: "pkg/gone.cfg" }
-    ]), /名称路径/);
+    assert.throws(() => hello.buildExecutionCases(project,
+        selectionTree([["pkg", "gone.cfg", "C1"]])), /名称路径/);
 });
 
 test("嵌套清单保留完整配置路径，允许引用归档内的上级目录模块", t => {

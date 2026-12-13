@@ -21,7 +21,7 @@ cmake --build --preset=dev-fast --target plugin_vcarea_test_adapter
 `TEST_PLAN_PATHS` 是可选的平台用例选择（`case_selection`）：点击「选择用例」
 从工程内的 `.plan` 树中勾选，留空时执行全部可执行 Plan。工程解压后需有唯一
 `.hlt` 和至少一个 `.plan`。旧 `.json`/`.txt` 用例文件格式不再支持。
-选择值是从工程根目录到 Plan 文件名的名称路径。路径移动或重命名会要求重新选择。
+选择值沿用扫描树的 V2 结构，只保留选中的 Plan 叶子和祖先目录。路径移动或重命名会要求重新选择。
 
 ## 文档与维护
 

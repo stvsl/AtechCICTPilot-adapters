@@ -66,6 +66,25 @@ function casePaths(nodes, parent = []) {
         return node.type === "case" ? [path] : casePaths(node.children, path);
     });
 }
+function selectionTree(paths) {
+    const nodes = [];
+    for (const path of paths) {
+        let children = nodes;
+        for (const [index, name] of path.entries()) {
+            if (index === path.length - 1) {
+                children.push({type: "case", name});
+            } else {
+                let directory = children.find(node => node.type === "directory" && node.name === name);
+                if (!directory) {
+                    directory = {type: "directory", name, children: []};
+                    children.push(directory);
+                }
+                children = directory.children;
+            }
+        }
+    }
+    return {version: 2, nodes};
+}
 function fixture(files) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "canoe-cases-"));
     for (const [relative, content] of Object.entries(files)) {
@@ -289,21 +308,23 @@ test("V2 名称路径按同名配置分发到唯一 CFG", (t) => {
     const tree = projectCaseTree(configurations);
     assert.equal(tree.version, 2);
     const paths = tree.nodes.map(root => casePaths([root])[0]);
-    const { plans } = planSelectedCases(configurations, [paths[1]]);
+    const { plans } = planSelectedCases(configurations, selectionTree([paths[1]]));
     assert.deepEqual(plans.map(item => item.configuration), ["b.cfg"]);
     assert.deepEqual(plans[0].testCaseNames, ["C1"]);
     assert.equal(leaves({children: plans[0].nodes})[0].name, "C1");
     assert.equal(leaves({children: plans[0].nodes})[0].status, "none");
-    assert.throws(() => planSelectedCases(configurations, [["a.cfg"]]));
-    assert.throws(() => planSelectedCases(configurations, [["gone", "C1"]]));
+    assert.throws(() => planSelectedCases(configurations, selectionTree([["a.cfg"]])));
+    assert.throws(() => planSelectedCases(configurations, selectionTree([["gone", "C1"]])));
 });
 
-test("未指定选择时按配置全量执行，重复名称路径拒绝提交", t => {
+test("未指定选择时按配置全量执行，重复完整路径保留为树叶", t => {
     const configurations = sharedEnvironmentProject(t);
-    const {plans} = planSelectedCases(configurations, []);
+    const {plans} = planSelectedCases(configurations, null);
     assert.deepEqual(plans.map(plan => plan.configuration), ["a.cfg", "b.cfg"]);
     const path = casePaths(projectCaseTree(configurations).nodes)[0];
-    assert.throws(() => planSelectedCases(configurations, [path, path]), /重复/);
+    const selected = planSelectedCases(configurations, selectionTree([path, path])).plans;
+    assert.equal(selected.length, 1);
+    assert.equal(selected[0].targets.length, 1);
 });
 
 test("XML Variant 独立分组，重复名称路径选择全部匹配用例", t => {
@@ -322,10 +343,10 @@ test("XML Variant 独立分组，重复名称路径选择全部匹配用例", t 
     assert.deepEqual(leaves(variants[1]).map(v => v.name), ["same"]);
     const paths = casePaths(tree.nodes);
     assert.equal(new Set(paths.map(path => JSON.stringify(path))).size,3);
-    const {plans} = planSelectedCases(configurations, [paths[0],paths[3]]);
+    const {plans} = planSelectedCases(configurations, selectionTree([paths[0],paths[3]]));
     assert.deepEqual(plans.map(plan => plan.targets[0].variant), ["A","B"]);
     const duplicatePath = paths[1];
-    const duplicatePlan = planSelectedCases(configurations, [duplicatePath]).plans
+    const duplicatePlan = planSelectedCases(configurations, selectionTree([duplicatePath])).plans
         .find(plan => plan.targets[0].variant === "A");
     assert.equal(duplicatePlan.targets.length, 2);
     assert.equal(leaves({children: duplicatePlan.nodes}).length, 2);
@@ -333,7 +354,7 @@ test("XML Variant 独立分组，重复名称路径选择全部匹配用例", t 
 
 test("没有选择时执行每个配置现有的启用用例", (t) => {
     const configurations = sharedEnvironmentProject(t);
-    const { plans } = planSelectedCases(configurations, []);
+    const { plans } = planSelectedCases(configurations, null);
     assert.deepEqual(plans.map((plan) => plan.configuration), ["a.cfg", "b.cfg"]);
     assert.ok(plans.every((plan) => plan.testCaseNames.length === 0));
 });
@@ -349,7 +370,7 @@ test("vTESTstudio 导出清单保留 TestConfiguration、Profile 和 TestUnit", 
     assert.equal(cfg.children[0].name,"Seat");
     assert.deepEqual(cfg.children[0].children.map(node=>node.name),["Basis","Comfort"]);
     assert.equal(cfg.children[0].children[1].children[0].name,"U");
-    const {plans} = planSelectedCases(configs, casePaths([cfg]));
+    const {plans} = planSelectedCases(configs, selectionTree(casePaths([cfg])));
     assert.deepEqual(plans.map(batch=>batch.targets[0].profile),["Basis","Comfort"]);
 });
 
@@ -393,12 +414,12 @@ test("独立包共用 V2 名称树，昆易计划按相对路径选择", async (
     const index=planIndex(paths);
     const second=index.tree.nodes[1].children[0].children[0];
     assert.equal(second.name,"x.plan");
-    assert.deepEqual(index.resolve([]).map(item=>item.path),paths);
-    assert.deepEqual(index.resolve([["b","sub","x.plan"]]).map(item=>item.path),["b/sub/x.plan"]);
+    assert.deepEqual(index.resolve(null).map(item=>item.path),paths);
+    assert.deepEqual(index.resolve(selectionTree([["b","sub","x.plan"]])).map(item=>item.path),["b/sub/x.plan"]);
     assert.equal(planIndex(["b\\sub\\x.plan"]).tree.nodes[0].children[0].children[0].name,
         "x.plan");
     assert.throws(()=>planIndex(["../outside.plan"]),/越出工程目录/);
-    assert.throws(()=>index.resolve([["x.plan"]]));
+    assert.throws(()=>index.resolve(selectionTree([["x.plan"]])));
 });
 
 test("总线功能块中的模块副本和调试引用不进入扫描、备用解析或执行索引", t => {
@@ -439,13 +460,13 @@ test("总线功能块中的模块副本和调试引用不进入扫描、备用�
     const cases = configs.find(c => c.path === "bench.cfg").cases;
     assert.deepEqual(cases.map(c => c.name), ["Direct", "Ungrouped"]);
     const paths = casePaths(projectCaseTree(configs).nodes);
-    const {plans} = planSelectedCases(configs, paths);
+    const {plans} = planSelectedCases(configs, selectionTree(paths));
     assert.deepEqual(plans.map(p => p.targets[0].environmentPath), ["env.tse", "env.tse"]);
     const stale = projectCaseTree([{path:"bench.cfg", cases:[{
         module:"Platform", modulePath:"Platform.cbf", unit:"-", name:"Ghost"
     }]}]);
     const ghost = casePaths(stale.nodes)[0];
-    assert.throws(() => planSelectedCases(configs, [paths[0], ghost]), /当前工程包内/);
+    assert.throws(() => planSelectedCases(configs, selectionTree([paths[0], ghost])), /当前工程包内/);
 });
 
 test("无测试节点时沿配置引用链上报完整的模块进度", t => {
