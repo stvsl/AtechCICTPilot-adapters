@@ -1,12 +1,7 @@
 import { executionCaseNodeIds, executionNodes } from "@atech/utils/cases.js";
 import { projectIndex } from "../sdk/canoe/project_index.js";
-import * as fs from "@atech/fs";
 import { readProjectCases } from "../sdk/canoe/project_cases.js";
-import { loadProjectPlan } from "../sdk/canoe/project_plan.js";
-
-function fail(message) {
-    throw new Error(message);
-}
+import { loadProjectPlan, openProjectRoot } from "../sdk/canoe/project_plan.js";
 
 function caseNames(configurations) {
     // 工程统计按叶子计数，同名用例独立保留；名称长度由共享解析器统一校验。
@@ -15,20 +10,16 @@ function caseNames(configurations) {
 }
 
 /*
- * 解析工程包并返回配置与用例结构。
+ * 解析目录或 ZIP 工程并返回配置与用例结构。
  *
  * options.extractionRoot：可选解压目标（必须不存在）；默认使用唯一 temp:// 目录。
- * options.versionHint：可选的版本提示（调用方给出，不来自设备绑定）；未给出时取最高版本组。
+ * options.versionHint：调用方可传入设备的 CANOE_VERSION，未给出时取最高版本组。
  */
 export function loadProjectCases(projectUri, options) {
     const settings = options || {};
-    const extractionRoot = settings.extractionRoot
+    const extractionRoot = openProjectRoot(projectUri, settings.extractionRoot
         || ("temp://hello-project-" + Date.now() + "-"
-            + Math.floor(Math.random() * 1000000000));
-    if (fs.exists(extractionRoot)) {
-        fail("工程解压目标已存在: " + extractionRoot);
-    }
-    fs.extractZip(projectUri, extractionRoot);
+            + Math.floor(Math.random() * 1000000000)));
     const plan = loadProjectPlan(extractionRoot, settings.versionHint);
     const configurations = readProjectCases(plan, settings);
     const source = Array.from(new Set(configurations.flatMap(cfg => cfg.sources))).join("+");

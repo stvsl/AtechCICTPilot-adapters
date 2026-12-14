@@ -10,7 +10,7 @@
 
 | 顺序 | 导出函数 | 用途 |
 | --- | --- | --- |
-| 固定 | `prepare(projectPackage)` | 解压 ZIP、生成工程计划、解析报告和用例输入 |
+| 固定 | `prepare(projectPackage)` | 打开工程目录或解压 ZIP、生成工程计划、解析报告和用例输入 |
 | 固定 | `launch()` | 按设备设置附加实例，或切换 COM 注册后启动目标 CANoe |
 | 固定 | `connect()` | 连接并核对 Automation 实例版本 |
 | 固定 | `beginExecution()` | 添加第一个动态工程阶段 |
@@ -88,6 +88,10 @@
 
 ### 报告落盘
 
+直接打开本机工程时，CANoe 可能写入工程文件。适配器在执行前记录原有报告的大小和时间，
+只采集新增或变化且稳定的报告。读取基线失败时停止执行。报告转换与清理使用
+`workspace://canoe-test/reports`，不删除工程中的历史报告。
+
 CANoe 在测试运行期间只写暂存报告，测试或 Measurement 结束后才把最终报告写入工程
 报告目录（现场工程为 `07_Report`）。收集报告时先给 CANoe 15 秒自行落盘；仍未出现
 时先停止测试和 Measurement 触发落盘，再继续等待到 120 秒总预算。报告目录按路径段
@@ -145,7 +149,7 @@ HTML 由目标 CANoe 安装中的 `Exec64/sabcmd.exe` 使用 `Report/onepage.xsl
 
 | 输入 | 要求 |
 | --- | --- |
-| `CANOE_PROJECT` | 必填 `.zip`，含一个或多个 `.cfg`，可含 `canoe.json` |
+| `CANOE_PROJECT` | 必填工程目录或 `.zip`，含一个或多个 `.cfg`，可含 `canoe.json` |
 | `TEST_CASE_PATHS` | 可选平台用例选择子树，由 V2 离线用例树裁剪生成 |
 | `CANOE_REPORT_TYPE` | 必填多选：`vtestreport`、`XML`、`HTML`、`PDF` |
 | `CANOE_VERSION` | 必填 CANoe 主版本 15、16、17、18、19 或 20 |

@@ -16,7 +16,7 @@ const runtimeStub = "data:text/javascript," + encodeURIComponent(`
     export function isCancelled() { return false; }
     export function warning(message) { fixture.warnings.push(message); }
     export function exists(uri) { return fixture.files.has(uri); }
-    export function mkdir() {}
+    export function mkdir(uri) { fixture.created = uri; }
     export function remove(uri) {
         fixture.removed.push(uri);
         fixture.files.delete(uri);
@@ -127,6 +127,24 @@ test("HTML 转换清除样式表和输入输出路径的扩展前缀后登记报
     }]);
     assert.deepEqual(fixture.removed, [outputUri]);
     assert.deepEqual(result, { reports: [{ type: "HTML", uri: outputUri }], errors: [] });
+});
+
+test("本机工程只读，HTML 转换和同名旧输出清理都在工作区", () => {
+    resetFixture();
+    const local = "input://CANOE_PROJECT/nested";
+    const source = local + "/reports/result.xml";
+    const prior = local + "/reports/" + prefix + "-report.html";
+    const output = "workspace://canoe-test/reports/" + prefix + "-report.html";
+    fixture.outputUri = output;
+    fixture.files = new Set([source, prior, output]);
+    fixture.nativePaths.set(source, "C:/bench/reports/result.xml");
+    fixture.nativePaths.set(output, "C:/task/reports/new.html");
+    const result = convertHtmlFixture(local, prefix, [source]);
+    assert.equal(fixture.requests[0].workingDirectoryUri, "workspace://canoe-test");
+    assert.equal(fixture.created, "workspace://canoe-test/reports");
+    assert.deepEqual(fixture.removed, [output]);
+    assert.ok(fixture.files.has(prior));
+    assert.deepEqual(result, {reports: [{type: "HTML", uri: output}], errors: []});
 });
 
 test("sabcmd 失败时保留诊断且不登记 HTML 报告", () => {

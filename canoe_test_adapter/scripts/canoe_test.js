@@ -27,7 +27,7 @@ import {
 } from "./sdk/canoe/session.js";
 import { planSelectedCases } from "./canoe_test/case_selection.js";
 import { readProjectCases } from "./sdk/canoe/project_cases.js";
-import { loadProjectPlan, relativePath } from "./sdk/canoe/project_plan.js";
+import { loadProjectPlan, openProjectRoot, relativePath } from "./sdk/canoe/project_plan.js";
 import {
     VERDICT_PASSED,
     VERDICT_UNAVAILABLE,
@@ -174,7 +174,7 @@ function assignReportPrefixes(plans) {
     });
 }
 
-function nativePathToWorkspaceUri(nativePath) {
+function nativeReportUriWithinProject(nativePath) {
     if (!nativePath || !run.projectRootUri) return "";
     let candidate = String(nativePath).trim().replace(/\\/g, "/");
     if (/^file:\/\/\//i.test(candidate)) {
@@ -201,15 +201,20 @@ function addReportError(message) {
     }
 }
 
+// 转换工具可能在工作目录旁生成临时文件。目录输入只允许读取厂商生成的原始报告。
+function reportWorkRootUri() {
+    return run.projectRootUri.startsWith("input://") ? "workspace://canoe-test" : run.projectRootUri;
+}
+
 function reportsDirectoryUri() {
-    return `${run.projectRootUri}/reports`;
+    return `${reportWorkRootUri()}/reports`;
 }
 
 function nativeReportRequested() {
     return run.reportTypes.length > 0;
 }
 
-function reportFileSnapshot(uris = null) {
+function reportFileSnapshot(uris = null, baseline = false) {
     try {
         const entries = Array.isArray(uris)
             ? uris.filter((uri, index) => uris.indexOf(uri) === index)
@@ -225,6 +230,8 @@ function reportFileSnapshot(uris = null) {
                 modifiedAt: entry.modifiedAt
             }));
     } catch (error) {
+        // 缺失基线会把历史报告误识别为新报告，原地执行必须先完整记录原有文件。
+        if (baseline && run.projectRootUri.startsWith("input://")) throw error;
         debug(`查找报告时无法检查工程文件，${errorMessage(error)}`);
         return [];
     }
@@ -233,7 +240,7 @@ function reportFileSnapshot(uris = null) {
 function reportObjectWrittenUri(report) {
     // 只读取 CANoe 生成后的只读属性，绝不改写报告对象的输出路径。
     const nativePath = optionalProperty(report, "LastWrittenFullPath");
-    const uri = nativePathToWorkspaceUri(nativePath);
+    const uri = nativeReportUriWithinProject(nativePath);
     return uri && isNativeReportUri(uri) ? uri : "";
 }
 
@@ -475,7 +482,7 @@ async function runReportViewer(nativeReportUri, option, outputUri, type,
                 `-r=${nativeReportPath}`,
                 `${option}=${fs.nativePath(outputUri)}`
             ],
-            workingDirectoryUri: run.projectRootUri,
+            workingDirectoryUri: reportWorkRootUri(),
             timeoutMs: remaining
         });
         if (!result.crashed && result.exitCode === 0) {
@@ -593,7 +600,7 @@ function runHtmlTransform(xmlUri, outputUri, executable, stylesheet) {
             nativeFileUri(xmlPath),
             nativeFileUri(fs.nativePath(outputUri))
         ],
-        workingDirectoryUri: run.projectRootUri,
+        workingDirectoryUri: reportWorkRootUri(),
         timeoutMs: CANOE_REPORT_CONVERSION_TIMEOUT_MS
     });
     if (result.crashed || result.exitCode !== 0) {
@@ -952,10 +959,8 @@ export async function prepare(projectPackage) {
     debug("开始准备工程");
     run = createRunState();
     batch = createBatchState();
-    run.projectRootUri = "workspace://canoe-test/project";
-    debug("正在解压工程包");
-    fs.extractZip(projectPackage, run.projectRootUri);
-    const project = loadProjectPlan(run.projectRootUri, canoe.version);
+    const root = openProjectRoot(projectPackage, "workspace://canoe-test/project");
+    const project = loadProjectPlan(root, canoe.version);
     run.projectRootUri = project.rootUri;
     const configurations = readProjectCases(project);
     const selection = task.input("TEST_CASE_PATHS") ?? null;
@@ -1266,7 +1271,7 @@ async function configure() {
         format: nativeReportFormat(run.reportTypes),
         abortOnError: throwIfAutomationDisconnected
     });
-    const reportFileBaseline = reportFileSnapshot();
+    const reportFileBaseline = reportFileSnapshot(null, true);
     batch.reportFileTracker = new ReportFileTracker(
         reportFileBaseline, CANOE_REPORT_STABLE_OBSERVATIONS);
     debug(`测试配置完成（${batch.testMode === "communication" ? "通信测试" : "vTESTstudio"}）`);
@@ -1377,7 +1382,8 @@ function publishSelectedReports() {
             continue;
         }
         try {
-            const sourceRelative = relativePath(run.projectRootUri, report.uri);
+            const root = report.uri.startsWith("workspace://") ? reportWorkRootUri() : run.projectRootUri;
+            const sourceRelative = relativePath(root, report.uri);
             // 保留工程内相对目录，避免不同模块的同名报告互相覆盖。
             const relative = `reports/${batch.currentReportPrefix}/${sourceRelative}`;
             const count = (run.publicationTypeCounts[report.type] || 0) + 1;

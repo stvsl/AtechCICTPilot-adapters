@@ -11,6 +11,7 @@
     "DescriptionEN": "Start VCarEA, query its MQTT connection configuration, and execute project test plans",
     "Author": "DOTRUST",
     "NodeType": "Test",
+    "LocalScanDirProperty": "LOCAL_PROJECT_ROOT",
     "CapabilityNameCN": "VCarEA 测试",
     "CapabilityNameEN": "VCarEA Test",
     "PlatformEngineeringInfo": [
@@ -149,6 +150,13 @@
         }
     ],
     "OnDeviceProperty": [
+        {
+            "id": "LOCAL_PROJECT_ROOT",
+            "nameCN": "本地作业工程文件夹",
+            "nameEN": "Local Project Root",
+            "type": "directory",
+            "required": false
+        },
         {
             "id": "VCAR_EA_SOFTWARE_PATH",
             "nameCN": "VCarEA 软件路径",

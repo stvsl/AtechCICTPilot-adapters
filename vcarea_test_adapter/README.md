@@ -17,11 +17,14 @@ cmake --build --preset=dev-fast --target plugin_vcarea_test_adapter
 ```
 
 在 GUI 或 TUI 中导入并启用生成的包，按需设置 `VCAR_EA_SOFTWARE_PATH`。
-任务输入为工程 ZIP `VCAR_EA_PROJECT`、至少一种 `VCAR_EA_REPORT_TYPE`；
+任务输入为 `VCAR_EA_PROJECT` 工程目录或 ZIP，报告格式 `VCAR_EA_REPORT_TYPE` 至少选一种。
 `TEST_PLAN_PATHS` 是可选的平台用例选择（`case_selection`）：点击「选择用例」
-从工程内的 `.plan` 树中勾选，留空时执行全部可执行 Plan。工程解压后需有唯一
+从工程内的 `.plan` 树中勾选，留空时执行全部可执行 Plan。工程内需有唯一
 `.hlt` 和至少一个 `.plan`。旧 `.json`/`.txt` 用例文件格式不再支持。
 选择值沿用扫描树的 V2 结构，只保留选中的 Plan 叶子和祖先目录。路径移动或重命名会要求重新选择。
+
+本机扫描可选配 `LOCAL_PROJECT_ROOT`。离线任务也可直接选择其他工程目录。
+VCarEA 可能改动原工程。插件不删除历史报告，报告目录仍含旧文件时会拒绝下载该目录的 ZIP。
 
 ## 文档与维护
 

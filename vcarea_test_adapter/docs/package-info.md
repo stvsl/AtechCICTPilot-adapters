@@ -26,7 +26,7 @@
 
 | `id` | 显示名称 | `type` | 必填 | `platform.type` | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `VCAR_EA_PROJECT` | VCarEA 工程 | `file` | 是 | `EngineeringPackage` | `.zip` 工程包；解压后必须且只能包含一个 `.hlt`，并至少包含一个 `.plan` |
+| `VCAR_EA_PROJECT` | VCarEA 工程 | `file` | 是 | `EngineeringPackage` | 工程目录或 `.zip`，工程内必须且只能包含一个 `.hlt`，并至少包含一个 `.plan` |
 | `TEST_PLAN_PATHS` | 测试计划（可选） | `case_selection` | 否 | `CaseSelection` | V2 名称子树指定计划，省略字段执行全部可执行 Plan |
 | `VCAR_EA_REPORT_TYPE` | VCarEA 测试报告类型 | `enum_multi` | 是 | `Original` | `html`、`pdf`、`xlsx`、`zip` 至少选择一种 |
 
@@ -43,7 +43,7 @@
 }
 ```
 
-提供器使用基础 `fs` 和 `task.sha256` 能力：读取只读 `input://` 工程包，解压到 `temp://`，递归
+提供器使用基础 `fs` 和 `task.sha256` 能力：通过只读 `input://` 枚举本机目录，ZIP 则先解压到 `temp://`。递归
 枚举 `.plan` 并按目录分组返回用例树。未提供工程包或工程内没有 `.plan` 时返回
 空 `nodes`；不访问 CLI、COM 或网络。选择树结构与执行筛选规则见
 [离线用例选择](execution.md#离线用例选择)。
@@ -52,6 +52,7 @@
 
 | `id` | 显示名称 | `type` | 必填 | 说明 |
 | --- | --- | --- | --- | --- |
+| `LOCAL_PROJECT_ROOT` | 本地作业工程文件夹 | `directory` | 否 | `LocalScanDirProperty` 指定的本机扫描根 |
 | `VCAR_EA_SOFTWARE_PATH` | VCarEA 软件路径 | `file` | 否 | `.exe` 路径；为空时使用默认安装目录 |
 | `VCAR_EA_WORK_DIR` | VCarEA 工作目录 | `directory` | 否 | 旧版字段，当前只记录到执行摘要 |
 | `VCAR_EA_DEVICE_CONFIG_PATH` | VCarEA 设备配置路径 | `file` | 否 | 旧版字段，当前只记录到执行摘要 |

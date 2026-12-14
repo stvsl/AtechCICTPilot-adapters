@@ -27,10 +27,10 @@ def unhex(value: str) -> bytes:
 
 
 class WorkflowGoldenTest(unittest.TestCase):
-    def test_eight_golden_workflows_match(self):
+    def test_seven_golden_workflows_match(self):
         golden = json.loads((FIXTURES / "legacy-goldens.json").read_text(encoding="utf-8"))
         cases = golden["cases"]
-        self.assertGreaterEqual(len(cases), 8)
+        self.assertGreaterEqual(len(cases), 7)
         for case in cases:
             with self.subTest(case=case["name"]):
                 produced = pack.compile_workflow(case["source"], case["language"])
@@ -47,6 +47,33 @@ class WorkflowGoldenTest(unittest.TestCase):
         with self.assertRaises(pack.PackError) as caught:
             pack.compile_workflow(source, "javascript")
         self.assertEqual(caught.exception.category, "syntax")
+
+
+class LocalProjectTest(unittest.TestCase):
+    def test_local_project_declarations(self):
+        for name in ("canoe_test_adapter", "hello_world_adapter", "vcarea_test_adapter"):
+            source = ROOT / name
+            files = pack.snapshot(source)
+            manifest = pack.parse_manifest(files["PackageInfo.json"])
+            self.assertEqual(manifest["LocalScanDirProperty"], "LOCAL_PROJECT_ROOT")
+            root = next(item for item in manifest["OnDeviceProperty"]
+                        if item["id"] == "LOCAL_PROJECT_ROOT")
+            self.assertIs(root["required"], False)
+            self.assertIn(manifest["OfflineCaseProvider"]["Script"], files)
+            fields = manifest["RequirementProperty"]
+            self.assertEqual(fields[0]["fileExtension"], ".zip")
+            for key, invalid in (
+                ("LocalScanDirProperty", None), ("LocalScanDirProperty", ""),
+                ("LocalScanDirProperty", "MISSING"), ("OnDeviceProperty", [root, root]),
+                ("OnDeviceProperty", [dict(root, type="file")]), ("NodeType", "Flash"),
+                ("OfflineCaseProvider", {}), ("RequirementProperty", fields[1:]),
+                ("RequirementProperty", fields[:1]),
+                ("RequirementProperty", fields + [dict(fields[0], id="ALSO")]),
+                ("RequirementProperty", fields + [dict(fields[1], id="CASE_2")]),
+            ):
+                with self.subTest(plugin=name, key=key, invalid=invalid):
+                    with self.assertRaisesRegex(pack.PackError, "LocalScanDirProperty"):
+                        pack.parse_manifest(pack.json_bytes({**manifest, key: invalid}))
 
 
 class PackageGoldenTest(unittest.TestCase):

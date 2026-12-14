@@ -1,4 +1,14 @@
 import { caseIndex } from "@atech/utils/cases.js";
+import * as fs from "@atech/fs";
+
+// 目录由宿主以只读 input:// 授权。仅 ZIP 文件需要在节点私有目录内展开。
+export function openProjectRoot(source, extractionRoot) {
+    const {type} = fs.stat(source);
+    if (type === "directory") return source;
+    if (type !== "file") throw new Error("VCAR_EA_PROJECT 必须指向 ZIP 文件或工程目录");
+    fs.extractZip(source, extractionRoot);
+    return extractionRoot;
+}
 
 function normalizedProjectPath(path) {
     const source = String(path).replace(/\\/g, "/");

@@ -23,13 +23,15 @@ cmake --build --preset=dev-fast --target plugin_hello_world_adapter
 
 在 GUI 或 TUI 中导入并启用生成的插件包，然后创建离线任务：
 
-1. 选择 CANOE_PROJECT ZIP。工程包至少包含一个 .cfg；用例来自 .cfg/.tse 测试
+1. 为 CANOE_PROJECT 选择工程文件夹或 ZIP。工程至少包含一个 .cfg，用例来自 .cfg/.tse 测试
    节点引用的测试模块（VXmlTestNode 只取 .vxt/.xml，VCaplTestNode 取
    .can/.cin/.c/.cbf）或 JSON .cfg 的 TestUnit/TestCase；可带 canoe.json 声明版本组
    与配置列表。
 2. 点击 TEST_CASE_PATHS 的「选择用例」，树来自工程包解析结果；留空执行工程内
    全部可枚举用例。
 3. 填写单条执行时长（短任务可用 0 毫秒）并提交。
+
+本机扫描可选配 `LOCAL_PROJECT_ROOT`。离线选择不受扫描根限制。目录模式直接只读解析原工程，模拟执行和清理只写任务工作区。
 
 工程包示例：
 

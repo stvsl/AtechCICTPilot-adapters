@@ -16,9 +16,6 @@
 5. 更新 `test/plugin_compiler_test.py` 与 `test/runtime_interface_test.cpp` 中该插件的
    版本集合、枚举顺序、版本匹配和包版本断言。
 
-CANoe Flash 的版本范围由[刷写插件版本指南](../../canoe_flash_adapter/docs/version-support.md)
-独立维护。两个插件同时声明支持新版本时，分别修改、验证各自的清单和会话脚本。
-
 ## 安装发现与版本核对
 
 宿主根据 `CANOE_VERSION` 从 Windows Uninstall 安装项匹配产品名称、

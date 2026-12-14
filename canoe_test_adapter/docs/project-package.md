@@ -1,6 +1,6 @@
 # CANoe 测试工程包
 
-`CANOE_PROJECT` 是 ZIP 压缩包，可包含多个 CANoe `.cfg` 工程。适配器按工程计划
+`CANOE_PROJECT` 支持工程目录或 ZIP 压缩包，可包含多个 CANoe `.cfg` 工程。适配器按工程计划
 顺序打开配置、运行测试，并在切换到下一工程前收集当前工程报告。
 
 ## 工程发现顺序
@@ -8,16 +8,16 @@
 任务通过 `TEST_CASE_PATHS` 平台用例选择指定用例。用例树由 `OfflineCaseProvider` 从
 工程包解析，选择结果以 V2 名称子树传给插件。同一完整路径匹配多个用例时全部执行。
 
-未提供 `TEST_CASE_PATHS` 时，适配器在压缩包中查找唯一的 `canoe.json`：
+未提供 `TEST_CASE_PATHS` 时，适配器在工程中查找唯一的 `canoe.json`。
 
 - 找到时，筛选 `CanoeVersion` 小于或等于设备 `CANOE_VERSION` 的版本组，取其中最高版本；
 - 版本组内的 `Configuration` 按 JSON 数组顺序执行；
 - 找不到兼容版本组时，在开始 CANoe 执行前报错。
 
-没有 `canoe.json` 时，递归发现压缩包中的全部 `.cfg`，按相对路径排序后执行。
+没有 `canoe.json` 时，递归发现工程中的全部 `.cfg`，按相对路径排序后执行。
 路径比较不区分大小写；大小写相同的路径以原始字符串顺序作为次级排序条件。
 
-`canoe.json` 中的配置路径相对于该 JSON 文件所在目录。路径必须指向压缩包内存在的
+`canoe.json` 中的配置路径相对于该 JSON 文件所在目录。路径必须指向工程内存在的
 `.cfg` 文件，并使用 `/` 分隔；不允许绝对路径、盘符、反斜杠、空路径段、`.` 或 `..`。
 
 ```text

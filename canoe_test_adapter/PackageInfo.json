@@ -6,11 +6,12 @@
     "PackageId": "canoe_test_adapter",
     "PackageNameCN": "CANoe 测试适配器",
     "PackageNameEN": "CANoe Test Adapter",
-    "PackageVersion": "1.3.1",
-    "DescriptionCN": "按压缩包工程清单顺序执行 CANoe 测试并逐工程发布报告",
-    "DescriptionEN": "Execute CANoe projects in archive order and publish each project report",
+    "PackageVersion": "1.3.2",
+    "DescriptionCN": "按工程清单顺序执行 CANoe 测试并逐工程发布报告",
+    "DescriptionEN": "Execute CANoe projects in project plan order and publish each project report",
     "Author": "DOTRUST",
     "NodeType": "Test",
+    "LocalScanDirProperty": "LOCAL_PROJECT_ROOT",
     "CapabilityNameCN": "CANoe 测试",
     "CapabilityNameEN": "CANoe Test",
     "PlatformEngineeringInfo": [
@@ -181,6 +182,13 @@
     ],
     "OnDeviceProperty": [
         {
+            "id": "LOCAL_PROJECT_ROOT",
+            "nameCN": "本地作业工程文件夹",
+            "nameEN": "Local Project Root",
+            "type": "directory",
+            "required": false
+        },
+        {
             "id": "CANOE_VERSION",
             "nameCN": "CANoe 版本",
             "nameEN": "CANoe Version",
@@ -217,13 +225,6 @@
                     "nameEN": "CANoe 20"
                 }
             ],
-            "required": true
-        },
-        {
-            "id": "CANOE_PROJECT_DIR",
-            "nameCN": "任务工作区根目录",
-            "nameEN": "Task Workspace Root",
-            "type": "directory",
             "required": true
         },
         {

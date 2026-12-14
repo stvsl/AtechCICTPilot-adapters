@@ -419,6 +419,36 @@ def json_bytes(value) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=4) + chr(10)).encode("utf-8")
 
 
+def validate_local_project(manifest: dict) -> None:
+    """独立打包器与宿主都必须拒绝错误的本机工程授权。"""
+    if "LocalScanDirProperty" not in manifest:
+        return
+    root = manifest["LocalScanDirProperty"]
+    if not is_identifier(root):
+        raise contract("LocalScanDirProperty must be an OnDeviceProperty id")
+    provider = manifest.get("OfflineCaseProvider")
+    if (manifest.get("NodeType") != "Test" or not isinstance(provider, dict)
+            or not all(isinstance(provider.get(k), str) and provider[k].strip()
+                       for k in ("Script", "Function"))):
+        raise contract("LocalScanDirProperty requires Test and OfflineCaseProvider")
+    devices = manifest.get("OnDeviceProperty")
+    if not isinstance(devices, list) or not all(isinstance(d, dict) for d in devices):
+        raise contract("LocalScanDirProperty requires OnDeviceProperty")
+    matches = [d for d in devices if d.get("id") == root]
+    if len(matches) != 1 or matches[0].get("type") != "directory":
+        raise contract("LocalScanDirProperty must reference one OnDeviceProperty directory")
+    fields = manifest.get("RequirementProperty")
+    if not isinstance(fields, list) or not all(isinstance(d, dict) for d in fields):
+        raise contract("LocalScanDirProperty requires RequirementProperty")
+    for platform, kind in (("EngineeringPackage", "file"), ("CaseSelection", "case_selection")):
+        matches = [d for d in fields if isinstance(d.get("platform"), dict)
+                   and d["platform"].get("type") == platform]
+        if (len(matches) != 1 or matches[0].get("type") != kind
+                or not is_identifier(matches[0].get("id"))
+                or sum(d.get("id") == matches[0]["id"] for d in fields) != 1):
+            raise contract(f"LocalScanDirProperty requires one {platform} input of type {kind}")
+
+
 def parse_manifest(raw: bytes) -> dict:
     try:
         manifest = json.loads(raw.decode("utf-8"))
@@ -445,6 +475,7 @@ def parse_manifest(raw: bytes) -> dict:
     permissions = manifest.get("Permissions")
     if not isinstance(permissions, dict):
         raise contract("Permissions must be an object")
+    validate_local_project(manifest)
     return manifest
 
 

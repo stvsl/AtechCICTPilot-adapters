@@ -4,7 +4,7 @@
 
 | 输入 | 必填 | 规则 |
 | --- | --- | --- |
-| CANOE_PROJECT | 是 | .zip；CANoe 风格工程包，解析 canoe.json、配置引用的测试环境（.tse/.vxt）与 JSON .cfg |
+| CANOE_PROJECT | 是 | 工程目录或 .zip，CANoe 风格工程，解析 canoe.json、配置引用的测试环境（.tse/.vxt）与 JSON .cfg |
 | TEST_CASE_PATHS | 否 | case_selection；V2 名称子树；省略时执行工程内全部可枚举用例 |
 | TEST_CASE_DURATION_MS | 是 | 整数毫秒，0～60000；每条用例的模拟执行时长 |
 
@@ -20,11 +20,11 @@
 
 扫描跳过总线功能块和调试器的引用，保留测试模块内的无分组用例。
 
-CANOE_PROJECT 是 ZIP，解析顺序如下。
+CANOE_PROJECT 支持工程目录或 ZIP。`LocalScanDirProperty` 指向可选的本机目录属性 `LOCAL_PROJECT_ROOT`。
 
 ### 1. 解压与文件发现
 
-先把工程包解压到节点私有目录，再递归列出普通文件。路径必须安全；含符号链接
+ZIP 解压到节点私有目录，本机工程通过 `input://CANOE_PROJECT` 直接枚举。含符号链接
 或越界路径由宿主文件系统拒绝。
 
 ### 2. canoe.json
@@ -42,8 +42,8 @@ CANOE_PROJECT 是 ZIP，解析顺序如下。
 - CanoeVersion 是正整数字符串；
 - Configuration 是相对于 canoe.json 所在目录的安全 .cfg 路径，必须真实存在于
   工程包；
-- 选择版本：始终取 canoe.json 里的最高版本组（本插件不读设备绑定；版本提示仅供测试注入）
-  版本组；没有兼容组时明确报错；
+- 若工位设置了 `CANOE_VERSION`，扫描和执行都取不高于该值的最高版本组。
+  未设置时取清单最高版本组。没有兼容组时明确报错。
 - 版本组内 Configuration 顺序就是执行顺序，重复配置按大小写不敏感去重。
 
 ### 3. 测试节点引用的测试模块（.vxt/.xml、.can/.cin/.c、.cbf）
@@ -115,7 +115,7 @@ TestUnits[].TestCases / TestCaseNames 的每一项可以是字符串或 {"Name":
 
 ### 5. 没有 canoe.json
 
-递归发现全部 .cfg，按 ZIP 相对路径（大小写不敏感、原始字符串次级排序）作为配置；
+递归发现全部 .cfg，按工程相对路径（大小写不敏感、原始字符串次级排序）作为配置；
 用例仍按上述链路（配置引用的 .tse/.vxt 或 JSON .cfg）解析。
 
 ### 6. 限制与错误

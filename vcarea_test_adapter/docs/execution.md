@@ -25,7 +25,7 @@ Connector 接入使用 `scripts/vcarea/connector_sdk` 中由 DLL 工作台生成
 
 | 阶段 | 导出函数 | 说明 |
 | --- | --- | --- |
-| 准备 VCarEA 测试工程 | `prepare` | 解压工程 ZIP，定位唯一的 `.hlt` 和至少一个 `.plan` 文件，解析平台用例选择和报告格式 |
+| 准备 VCarEA 测试工程 | `prepare` | 打开本机目录或解压工程 ZIP，定位唯一的 `.hlt` 和至少一个 `.plan` 文件，解析平台用例选择和报告格式 |
 | 启动 VCarEA | `launch` | 默认启动 `VCarEA.exe` 并等待指定 Connector key 就绪；仅在 `AttachExisting=true` 时复用已有实例 |
 | 获取 MQTT 连接配置 | `readMqttConfig` | 调用 `TryGetConnectionInfo`，发布旧版 `MQTT_CONFIG` 产物，并把实际连接参数交给 MQTT 阶段 |
 | 连接 EA MQTT 服务 | `connect` | 使用 Connector 返回的 broker 参数连接，重试接入握手直至 VCarEA 返回登记成功 |
@@ -47,7 +47,7 @@ EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结�
 
 | 输入 | 说明 |
 | --- | --- |
-| `VCAR_EA_PROJECT` | 必填的 VCarEA 工程 ZIP；解压后必须且只能包含一个 `.hlt` 文件 |
+| `VCAR_EA_PROJECT` | 必填的 VCarEA 工程目录或 ZIP，工程内必须且只能包含一个 `.hlt` 文件 |
 | `TEST_PLAN_PATHS` | 可选的平台用例选择（`case_selection`）；按 V2 名称子树指定 `.plan`，省略时执行 Plans 接口返回的全部 Plan |
 | `VCAR_EA_REPORT_TYPE` | 必填；保留旧版 `html`、`pdf`、`xlsx`，并提供原生 `zip`。接口固定推送 ZIP（实测内含 html/pdf/xlsx/sqlite），旧版格式从 ZIP 中提取，ZIP 本体一并保留 |
 
@@ -113,8 +113,9 @@ EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结�
   先落盘，约 2~3 秒后 html/pdf/xlsx 才写入；渲染完成前下载报告只能得到
   仅含数据库的 ZIP（实测 5359 字节，完整报告为 609889 字节）。适配器下载前
   按 500 ms 间隔轮询报告目录，等到任务请求的格式（仅请求 ZIP 时等待三种
-  旧版格式）全部出现再下载；超过 `ReportRenderTimeoutMs` 只告警并继续下载，
-  回退语义与升级前一致。
+  旧版格式）全部出现再下载。ZIP 工程超过 `ReportRenderTimeoutMs` 后仍告警并继续下载。
+  本机工程需先确认报告路径在工程内，目录中的文件均为本次新增或更新。厂商接口会打包整个目录，
+  若超时后仍有旧文件或缺少请求的格式，适配器跳过该报告并在执行摘要中记录错误，保留工程原文件。
 - `FileHashCode` 实测为组包 ZIP 的 SHA-256，适配器本地校验并记录结果
   （不匹配时告警，不阻断产物发布）。
 - 内部系统全量接受：不再限制报告事件条数、报告包数量与报告字节数，也不丢弃事件。

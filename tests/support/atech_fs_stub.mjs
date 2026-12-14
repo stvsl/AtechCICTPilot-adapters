@@ -53,7 +53,8 @@ export function extractZip(sourceUri, targetUri) {
 export function stat(uri) {
     try {
         const { local } = localPath(uri);
-        return { size: fs.statSync(local).size };
+        const metadata = fs.statSync(local);
+        return { size: metadata.size, type: metadata.isDirectory() ? "directory" : "file" };
     } catch (error) {
         return null;
     }

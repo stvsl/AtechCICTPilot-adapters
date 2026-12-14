@@ -11,6 +11,7 @@
     "DescriptionEN": "Test adapter for multi-stage execution, logs, progress, outputs, artifacts, cleanup, and long-running tasks; parses CANoe-style project configurations and test cases",
     "Author": "DOTRUST",
     "NodeType": "Test",
+    "LocalScanDirProperty": "LOCAL_PROJECT_ROOT",
     "CapabilityNameCN": "Hello World",
     "CapabilityNameEN": "Hello World",
     "Runtime": {
@@ -110,6 +111,13 @@
         }
     ],
     "OnDeviceProperty": [
+        {
+            "id": "LOCAL_PROJECT_ROOT",
+            "nameCN": "本地作业工程文件夹",
+            "nameEN": "Local Project Root",
+            "type": "directory",
+            "required": false
+        },
         {
             "id": "CANOE_VERSION",
             "nameCN": "CANoe 版本",

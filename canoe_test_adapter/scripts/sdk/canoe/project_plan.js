@@ -106,12 +106,22 @@ function validateConfigurationPaths(paths, availablePaths) {
 export function relativePath(rootUri, uri) {
     const prefix = rootUri.replace(/\/$/, "") + "/";
     if (!uri.startsWith(prefix)) {
-        throw new Error("工程文件在解压目录之外，" + uri);
+        throw new Error("文件在工程目录之外，" + uri);
     }
     return uri.substring(prefix.length);
 }
 
-// 用例提供器与执行阶段共用工程选择规则。用例文件引用以 ZIP 根目录为界，
+// 解压仅用于文件输入。目录由宿主授权，扫描和执行都保持原始 input:// 根。
+export function openProjectRoot(projectUri, extractionRoot) {
+    const {type} = fs.stat(projectUri);
+    if (type === "directory") return projectUri;
+    if (type !== "file") throw new Error("CANOE_PROJECT 必须指向 ZIP 文件或工程目录");
+    if (fs.exists(extractionRoot)) throw new Error("工程解压目标已存在: " + extractionRoot);
+    fs.extractZip(projectUri, extractionRoot);
+    return extractionRoot;
+}
+
+// 用例提供器与执行阶段共用工程选择规则。用例文件引用以工程根目录为界，
 // CANoe 打开配置和收集报告仍以 canoe.json 所在目录为工作根。
 export function loadProjectPlan(extractionRootUri, deviceVersion) {
     const files = fs.list(extractionRootUri, true)
@@ -138,7 +148,7 @@ export function loadProjectPlan(extractionRootUri, deviceVersion) {
     let source;
     if (manifest === undefined) {
         configurationPaths = sortConfigurationPaths(availablePaths);
-        source = "压缩包中的 .cfg 文件（按相对路径排序）";
+        source = "工程中的 .cfg 文件（按相对路径排序）";
     } else {
         let value;
         try {

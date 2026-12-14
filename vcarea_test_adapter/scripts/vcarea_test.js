@@ -36,7 +36,7 @@ import {
 import { downloadReport } from "./vcarea/report.js";
 import * as taskCase from "@atech/task/case";
 import { executionCaseNodeIds, executionNodes } from "@atech/utils/cases.js";
-import { planIndex } from "./vcarea/selection.js";
+import { openProjectRoot, planIndex } from "./vcarea/selection.js";
 
 // 导出名称与阶段切分保持和 CANoe 测试适配器一致：prepare、launch、
 // readMqttConfig、connect、configure、startMeasurement、execute、
@@ -63,7 +63,8 @@ const DEFAULT_REPORT_RENDER_TIMEOUT_MS = 30000;
 const NATIVE_REPORT_FORMATS = ["html", "pdf", "xlsx"];
 const REPORT_RENDER_PROBE_INTERVAL_MS = 500;
 
-let sourceProjectUri = "";
+// 仅原地执行保留工程既有文件的状态，避免把同名旧报告计入本次执行。
+let reportBaseline = null;
 let projectRootUri = "";
 let projectFileUri = "";
 let projectPath = "";
@@ -237,7 +238,7 @@ function requireSingleProjectFile() {
 }
 
 function resetExecutionState() {
-    sourceProjectUri = "";
+    reportBaseline = null;
     projectRootUri = "";
     projectFileUri = "";
     projectPath = "";
@@ -276,18 +277,13 @@ function projectRelativePath(uri) {
         ? String(uri).substring(prefix.length) : "";
 }
 
-/**
- * 把工程副本内的原生绝对路径映射为对应的虚拟 URI。
- *
- * 报告由 VCarEA 写入工程目录（形如 `Reports/<报告名>`），虚拟文件接口
- * 只接受 `scheme://` URI，因此需要按工程根前缀把原生路径转回 URI。
- * 前缀比较使用归一化小写形式，截取时保留原始大小写；路径不在工程
- * 目录内时返回空串。
- */
+// 报告由 VCarEA 写入工程内的子目录。原地执行交给宿主核对真实路径和挂载边界。
 function projectUriForNativePath(nativePath) {
     const raw = String(nativePath || "").trim();
-    if (raw === "" || projectRootUri === "") {
-        return "";
+    if (raw === "" || projectRootUri === "") return "";
+    if (reportBaseline !== null) {
+        const uri = fs.uriWithin(projectRootUri, raw);
+        return uri === projectRootUri ? "" : uri;
     }
     const root = String(fs.nativePath(projectRootUri) || "").trim();
     if (root === "") {
@@ -304,6 +300,17 @@ function projectUriForNativePath(nativePath) {
         return "";
     }
     return `${projectRootUri}/${target.substring(base.length + 1)}`;
+}
+
+function isCurrentReportFile(entry) {
+    if (reportBaseline === null) return true;
+    const old = reportBaseline.get(entry.uri.toLowerCase());
+    if (!old || entry.size !== old.size) return true;
+    return ["modifiedAt", "createdAt"].some(key => {
+        const before = old[key];
+        const after = entry[key];
+        return before != null && after != null && before.valueOf() !== after.valueOf();
+    });
 }
 
 /**
@@ -604,17 +611,11 @@ function publishExecutionSummary() {
  * 才渲染完成；在此之前下载报告只能得到仅含数据库的 ZIP（2026-09-24 实测
  * 5359 字节，而完整报告为 609889 字节）。这里按固定间隔轮询工程目录中的
  * 报告目录，等到请求的格式文件全部出现再下载；仅请求 ZIP 时等待完整的
- * 三种旧版格式。超时只告警，下载仍按现状继续（保持回退语义）。
+ * 三种旧版格式。仅 ZIP 输入保留超时后继续下载的旧行为。
  *
  * @returns {boolean} 超时前是否观察到全部渲染产物。
  */
 export function waitForReportRendered(reportPath) {
-    const directoryUri = projectUriForNativePath(reportPath);
-    if (directoryUri === "") {
-        task.warning(
-            `报告路径 [${reportPath}] 不在任务工程目录内，跳过渲染等待`);
-        return false;
-    }
     const requested = reportTypes.filter((type) => type !== "zip");
     const needed = requested.length > 0 ? requested : NATIVE_REPORT_FORMATS;
     const timeoutMs = optionInteger(
@@ -628,9 +629,16 @@ export function waitForReportRendered(reportPath) {
         task.checkCancelled();
         let names = [];
         try {
-            names = fs.list(directoryUri, true)
-                .filter((entry) => entry.type === "file")
-                .map((entry) => entry.name.toLowerCase());
+            const directoryUri = projectUriForNativePath(reportPath);
+            if (!directoryUri) {
+                task.warning(`报告路径 [${reportPath}] 不在任务工程子目录内`);
+                return false;
+            }
+            const files = fs.list(directoryUri, true).filter(entry => entry.type === "file");
+            // 厂商接口固定打包整个报告目录。混有旧文件时不能将该包作为本次产物。
+            if (files.every(isCurrentReportFile)) {
+                names = files.map(entry => entry.name.toLowerCase());
+            }
             lastError = null;
         } catch (error) {
             // 报告目录可能尚未创建（渲染完全未开始），按未就绪继续轮询。
@@ -645,38 +653,30 @@ export function waitForReportRendered(reportPath) {
     }
     task.warning(
         `等待 VCarEA 渲染报告超时（${timeoutMs} ms）：`
-        + `${needed.join("、")}尚未出现在报告目录，`
-        + `下载的 ZIP 可能缺少这些格式`
+        + `${needed.join("、")} 尚未就绪`
+        + (reportBaseline === null ? "，下载的 ZIP 可能缺少这些格式" : "或报告目录仍含历史文件")
         + (lastError === null ? "" : `（${lastError.message}）`));
     return false;
 }
 
-/** 阶段 1：校验并解压工程包，解析测试计划选择及报告格式。 */
+/** 阶段 1：打开工程目录或解压 ZIP，解析测试计划选择及报告格式。 */
 export function prepare(projectPackage) {
     resetExecutionState();
     resetProtocol();
     if (typeof projectPackage !== "string" || projectPackage.trim() === "") {
-        throw new Error("VCAR_EA_PROJECT 必须传入 VCarEA 工程 ZIP");
+        throw new Error("VCAR_EA_PROJECT 必须传入 VCarEA 工程目录或 ZIP");
     }
     const source = projectPackage.trim();
     if (!fs.exists(source)) {
         throw new Error("VCAR_EA_PROJECT 指向的工程不存在");
     }
-    sourceProjectUri = source;
-    projectRootUri = PROJECT_ROOT_URI;
-    if (fs.exists(projectRootUri)) {
-        fs.remove(projectRootUri, true);
-    }
-    const sourceType = fs.stat(sourceProjectUri).type;
-    if (sourceType === "file") {
-        fs.extractZip(sourceProjectUri, projectRootUri);
-    } else if (sourceType === "directory") {
-        // 正式清单输入为 ZIP；保留目录输入仅用于本地插件调试。
-        fs.copy(sourceProjectUri, projectRootUri);
-    } else {
-        throw new Error("VCAR_EA_PROJECT 必须指向 ZIP 文件或工程目录");
-    }
+    projectRootUri = openProjectRoot(source, PROJECT_ROOT_URI);
     projectFileUri = requireSingleProjectFile();
+    if (projectRootUri === source) {
+        reportBaseline = new Map(projectEntryCache
+            .filter(entry => entry.type === "file")
+            .map(entry => [entry.uri.toLowerCase(), entry]));
+    }
     projectPath = fs.nativePath(projectFileUri);
     const planFiles = projectFiles(".plan");
     if (planFiles.length === 0) {
@@ -935,7 +935,10 @@ export function collectArtifacts() {
         try {
             // 实测执行停止后 VCarEA 异步渲染报告：数据库先落盘、html/pdf/xlsx
             // 约 2~3 秒后才写入；渲染完成前下载只能得到仅含数据库的 ZIP。
-            waitForReportRendered(result.ReportPath);
+            const rendered = waitForReportRendered(result.ReportPath);
+            if (!rendered && reportBaseline !== null) {
+                throw new Error("未确认报告属于本次执行，拒绝下载可能含有历史文件的 ZIP");
+            }
             const downloaded = downloadReport(
                 result.ReportPath, reportIndex, reportTypes);
             reportDownloads.push({

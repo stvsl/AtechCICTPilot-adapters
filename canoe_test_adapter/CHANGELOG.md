@@ -3,6 +3,11 @@
 本文件记录本插件对外的行为变更。每次修改插件内容都要在这里追加一条，并确认
 `PackageInfo.json` 的 `PackageVersion` 已在本文中出现；`tools/plugin_pack.py` 会校验这一点。
 
+## 1.3.2 - 2026-12-14
+
+- 移除未生效的 `CANOE_PROJECT_DIR` 设备属性；该字段此前只在清单中声明，脚本从未读取。
+- 工程仍解压到宿主工作区的 `workspace://canoe-test/project`，用例选择、执行和报告行为不变。
+
 ## 1.3.1 - 2026-12-13
 
 - 扫描到 CANoe 用例 TCID 时将其作为叶子和回执身份；同一 TCID 在多个配置、Variant 或组路径出现时附加稳定路径散列。

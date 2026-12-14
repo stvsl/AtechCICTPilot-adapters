@@ -36,8 +36,8 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 | `PackageNameCN` | 字符串 | `CANoe 测试适配器` | 中文显示名称 |
 | `PackageNameEN` | 字符串 | `CANoe Test Adapter` | 英文显示名称 |
 | `PackageVersion` | 字符串 | `1.2.0` | 源清单中的基础版本 |
-| `DescriptionCN` | 字符串 | `按压缩包工程清单顺序执行 CANoe 测试并逐工程发布报告` | 中文功能简介 |
-| `DescriptionEN` | 字符串 | `Execute CANoe projects in archive order and publish each project report` | 英文功能简介 |
+| `DescriptionCN` | 字符串 | `按工程清单顺序执行 CANoe 测试并逐工程发布报告` | 中文功能简介 |
+| `DescriptionEN` | 字符串 | `Execute CANoe projects in project plan order and publish each project report` | 英文功能简介 |
 | `Author` | 字符串 | `DOTRUST` | 作者或维护组织 |
 | `NodeType` | 字符串 | `Test` | 节点类型，本插件为测试节点 |
 | `CapabilityNameCN` | 字符串 | `CANoe 测试` | 中文能力名称 |
@@ -148,8 +148,8 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 
 ### 6.1 CANOE_PROJECT
 
-必填 ZIP 文件，包含一个或多个 CANoe `.cfg` 工程及其依赖资源，可附带 `canoe.json`
-工程清单。这里应提供工程压缩包，而不是直接提供 `.cfg`。
+必填的工程目录或 ZIP，包含一个或多个 CANoe `.cfg` 工程及其依赖资源，可附带 `canoe.json`
+工程清单。请选择工程根目录或完整 ZIP，单个 `.cfg` 不含工程依赖。
 
 工程执行计划依次采用：`TEST_CASE_PATHS` 中的工程与用例、唯一 `canoe.json` 中的最高
 兼容版本组、递归扫描并排序的 `.cfg` 文件。具体路径约束和示例见
@@ -184,8 +184,8 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 
 | `id` | 显示名称 | `type` | 必填 | 配置说明 |
 | --- | --- | --- | --- | --- |
+| `LOCAL_PROJECT_ROOT` | 本地作业工程文件夹 | `directory` | 否 | `LocalScanDirProperty` 指定的本机扫描根 |
 | `CANOE_VERSION` | CANoe 版本 | `enum` | 是 | 单选主版本：`15`、`16`、`17`、`18`、`19`、`20`；选项 ID 均为字符串 |
-| `CANOE_PROJECT_DIR` | 任务工作区根目录 | `directory` | 是 | 必填任务工作区根目录；当前脚本未读取，见下文 |
 | `CANOE_INSTALL_DIR` | CANoe 安装目录（自动发现失败时指定） | `directory` | 否 | CANoe 产品安装根目录，其下应有 `Exec64/` |
 | `CANOE_REPORT_VIEWER_DIR` | 报告查看器安装目录（自动发现失败时指定） | `directory` | 否 | Report Viewer 安装根目录，其下应有 `ReportViewerCli.exe` |
 | `NEW_CANOE_WHEN_START` | 启动时新建 CANoe 实例 | `boolean` | 是 | `true` 启动新实例；`false` 附加当前活动实例 |
@@ -193,9 +193,8 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 清单中的 `required` 只规定是否必填，不提供默认值。`NEW_CANOE_WHEN_START` 必须
 明确配置；布尔值 `false` 是有效选择，不代表缺少输入。
 
-`CANOE_PROJECT_DIR` 当前仅在清单中声明，生产脚本没有读取该属性。工程解压到
-宿主工作区的 `workspace://canoe-test/project`，具体工程根目录由工程规划结果
-确定。填写该属性不会改变当前脚本的工程解压位置。
+ZIP 解压到宿主工作区的 `workspace://canoe-test/project`，具体工程根目录由工程
+规划结果确定。本机目录经只读 `input://CANOE_PROJECT` 直接打开。
 
 `CANOE_VERSION` 是插件当前允许选择的主版本范围，不代表任意工程、硬件或授权
 组合都已通过实机验证。脚本还会核验实例实际版本和 `.cfg` 文件头版本，要求工程

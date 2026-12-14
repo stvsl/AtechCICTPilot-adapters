@@ -1,6 +1,6 @@
 # CANoe 测试适配器
 
-`canoe_test_adapter` 使用 Windows CANoe Automation 执行 ZIP 压缩包中的多个 `.cfg`
+`canoe_test_adapter` 使用 Windows CANoe Automation 执行 ZIP 或本机工程目录中的多个 `.cfg`
 工程。适配器按工程清单顺序运行；每个工程结束后先生成并发布报告，再切换到下一个工程。
 用例判定失败和报告转换失败会记录到最终汇总并继续后续工程；工程无法打开、版本不兼容
 或 Automation 断开时终止剩余工程。
@@ -24,11 +24,15 @@ cmake --build --preset=dev-fast --target plugin_canoe_test_adapter
 ```
 
 在 GUI 或 TUI 中导入并启用生成的插件，配置 `CANOE_VERSION` 和
-`NEW_CANOE_WHEN_START`。任务需提供 `CANOE_PROJECT` ZIP，并在 `CANOE_REPORT_TYPE`
+`NEW_CANOE_WHEN_START`。任务需提供 `CANOE_PROJECT` 工程目录或 ZIP，并在 `CANOE_REPORT_TYPE`
 中至少选择一种报告格式。需要筛选用例时，在 `TEST_CASE_PATHS` 中选择平台用例树中的项目。用例树由离线提供器
 从 CANoe 工程包解析，并在 Automation 执行阶段再次核对实际用例。
 选择值使用 V2 名称子树，CANoe 的 `tcid` 不参与选择。子树保留重复叶子，执行时匹配全部用例。
 “测试详情”会在启动 CANoe 前按 CFG 列出已选用例，收到用例判定后更新通过或失败状态。
+
+本机扫描可选配 `LOCAL_PROJECT_ROOT`。离线任务也可直接选择其他工程目录。
+目录模式下 CANoe 直接打开原配置，可能修改工程文件。插件仅读取本次新增或更新的
+原生报告，转换和清理都在任务工作区进行。
 
 清单字段、任务输入、设备配置与运行时权限见
 [PackageInfo.json 说明](docs/package-info.md)。
