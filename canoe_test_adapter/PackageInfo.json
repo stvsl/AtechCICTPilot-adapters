@@ -12,6 +12,19 @@
     "Author": "DOTRUST",
     "NodeType": "Test",
     "LocalScanDirProperty": "LOCAL_PROJECT_ROOT",
+    "LocalProjectDiscovery": {
+        "markers": [
+            "canoe.json",
+            "*.cfg",
+            "01_ProjectCfg/*.cfg",
+            "project/*.cfg",
+            "cfg/*.cfg",
+            "proj/*.cfg",
+            "pkg/*.cfg",
+            "pkg/canoe.json"
+        ],
+        "ignoreDirectories": ["07_Report"]
+    },
     "CapabilityNameCN": "CANoe 测试",
     "CapabilityNameEN": "CANoe Test",
     "PlatformEngineeringInfo": [

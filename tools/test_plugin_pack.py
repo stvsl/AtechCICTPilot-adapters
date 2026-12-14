@@ -75,6 +75,57 @@ class LocalProjectTest(unittest.TestCase):
                     with self.assertRaisesRegex(pack.PackError, "LocalScanDirProperty"):
                         pack.parse_manifest(pack.json_bytes({**manifest, key: invalid}))
 
+    def test_discovery_is_optional_and_requires_scan_binding(self):
+        manifest = pack.parse_manifest((ROOT / "canoe_test_adapter" / "PackageInfo.json").read_bytes())
+        rules = manifest.pop("LocalProjectDiscovery")
+        self.assertIn("01_ProjectCfg/*.cfg", rules["markers"])
+        self.assertEqual(pack.parse_manifest(pack.json_bytes(manifest)), manifest)
+        del manifest["LocalScanDirProperty"]
+        self.assertEqual(pack.parse_manifest(pack.json_bytes(manifest)), manifest)
+        manifest["LocalProjectDiscovery"] = rules
+        with self.assertRaisesRegex(pack.PackError, "LocalProjectDiscovery requires LocalScanDirProperty"):
+            pack.parse_manifest(pack.json_bytes(manifest))
+
+    def test_discovery_rules(self):
+        for rules in (
+            {"markers": ["*.plan"]},
+            {"markers": ["canoe.json", "*.cfg", "01_ProjectCfg/*.cfg", "变体 A/b/c/d/file.cfg"],
+             "ignoreDirectories": ["07_Report", "08_TestLog"]},
+            {"markers": ["name", "data/*.tar.gz"], "ignoreDirectories": []},
+            {"markers": ["ä.cfg", "Ä.cfg", "字" * 85]},
+            {"markers": [str(i) for i in range(32)]},
+        ):
+            with self.subTest(valid=rules):
+                pack.validate_local_project_discovery(rules)
+
+        names = [str(i) for i in range(33)]
+        for rules in (
+            None, [], {}, {"markers": []}, {"markers": "*.cfg"}, {"markers": [True]},
+            {"markers": ["*.cfg"], "recursive": True},
+            {"markers": ["*.cfg"], "ignoreDirectories": None},
+            {"markers": ["*.cfg"], "ignoreDirectories": [1]},
+            {"markers": ["*.cfg", "*.CFG"]},
+            {"markers": ["*.cfg"], "ignoreDirectories": ["out", "OUT"]},
+            {"markers": ["Out/nested/*.cfg"], "ignoreDirectories": ["out"]},
+            {"markers": ["out"], "ignoreDirectories": ["OUT"]},
+            {"markers": names}, {"markers": ["file"], "ignoreDirectories": names},
+            {"markers": ["file"], "ignoreDirectories": ["one/two"]},
+            {"markers": ["file"], "ignoreDirectories": ["*.cfg"]},
+        ):
+            with self.subTest(invalid=rules), self.assertRaisesRegex(pack.PackError, "LocalProjectDiscovery"):
+                pack.validate_local_project_discovery(rules)
+
+    def test_discovery_rejects_unsafe_names_and_excessive_depth(self):
+        for name in (
+            "", " ", ".", "..", "/a", "C:/a", "a\\b", "a:b", "NUL", "name.", " leading", "trailing ",
+            "a//b", "a/../b", "a/./b", "a/", "dir/LPT2.cfg", "dir/ bad", "a/*/b", "**/*.cfg",
+            "*", "*.a*b", "prefix*.cfg", "*.", "*..cfg", "*.a b", "?.cfg", "[a].cfg", "*.{cfg,plan}",
+            "a/b/c/d/e/*.cfg", "a" * 256, "字" * 86, ("a" * 255 + "/") * 4 + "a", "a\x7fb", "\ud800",
+        ):
+            for rules in ({"markers": [name]}, {"markers": ["file"], "ignoreDirectories": [name]}):
+                with self.subTest(invalid=rules), self.assertRaisesRegex(pack.PackError, "LocalProjectDiscovery"):
+                    pack.validate_local_project_discovery(rules)
+
 
 class PackageGoldenTest(unittest.TestCase):
     def test_package_goldens_reproduce_byte_identically(self):

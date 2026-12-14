@@ -419,9 +419,68 @@ def json_bytes(value) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=4) + chr(10)).encode("utf-8")
 
 
+# 目录的大小写比较、分段上限与宿主发现器一致，不按系统区域设置折叠非 ASCII 字符。
+DISCOVERY_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _discovery_name(name: str) -> bool:
+    return (len(name.encode("utf-8")) <= 255 and name.strip() == name
+            and not any(c in "/[]{}" or 0x7F <= ord(c) <= 0x9F for c in name)
+            and is_safe_path(name))
+
+
+def _valid_discovery_rule(rule: str, marker: bool) -> bool:
+    if not isinstance(rule, str) or len(rule) > 1024:
+        return False
+    try:
+        if len(rule.encode("utf-8")) > 1024:
+            return False
+    except UnicodeEncodeError:
+        return False
+    if not marker:
+        return _discovery_name(rule)
+    *parts, file = rule.split("/")
+    if len(parts) > 4 or not all(_discovery_name(part) for part in parts):
+        return False
+    if file.startswith("*."):
+        suffix = file[2:]
+        return (len(file.encode("utf-8")) <= 255 and all(suffix.split("."))
+                and not any(c.isspace() for c in suffix) and _discovery_name(file[1:]))
+    return _discovery_name(file)
+
+
+def validate_local_project_discovery(rules: dict) -> None:
+    """只允许固定层级与已知文件名或后缀，拒绝重复及被忽略目录覆盖的标记。"""
+    if not isinstance(rules, dict) or set(rules) - {"markers", "ignoreDirectories"}:
+        raise contract("LocalProjectDiscovery: expected an object with markers and optional ignoreDirectories")
+
+    def names(field: str) -> set[str]:
+        entries = rules.get(field, [])
+        if not isinstance(entries, list) or len(entries) > 32:
+            raise contract(f"LocalProjectDiscovery.{field}: expected an array of at most 32 entries")
+        seen = set()
+        for index, item in enumerate(entries):
+            if not _valid_discovery_rule(item, field == "markers"):
+                raise contract(f"LocalProjectDiscovery.{field}[{index}]: invalid relative name or pattern")
+            folded = item.translate(DISCOVERY_ASCII_LOWER)
+            if folded in seen:
+                raise contract(f"LocalProjectDiscovery.{field}[{index}]: duplicate entry")
+            seen.add(folded)
+        return seen
+
+    markers = names("markers")
+    if not markers:
+        raise contract("LocalProjectDiscovery.markers: expected at least one file rule")
+    ignored = names("ignoreDirectories")
+    if any(marker.split("/", 1)[0] in ignored for marker in markers):
+        raise contract("LocalProjectDiscovery: marker conflicts with ignoreDirectories")
+
+
 def validate_local_project(manifest: dict) -> None:
     """独立打包器与宿主都必须拒绝错误的本机工程授权。"""
     if "LocalScanDirProperty" not in manifest:
+        if "LocalProjectDiscovery" in manifest:
+            raise contract("LocalProjectDiscovery requires LocalScanDirProperty")
         return
     root = manifest["LocalScanDirProperty"]
     if not is_identifier(root):
@@ -447,6 +506,8 @@ def validate_local_project(manifest: dict) -> None:
                 or not is_identifier(matches[0].get("id"))
                 or sum(d.get("id") == matches[0]["id"] for d in fields) != 1):
             raise contract(f"LocalScanDirProperty requires one {platform} input of type {kind}")
+    if "LocalProjectDiscovery" in manifest:
+        validate_local_project_discovery(manifest["LocalProjectDiscovery"])
 
 
 def parse_manifest(raw: bytes) -> dict:

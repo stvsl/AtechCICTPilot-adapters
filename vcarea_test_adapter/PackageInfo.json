@@ -12,6 +12,9 @@
     "Author": "DOTRUST",
     "NodeType": "Test",
     "LocalScanDirProperty": "LOCAL_PROJECT_ROOT",
+    "LocalProjectDiscovery": {
+        "markers": ["*.hlt", "*.plan", "plans/*.plan"]
+    },
     "CapabilityNameCN": "VCarEA 测试",
     "CapabilityNameEN": "VCarEA Test",
     "PlatformEngineeringInfo": [

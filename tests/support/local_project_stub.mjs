@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 export { sha256 } from "./atech_task_stub.mjs";
 
 export const fixture = {};
-export function reset(root, entries, archive = false) {
+export function reset(root, entries, archive = false, manifest = {}) {
     Object.assign(fixture, {base: root, failList: false, root, entries, archive, clock: 0, scanning: true,
+        manifest, listed: [],
         native: [], extractions: [], outputs: new Map(), published: []});
 }
 
@@ -48,15 +49,29 @@ export function exists(uri) {
 }
 
 export function list(uri, recursive) {
-    assert.equal(recursive, true);
-    if (fixture.failList) throw new Error("基线读取失败");
+    fixture.listed.push([uri, recursive]);
+    if (fixture.failList === true) throw new Error("基线读取失败");
+    if (fixture.failList === uri) throw new Error("目录含链接或特殊文件");
     if (!fixture.archive) fixture.base = fixture.root;
     assert.ok(uri === fixture.base || uri.startsWith(fixture.base + "/"));
-    return Array.from(fixture.entries.keys(), name => fixture.base + "/" + name)
-        .filter(path => path.startsWith(uri + "/")).map(stat);
+    const entries = new Map();
+    for (const name of fixture.entries.keys()) {
+        const path = fixture.base + "/" + name;
+        if (!path.startsWith(uri + "/")) continue;
+        const parts = path.slice(uri.length + 1).split("/");
+        let child = uri;
+        for (const part of parts) {
+            child += "/" + part;
+            if (child === path) entries.set(child, stat(child));
+            else entries.set(child, {type: "directory", uri: child, name: part});
+            if (!recursive) break;
+        }
+    }
+    return [...entries.values()];
 }
 
 export function readText(uri) {
+    if (uri === "plugin://PackageInfo.json") return JSON.stringify(fixture.manifest);
     if (uri === "input://TEST_CASE_DURATION_MS") return "0";
     if (fixture.outputs.has(uri)) return fixture.outputs.get(uri);
     assert.ok(uri.startsWith(fixture.base + "/"));

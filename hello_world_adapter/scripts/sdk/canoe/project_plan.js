@@ -121,10 +121,35 @@ export function openProjectRoot(projectUri, extractionRoot) {
     return extractionRoot;
 }
 
+// 只对本机工程跳过清单声明的一级产物目录。ZIP 保持原有布局，报告收集单独枚举。
+function projectEntries(root) {
+    if (!root.startsWith("input://")) return fs.list(root, true);
+    const rules = JSON.parse(fs.readText("plugin://PackageInfo.json")).LocalProjectDiscovery;
+    const fold = name => name.replace(/[A-Z]/g, letter => letter.toLowerCase());
+    const ignored = new Set((rules?.ignoreDirectories ?? []).map(fold));
+    if (!ignored.size) return fs.list(root, true);
+
+    // 先枚举根，避免遍历报告子树。分次读取仍按宿主单次递归的总条目数和深度计限。
+    const entries = fs.list(root, false);
+    for (let index = entries.length - 1; index >= 0; --index) {
+        const dir = entries[index];
+        if (dir.type !== "directory" || ignored.has(fold(dir.name))) continue;
+        const children = fs.list(dir.uri, true);
+        if (entries.length + children.length > 10000) throw new Error("工程目录条目超限");
+        for (const child of children) {
+            if (child.type === "directory" && relativePath(root, child.uri).split("/").length > 32) {
+                throw new Error("工程目录深度超限");
+            }
+            entries.push(child);
+        }
+    }
+    return entries;
+}
+
 // 用例提供器与执行阶段共用工程选择规则。用例文件引用以工程根目录为界，
 // CANoe 打开配置和收集报告仍以 canoe.json 所在目录为工作根。
 export function loadProjectPlan(extractionRootUri, deviceVersion) {
-    const files = fs.list(extractionRootUri, true)
+    const files = projectEntries(extractionRootUri)
         .filter((entry) => entry.type === "file")
         .map((entry) => ({
             uri: entry.uri,
