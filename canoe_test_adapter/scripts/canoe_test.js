@@ -34,7 +34,9 @@ import {
     verdictState
 } from "./canoe_test/verdicts.js";
 
-const DEFAULT_TEST_TIMEOUT_MS = 1800000;
+// 单用例允许长时间运行。每收到用例结果都会重置等待期限和阶段期限，
+// 连续任务可跨日执行，连续 7 天没有进度才判定为停滞。
+const CANOE_EXECUTION_NO_PROGRESS_TIMEOUT_MS = 604800000;
 const CANOE_AUTOMATION_READY_TIMEOUT_MS = 120000;
 const CANOE_MEASUREMENT_STOP_TIMEOUT_MS = 120000;
 const CANOE_SABCMD_ID = "CANOE_SABCMD";
@@ -1053,7 +1055,7 @@ function addProjectStage(index) {
         stageId: plan.configId,
         name: configurationName(plan),
         exportName: "executeProject",
-        timeoutMs: 86400000,
+        timeoutMs: CANOE_EXECUTION_NO_PROGRESS_TIMEOUT_MS,
         arguments: [index]
     });
 }
@@ -1272,7 +1274,6 @@ async function configure() {
 
 async function execute() {
     debug(`开始执行测试，预计收到 ${batch.expectedResultCount} 条用例结果`);
-    const timeout = DEFAULT_TEST_TIMEOUT_MS;
     if (batch.selectedTestCases.length === 0) {
         throw new Error("尚未配置 CANoe 测试用例");
     }
@@ -1291,7 +1292,11 @@ async function execute() {
             task.progress(progressInRange(10, 95, batch.results.length, batch.expectedResultCount,
                 batch.activeProject.Index - 1, run.configurationPlans.length));
             return batch.pendingCases.size === 0 && (!running || !running());
-        }, {timeoutMs: timeout, progress: () => batch.results.length, description});
+        }, {
+            timeoutMs: CANOE_EXECUTION_NO_PROGRESS_TIMEOUT_MS,
+            progress: () => batch.results.length,
+            description
+        });
         batch.activeTestTarget = null;
     }
     if (batch.testMode === "communication") {
