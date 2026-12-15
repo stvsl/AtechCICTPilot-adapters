@@ -26,7 +26,7 @@
 
 | `id` | 显示名称 | `type` | 必填 | `platform.type` | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `VCAR_EA_PROJECT` | VCarEA 工程 | `file` | 是 | `EngineeringPackage` | 工程目录或 `.zip`，工程内必须且只能包含一个 `.hlt`，并至少包含一个 `.plan` |
+| `VCAR_EA_PROJECT` | VCarEA 工程 | `project` | 是 | `EngineeringPackage` | 工程目录或 `.zip`，工程内必须且只能包含一个 `.hlt`，并至少包含一个 `.plan` |
 | `TEST_PLAN_PATHS` | 测试计划（可选） | `case_selection` | 否 | `CaseSelection` | V2 名称子树指定计划，省略字段执行全部可执行 Plan |
 | `VCAR_EA_REPORT_TYPE` | VCarEA 测试报告类型 | `enum_multi` | 是 | `Original` | `html`、`pdf`、`xlsx`、`zip` 至少选择一种 |
 

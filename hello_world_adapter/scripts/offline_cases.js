@@ -17,5 +17,15 @@ export function provideCases(input) {
             task.warning(cfg.path + " 缺少测试模块 " + cfg.missing.join(", "));
         }
     }
-    return projectCaseTree(configurations);
+    const tree = projectCaseTree(configurations);
+    if (input.options?.includeEngineeringPackageId) {
+        const hasModel = configurations.some(cfg => cfg.hasTestModules);
+        const hasUnit = configurations.some(cfg => cfg.hasTestUnits);
+        // 同一工程混用两种执行入口或没有判型依据时，保留用例树，等待明确类型。
+        if (hasModel !== hasUnit) {
+            tree.engineeringPackageId = hasModel
+                ? "CANOE_TEST_PACKAGE_TEST_MODEL" : "CANOE_TEST_PACKAGE_TEST_UNIT";
+        }
+    }
+    return tree;
 }

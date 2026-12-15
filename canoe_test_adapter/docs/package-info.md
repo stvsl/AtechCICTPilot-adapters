@@ -142,7 +142,7 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 
 | `id` | 显示名称 | `type` | 必填 | `fileExtension` / 可选值 | `platform.type` | `platform.tags` |
 | --- | --- | --- | --- | --- | --- | --- |
-| `CANOE_PROJECT` | CANoe 工程文件 | `file` | 是 | `.zip` | `EngineeringPackage` | 两个工程包 ID，见第 3 节 |
+| `CANOE_PROJECT` | CANoe 工程文件 | `project` | 是 | `.zip` | `EngineeringPackage` | 两个工程包 ID，见第 3 节 |
 | `TEST_CASE_PATHS` | 平台测试用例子树 | `case_selection` | 否 | — | `CaseSelection` | 空数组 |
 | `CANOE_REPORT_TYPE` | CANoe 测试报告类型 | `enum_multi` | 是 | `vtestreport`、`XML`、`HTML`、`PDF` | `Original` | 空数组 |
 

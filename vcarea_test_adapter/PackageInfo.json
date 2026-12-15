@@ -97,7 +97,7 @@
             "id": "VCAR_EA_PROJECT",
             "nameCN": "VCarEA 工程",
             "nameEN": "VCarEA Project",
-            "type": "file",
+            "type": "project",
             "fileExtension": ".zip",
             "required": true,
             "platform": {

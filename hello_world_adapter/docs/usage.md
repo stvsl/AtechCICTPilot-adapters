@@ -20,7 +20,9 @@
 
 扫描跳过总线功能块和调试器的引用，保留测试模块内的无分组用例。
 
-CANOE_PROJECT 支持工程目录或 ZIP。`LocalScanDirProperty` 指向可选的本机目录属性 `LOCAL_PROJECT_ROOT`。
+CANOE_PROJECT 使用 `project` 类型，支持工程目录或 ZIP。`LocalScanDirProperty` 指向可选的本机目录属性 `LOCAL_PROJECT_ROOT`。
+
+台架扫描收到 `options.includeEngineeringPackageId` 后，按工程内所有已选配置的解析结果判型。只有测试模块时返回 `CANOE_TEST_PACKAGE_TEST_MODEL`，只有明确的 `TestUnits` 或其导出清单时返回 `CANOE_TEST_PACKAGE_TEST_UNIT`。返回值放在用例树顶层的 `engineeringPackageId` 字段中。混用两类来源、仅有无分组的 `TestCases` 或没有判型证据时省略这个字段，用例照常保留。普通离线扫描继续返回原 V2 用例树。
 
 ### 1. 解压与文件发现
 

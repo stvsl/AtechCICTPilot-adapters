@@ -3,6 +3,8 @@
 `CANOE_PROJECT` 支持工程目录或 ZIP 压缩包，可包含多个 CANoe `.cfg` 工程。适配器按工程计划
 顺序打开配置、运行测试，并在切换到下一工程前收集当前工程报告。
 
+台架扫描收到 `options.includeEngineeringPackageId` 后，按工程内所有已选配置的解析结果判型。只有测试模块时返回 `CANOE_TEST_PACKAGE_TEST_MODEL`，只有明确的 `TestUnits` 或其导出清单时返回 `CANOE_TEST_PACKAGE_TEST_UNIT`。返回值放在用例树顶层的 `engineeringPackageId` 字段中。混用两类来源、仅有无分组的 `TestCases` 或没有判型证据时省略这个字段，用例照常保留。普通离线扫描继续返回原 V2 用例树。
+
 ## 工程发现顺序
 
 任务通过 `TEST_CASE_PATHS` 平台用例选择指定用例。用例树由 `OfflineCaseProvider` 从

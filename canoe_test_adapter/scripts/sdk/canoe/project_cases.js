@@ -220,7 +220,7 @@ function exportedUnits(file, files, cache) {
     if (!data || !Array.isArray(data.TestConfigurations)) {
         fail("无法读取 TestConfiguration 清单 " + manifest.relative);
     }
-    return parseCfgCases(content, manifest);
+    return parseCfgCases(content, manifest).units;
 }
 
 function parseCfgCases(content, file) {
@@ -260,13 +260,13 @@ function parseCfgCases(content, file) {
                 if (profile !== config && !profileName) {
                     fail(field + " 的 Variant Profile 缺少名称");
                 }
-                const units = parseCfgCases(JSON.stringify({TestUnits: profile.TestUnits}), file);
+                const { units } = parseCfgCases(JSON.stringify({TestUnits: profile.TestUnits}), file);
                 for (const unit of units) {
                     output.push({ ...unit, testConfiguration, profile: profileName });
                 }
             }
         }
-        return output;
+        return { units: output, hasTestUnits: output.length > 0 };
     }
     const units = [];
     if (Array.isArray(value.TestUnits)) {
@@ -301,7 +301,8 @@ function parseCfgCases(content, file) {
             units.push({ name: "", cases });
         }
     }
-    return units;
+    // 只有顶层 TestCases 的简写不声明测试单元，不能由用例名称反推工程类型。
+    return { units, hasTestUnits: Array.isArray(value.TestUnits) && units.length > 0 };
 }
 
 function testEnvironmentUnits(configurationFile, content, files, cache, report) {
@@ -685,11 +686,15 @@ export function readProjectCases(project, options) {
         }));
         if (notify) notify("");
         const content = cachedStructureText(cache, file);
-        const jsonUnits = parseCfgCases(content, file);
-        const { units, complete, missing, associated, sources } = jsonUnits === null
+        const jsonCfg = parseCfgCases(content, file);
+        const { units, complete, missing, associated, sources } = jsonCfg === null
             ? configurationUnits(file, content, files, cache, notify)
-            : { units: jsonUnits, sources: ["cfg-json"], complete: true, missing: [], associated: true };
-        units.push(...exportedUnits(file, files, cache));
+            : { units: jsonCfg.units, sources: ["cfg-json"], complete: true, missing: [], associated: true };
+        // 分组名称无法区分测试模块和 TestUnit，按本配置实际解析到的来源判断。
+        const exported = exportedUnits(file, files, cache);
+        const hasTestModules = jsonCfg === null && units.length > 0;
+        const hasTestUnits = exported.length > 0 || jsonCfg?.hasTestUnits === true;
+        units.push(...exported);
         const cases = [];
         for (const unit of units) {
             if (unit.targets) {
@@ -701,7 +706,8 @@ export function readProjectCases(project, options) {
                 cases.push({ ...location, name, unit: unitName });
             }
         }
-        return { configuration, path: file.relative, cases, complete, associated, missing, sources };
+        return { configuration, path: file.relative, cases, complete, associated, missing, sources,
+            hasTestModules, hasTestUnits };
     });
 }
 

@@ -62,18 +62,28 @@ class LocalProjectTest(unittest.TestCase):
             self.assertIn(manifest["OfflineCaseProvider"]["Script"], files)
             fields = manifest["RequirementProperty"]
             self.assertEqual(fields[0]["fileExtension"], ".zip")
+            self.assertEqual(fields[0]["type"], "project")
             for key, invalid in (
                 ("LocalScanDirProperty", None), ("LocalScanDirProperty", ""),
                 ("LocalScanDirProperty", "MISSING"), ("OnDeviceProperty", [root, root]),
                 ("OnDeviceProperty", [dict(root, type="file")]), ("NodeType", "Flash"),
                 ("OfflineCaseProvider", {}), ("RequirementProperty", fields[1:]),
                 ("RequirementProperty", fields[:1]),
+                ("RequirementProperty", [dict(fields[0], type="file"), *fields[1:]]),
                 ("RequirementProperty", fields + [dict(fields[0], id="ALSO")]),
                 ("RequirementProperty", fields + [dict(fields[1], id="CASE_2")]),
             ):
                 with self.subTest(plugin=name, key=key, invalid=invalid):
                     with self.assertRaisesRegex(pack.PackError, "LocalScanDirProperty"):
                         pack.parse_manifest(pack.json_bytes({**manifest, key: invalid}))
+
+    def test_project_without_scan_root(self):
+        field = {"type": "project", "id": "P", "platform": {"type": "EngineeringPackage"}}
+        pack.validate_local_project({"RequirementProperty": [field]})
+        with self.assertRaises(pack.PackError):
+            pack.validate_local_project({"OnDeviceProperty": [field]})
+        with self.assertRaises(pack.PackError):
+            pack.validate_local_project({"RequirementProperty": [dict(field, platform={})]})
 
     def test_discovery_is_optional_and_requires_scan_binding(self):
         manifest = pack.parse_manifest((ROOT / "canoe_test_adapter" / "PackageInfo.json").read_bytes())

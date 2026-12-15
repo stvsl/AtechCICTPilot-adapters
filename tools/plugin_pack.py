@@ -478,6 +478,19 @@ def validate_local_project_discovery(rules: dict) -> None:
 
 def validate_local_project(manifest: dict) -> None:
     """独立打包器与宿主都必须拒绝错误的本机工程授权。"""
+    devices = manifest.get("OnDeviceProperty", [])
+    if isinstance(devices, list) and any(isinstance(d, dict) and d.get("type") == "project" for d in devices):
+        raise contract("project is only valid in RequirementProperty")
+    fields = manifest.get("RequirementProperty", [])
+    if not isinstance(fields, list) or not all(isinstance(d, dict) for d in fields):
+        raise contract("LocalScanDirProperty requires RequirementProperty")
+    projects = [d for d in fields if d.get("type") == "project"]
+    if projects or "LocalScanDirProperty" in manifest:
+        engineering = [d for d in fields if isinstance(d.get("platform"), dict)
+                       and d["platform"].get("type") == "EngineeringPackage"]
+        if (len(projects) != 1 or projects != engineering or not is_identifier(projects[0].get("id"))
+                or sum(d.get("id") == projects[0]["id"] for d in fields) != 1):
+            raise contract("project / LocalScanDirProperty requires one EngineeringPackage input of type project")
     if "LocalScanDirProperty" not in manifest:
         if "LocalProjectDiscovery" in manifest:
             raise contract("LocalProjectDiscovery requires LocalScanDirProperty")
@@ -490,22 +503,17 @@ def validate_local_project(manifest: dict) -> None:
             or not all(isinstance(provider.get(k), str) and provider[k].strip()
                        for k in ("Script", "Function"))):
         raise contract("LocalScanDirProperty requires Test and OfflineCaseProvider")
-    devices = manifest.get("OnDeviceProperty")
     if not isinstance(devices, list) or not all(isinstance(d, dict) for d in devices):
         raise contract("LocalScanDirProperty requires OnDeviceProperty")
     matches = [d for d in devices if d.get("id") == root]
     if len(matches) != 1 or matches[0].get("type") != "directory":
         raise contract("LocalScanDirProperty must reference one OnDeviceProperty directory")
-    fields = manifest.get("RequirementProperty")
-    if not isinstance(fields, list) or not all(isinstance(d, dict) for d in fields):
-        raise contract("LocalScanDirProperty requires RequirementProperty")
-    for platform, kind in (("EngineeringPackage", "file"), ("CaseSelection", "case_selection")):
-        matches = [d for d in fields if isinstance(d.get("platform"), dict)
-                   and d["platform"].get("type") == platform]
-        if (len(matches) != 1 or matches[0].get("type") != kind
-                or not is_identifier(matches[0].get("id"))
-                or sum(d.get("id") == matches[0]["id"] for d in fields) != 1):
-            raise contract(f"LocalScanDirProperty requires one {platform} input of type {kind}")
+    cases = [d for d in fields if isinstance(d.get("platform"), dict)
+             and d["platform"].get("type") == "CaseSelection"]
+    if (len(cases) != 1 or cases[0].get("type") != "case_selection"
+            or not is_identifier(cases[0].get("id"))
+            or sum(d.get("id") == cases[0]["id"] for d in fields) != 1):
+        raise contract("LocalScanDirProperty requires one CaseSelection input of type case_selection")
     if "LocalProjectDiscovery" in manifest:
         validate_local_project_discovery(manifest["LocalProjectDiscovery"])
 
