@@ -29,14 +29,14 @@ function directory() {
     const names = Object.keys(models());
     $("search").value = "";
     $("models").configure(names.map(id => ({id, label:id})), current());
-    filterModels();
     paintSummary();
 }
 
-function filterModels() {
-    $("models").filter($("search").value);
-    const hidden = $("models").querySelector('[aria-selected="true"]')?.hidden;
-    $("target").textContent = hidden ? "请先选择搜索结果中的车型" : `已选：${current()}`;
+function updateDirectory({detail: {selectionVisible, matchCount, value}}) {
+    dismiss();
+    const hidden = !selectionVisible;
+    const matches = $("search").value.trim() ? `匹配 ${matchCount} 项 · ` : "";
+    $("target").textContent = matches + (hidden ? "未选中" : `已选：${value}`);
     $("copyModel").disabled = $("renameModel").disabled = hidden;
     $("deleteModel").disabled = hidden || Object.keys(models()).length === 1;
     $("filtered").hidden = !hidden;
@@ -89,9 +89,31 @@ function renderValues() {
 
 function dismiss() {
     if (!confirmation) return;
-    confirmation.detail.remove();
-    confirmation.tr.removeAttribute("aria-selected");
+    const {detail, tr} = confirmation;
     confirmation = undefined;
+    detail?.remove();
+    tr?.removeAttribute("aria-selected");
+    if (!detail) $("deleteReview").cancel();
+}
+
+function askDeleteModel() {
+    dismiss();
+    if (!$("models").selectionVisible || $("deleteModel").disabled) return;
+    const name = current();
+    confirmation = {brand:oem, name, bar:$("deleteReview")};
+    // 主动取消时才回焦；搜索或换车型导致的失效不抢走当前输入焦点。
+    $("deleteReview").show(`删除「${name}」及其全部默认值？`, null);
+}
+
+function deleteModel() {
+    const target = confirmation;
+    dismiss();
+    if (target?.brand !== oem || target.name !== current() || !$("models").selectionVisible) return;
+    selected.set(oem, editModel(library, oem, target.name, "delete"));
+    directory();
+    renderValues();
+    $("addModel").focus();
+    changed();
 }
 
 function button(text, variant, click) {
@@ -105,16 +127,17 @@ function button(text, variant, click) {
 function askDelete(tr, row, index, used, trigger) {
     dismiss();
     const detail = $("rows").insertRow(tr.sectionRowIndex + 1);
-    confirmation = {detail, tr, trigger};
+    const bar = document.createElement("ate-confirm");
+    const target = {detail, tr, brand:oem, bar};
+    confirmation = target;
     tr.setAttribute("aria-selected", "true");
     const cell = detail.insertCell();
     cell.colSpan = 4;
-    const bar = document.createElement("div");
-    bar.className = "bar question";
-    const question = document.createElement("strong");
-    question.textContent = `从 ${oem} · ${platforms[oem]} 的全部 ${Object.keys(models()).length} 个车型删除「${row.key || `第 ${index + 1} 行`}」？将清除 ${used} 个车型的默认值。`;
-    const cancel = button("取消", null, () => { dismiss(); trigger.focus(); });
-    const remove = button("确认删除", "danger", () => {
+    bar.setAttribute("variant", "danger");
+    bar.setAttribute("confirm-label", "确认删除");
+    bar.addEventListener("cancel", dismiss);
+    bar.addEventListener("confirm", () => {
+        if (confirmation !== target || target.brand !== oem || definitions[oem][index] !== row) return;
         dismiss();
         removeParameter(definitions[oem], models(), row);
         renderDefinitions();
@@ -122,10 +145,9 @@ function askDelete(tr, row, index, used, trigger) {
         (next?.querySelector("ate-input") ?? $("addParam")).focus();
         changed();
     });
-    bar.append(question, cancel, remove);
     cell.append(bar);
-    bar.scrollIntoView({block:"nearest"});
-    cancel.focus();
+    const name = row.key || `第 ${index + 1} 行`;
+    bar.show(`从 ${oem} · ${platforms[oem]} 的全部 ${Object.keys(models()).length} 个车型删除「${name}」？将清除 ${used} 个车型的默认值。`, trigger);
 }
 
 function renderDefinitions() {
@@ -169,7 +191,7 @@ function selectPlatform(brand) {
     renderTab();
 }
 
-const actions = {add:"新增空白车型", copy:"复制车型", rename:"车型改名", delete:"删除车型"};
+const actions = {add:"新增空白车型", copy:"复制车型", rename:"车型改名"};
 
 function closeForm() {
     modelAction = undefined;
@@ -183,23 +205,19 @@ function closeForm() {
 
 function openForm(mode) {
     const name = current();
-    const deleting = mode === "delete";
+    dismiss();
     const initial = mode === "rename" ? name : "";
     modelAction = {mode, initial};
-    $("modelPrompt").textContent = deleting ? `删除「${name}」及其全部默认值？`
-        : mode === "add" ? actions.add : `${actions[mode]}：${name}`;
+    $("modelPrompt").textContent = mode === "add" ? actions.add : `${actions[mode]}：${name}`;
     $("modelError").hidden = true;
     $("modelForm").hidden = false;
-    if (mode === "add") { $("search").value = ""; filterModels(); }
+    if (mode === "add") { $("search").value = ""; $("models").filter(); }
     $("modelActions").hidden = true;
     $("addModel").disabled = true;
     $("models").inert = $("platform").inert = true;
     $("search").disabled = true;
-    $("modelName").hidden = deleting;
     $("modelName").value = initial;
-    $("submitModel").hidden = deleting;
-    $("confirmDeleteModel").hidden = !deleting;
-    $(deleting ? "cancelModel" : "modelName").focus();
+    $("modelName").focus();
 }
 
 function submitModel() {
@@ -231,38 +249,43 @@ function initialize(context) {
         $("platform").append(radio);
     }
     $("workspace").hidden = false;
+    listen("models", "treeviewchange", updateDirectory);
     selectPlatform(Object.keys(platforms)[0]);
     listen("platform", "change", () => selectPlatform($("platform").value));
-    listen("tabs", "change", event => {
-        if (event.target !== $("tabs")) return;
-        if (modelAction) {
-            $("tabs").value = "defaults";
-            $("modelError").textContent = "请先确认或取消当前车型操作。";
-            $("modelError").hidden = false;
-            return;
-        }
-        renderTab();
+    listen("tabs", "beforetabchange", event => {
+        if (!modelAction) return;
+        event.preventDefault();
+        $("modelError").textContent = "请先确认或取消当前车型操作。";
+        $("modelError").hidden = false;
+        $("modelName").focus();
     });
-    listen("search", "input", filterModels);
+    listen("tabs", "tabchange", renderTab);
+    listen("search", "input", () => $("models").filter($("search").value));
     listen("models", "change", () => {
         selected.set(oem, $("models").value);
-        filterModels();
         renderValues();
     });
+    listen("deleteModel", "click", askDeleteModel);
+    listen("deleteReview", "cancel", () => {
+        if (!confirmation) return;
+        dismiss();
+        $("deleteModel").focus();
+    });
+    listen("deleteReview", "confirm", deleteModel);
     for (const mode of Object.keys(actions)) listen(`${mode}Model`, "click", () => openForm(mode));
     listen("cancelModel", "click", closeForm);
     listen("submitModel", "click", submitModel);
-    listen("confirmDeleteModel", "click", submitModel);
     listen("modelName", "input", () => { $("modelError").hidden = true; changed(); });
     listen("workspace", "keydown", event => {
         if (event.isComposing) return;
         if (event.key === "Escape" && (modelAction || confirmation)) {
             event.preventDefault();
             event.stopPropagation();
-            const target = confirmation?.trigger ?? $("addModel");
-            if (modelAction) closeForm();
-            dismiss();
-            target.focus();
+            if (modelAction) {
+                const target = $(`${modelAction.mode}Model`);
+                closeForm();
+                target.focus();
+            } else confirmation.bar.cancel();
         } else if (event.key === "Enter" && $("modelName").contains(event.target)) {
             event.preventDefault();
             submitModel();
@@ -279,8 +302,7 @@ function initialize(context) {
 }
 
 function saveSettings(submitted) {
-    if (modelAction) throw new Error("请先确认或取消当前车型操作。");
-    dismiss();
+    if (modelAction || confirmation) throw new Error("请先确认或取消当前操作。");
     const draft = JSON.parse(submitted);
     try {
         saveLibrary(storage, JSON.stringify(parameterLibrary(draft.library, draft.definitions)));

@@ -37,8 +37,8 @@
     #parameters th:nth-child(3) { width: 126px; }
     #parameters th:last-child { width: 84px; }
     #parameters td:nth-child(n+3), #parameters th:nth-child(n+3) { text-align: center; }
-    .question { padding-block: 5px; }
-    .question strong { flex: 1 1 260px; font-size: 13px; }
+    #deleteReview { margin-top: 8px; }
+    #models:has(+ #modelActions + #deleteReview:not([hidden])) { max-height: max(100px, calc(100vh - 430px)); }
     @media(max-width: 760px) {
       #defaults { grid-template-columns: minmax(0, 1fr); gap: 12px; }
       aside { padding: 0; border: none; }
@@ -72,7 +72,6 @@
                 <ate-alert id="modelError" type="error" hidden></ate-alert>
                 <div class="bar">
                   <ate-button id="submitModel" variant="primary">确认</ate-button>
-                  <ate-button id="confirmDeleteModel" variant="danger" hidden>确认删除</ate-button>
                   <ate-button id="cancelModel">取消</ate-button>
                 </div>
               </div>
@@ -84,6 +83,7 @@
                 <ate-button id="renameModel">改名</ate-button>
                 <ate-button id="deleteModel" variant="danger">删除</ate-button>
               </div>
+              <ate-confirm id="deleteReview" variant="danger" confirm-label="确认删除" hidden></ate-confirm>
             </aside>
             <section>
               <ate-alert id="filtered" hidden>当前车型不在搜索结果中。请选择匹配的车型，或清空搜索。</ate-alert>

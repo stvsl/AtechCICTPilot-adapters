@@ -27,9 +27,9 @@
     const attributes = ["label", "unit", "name", "type", "value", "checked", "disabled", "required",
         "readonly", "placeholder", "min", "max", "step", "maxlength", "minlength", "pattern",
         "autocomplete", "inputmode", "spellcheck", "multiple", "accept", "form", "aria-label", "aria-describedby", "aria-invalid"];
-    // 宿主可能已经注入样式，但未注册插件需要的文件选择器。
-    if (globalThis.customElements && globalThis.HTMLElement) register("ate-file", "file");
-    if (document.getElementById("atech-auto-ui")) return;
+    // 样式与组件分别去重：宿主可能只注入了基础样式，或仅注册了部分组件。
+    const previous = document.getElementById("atech-auto-ui-components") || document.getElementById("atech-auto-ui");
+    if (previous?.hasAttribute("data-ate-library") && globalThis.customElements?.get("ate-confirm")) return;
     const style = document.createElement("style");
     style.id = "atech-auto-ui";
     const dark = `
@@ -93,6 +93,17 @@
   :where(ate-choices) { display:flex; flex-wrap:wrap; align-items:center; gap:4px 20px }
   :where(ate-choices > label) { display:flex; align-items:center; gap:6px; min-height:28px; cursor:pointer }
   :where(ate-choices input) { margin:0 }
+  ate-confirm:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px;
+    color:var(--atech-foreground); background:var(--atech-surface); border:1px solid var(--atech-separator);
+    border-inline-start:3px solid var(--atech-accent); border-radius:8px }
+  ate-confirm[variant=danger] { border-inline-start-color:var(--atech-danger) }
+  ate-confirm > strong { flex:1 1 200px; min-width:0; overflow-wrap:anywhere }
+  ate-confirm > .ate-confirm-actions { display:flex; flex-wrap:wrap; gap:8px; margin-inline-start:auto; justify-content:flex-end }
+  ate-file input[type=file] { min-width:0; overflow:hidden; text-overflow:ellipsis }
+  ate-file input::file-selector-button { font:inherit; color:inherit; background:var(--atech-surface); cursor:pointer;
+    border:1px solid var(--atech-border); padding:4px 12px; margin-inline-end:8px; border-radius:6px; min-height:28px }
+  ate-file input:enabled:hover::file-selector-button { border-color:var(--atech-hover-border); background:var(--atech-disabled-fill) }
+  ate-file input:disabled::file-selector-button { cursor:not-allowed; color:var(--atech-disabled-text) }
   :where(ate-tabs) { display:block; min-width:0 }
   ate-tabs > [role=tablist] { display:flex; gap:16px; overflow-x:auto; margin-bottom:12px; border-bottom:1px solid var(--atech-separator) }
   ate-tabs > [role=tablist] > button { flex:none; border:none; border-radius:0; padding:6px 4px 10px; font-size:14px; color:var(--atech-muted); background:transparent }
@@ -290,8 +301,17 @@
   :where([hidden]:not([hidden="until-found"])) { display:none !important }
 }
 `;
-    (document.head || document.documentElement).append(style);
+    if (!previous?.hasAttribute("data-ate-library")) {
+        style.setAttribute("data-ate-library", "");
+        if (previous) style.id = "atech-auto-ui-components";
+        (document.head || document.documentElement).append(style);
+    }
     if (!globalThis.customElements || !globalThis.HTMLElement) return;
+
+    function define(tag, component) {
+        if (!customElements.get(tag)) customElements.define(tag, component);
+    }
+    register("ate-file", "file");
 
     function register(tag, kind) {
         if (customElements.get(tag)) return;
@@ -750,7 +770,7 @@
         }, {signal});
     }
 
-    customElements.define("ate-ipv4", class extends HTMLElement {
+    define("ate-ipv4", class extends HTMLElement {
         static get observedAttributes() { return ["disabled", "readonly"]; }
         attributeChangedCallback() {
             for (const input of this.parts ?? []) {
@@ -847,14 +867,14 @@
         }
         disconnectedCallback() { this.observer?.disconnect(); }
     }
-    customElements.define("ate-fieldset", class extends Container {
+    define("ate-fieldset", class extends Container {
         static get observedAttributes() { return ["disabled"]; }
         get disabled() { return this.hasAttribute("disabled"); }
         set disabled(value) { this.toggleAttribute("disabled", Boolean(value)); }
         initialize() { this.control.disabled = this.disabled; }
         attributeChangedCallback() { if (this.control) this.initialize(); }
     });
-    customElements.define("ate-form", class extends Container {
+    define("ate-form", class extends Container {
         initialize() {
             this.control.addEventListener("submit", event => event.preventDefault());
             installFormValidation(this.control);
@@ -888,7 +908,7 @@
     });
     // 只切换面板可见性，不销毁页内控件、输入草稿和事件绑定。
     let tabSequence = 0;
-    customElements.define("ate-tabs", class extends HTMLElement {
+    define("ate-tabs", class extends HTMLElement {
         connectedCallback() {
             if (!this.bar) {
                 this.bar = document.createElement("div");
@@ -903,8 +923,7 @@
                     if (!Number.isInteger(next) || index < 0) return;
                     event.preventDefault();
                     const tab = tabs[(next + tabs.length) % tabs.length];
-                    tab.focus();
-                    this.select(tab);
+                    if (this.select(tab)) tab.focus();
                 };
                 this.observer = new MutationObserver(() => this.refresh());
             }
@@ -932,6 +951,7 @@
         }
         get value() { return this.getAttribute("value") ?? ""; }
         set value(key) {
+            if (!this.bar) { this.setAttribute("value", key); return; }
             const tabs = [...this.bar.children];
             const current = tabs.find(tab => tab.value === key) || tabs[0];
             this.setAttribute("value", current?.value ?? key);
@@ -943,13 +963,20 @@
             });
         }
         select(tab) {
-            if (tab.parentElement !== this.bar || tab.value === this.value) return;
+            if (tab.parentElement !== this.bar || tab.value === this.value) return false;
+            const detail = {from:this.value, to:tab.value};
+            if (!this.dispatchEvent(new CustomEvent("beforetabchange", {bubbles:true, cancelable:true, detail}))) {
+                if (this.bar.contains(document.activeElement)) this.bar.querySelector('[aria-selected="true"]')?.focus();
+                return false;
+            }
             this.value = tab.value;
+            this.dispatchEvent(new CustomEvent("tabchange", {bubbles:true, detail}));
             this.dispatchEvent(new Event("change", {bubbles:true}));
+            return true;
         }
     });
     // 树节点只在配置时创建，过滤与折叠保留节点身份和叶子选中状态。
-    customElements.define("ate-tree", class extends HTMLElement {
+    define("ate-tree", class extends HTMLElement {
         constructor() {
             super();
             this.leaves = new Map();
@@ -1002,6 +1029,16 @@
             this.value = value;
         }
         get value() { return this.selected?.dataset.id ?? ""; }
+        get matchCount() { return this.matchesTotal ?? 0; }
+        get selectionVisible() { return this.isRowVisible(this.selected); }
+        // 外部页签隐藏时仍维护树内键盘入口，不依赖页面祖先的可见性。
+        isRowVisible(item) {
+            if (!item) return false;
+            for (let node = item; node && node !== this; node = node.parentElement) {
+                if (node.hidden) return false;
+            }
+            return this.contains(item);
+        }
         set value(id) {
             this.selected?.setAttribute("aria-selected", "false");
             this.selected = this.leaves.get(id);
@@ -1012,10 +1049,11 @@
             this.filter(this.query);
         }
         parentItem(item) { return item?.parentElement === this ? null : item?.parentElement.closest("[role=treeitem]"); }
-        expand(item, open) {
+        expand(item, open, notify = true) {
             item.setAttribute("aria-expanded", String(open));
             item.lastElementChild.hidden = !open;
             if (!this.query) item.dataset.open = String(open);
+            if (notify) this.notifyView();
         }
         filter(text = "") {
             this.query = text.trim().toLowerCase();
@@ -1027,16 +1065,17 @@
                     count = 0;
                     for (const child of item.lastElementChild.children) count += visit(child, match);
                     item.firstElementChild.lastElementChild.textContent = count;
-                    this.expand(item, Boolean(this.query) || item.dataset.open === "true");
+                    this.expand(item, Boolean(this.query) || item.dataset.open === "true", false);
                 }
                 item.hidden = !count;
                 return count;
             };
             let total = 0;
             for (const item of this.children) if (item !== this.empty) total += visit(item, false);
+            this.matchesTotal = total;
             this.empty.hidden = total > 0;
             this.empty.textContent = this.query ? "没有匹配项" : "暂无数据";
-            const target = this.selected && !this.selected.closest("[hidden]") ? this.selected : this.visible()[0];
+            const target = this.selectionVisible ? this.selected : this.visible()[0];
             this.tabStop(target);
             if (target && this.scrollHeight > this.clientHeight) {
                 const bounds = this.getBoundingClientRect();
@@ -1044,9 +1083,14 @@
                 if (row.top < bounds.top) this.scrollTop += row.top - bounds.top;
                 else if (row.bottom > bounds.bottom) this.scrollTop += row.bottom - bounds.bottom;
             }
+            this.notifyView();
+        }
+        notifyView() {
+            const detail = {value:this.value, matchCount:this.matchCount, selectionVisible:this.selectionVisible};
+            this.dispatchEvent(new CustomEvent("treeviewchange", {bubbles:true, detail}));
         }
         visible() {
-            return [...this.querySelectorAll("[role=treeitem]")].filter(item => !item.closest("[hidden]"));
+            return [...this.querySelectorAll("[role=treeitem]")].filter(item => this.isRowVisible(item));
         }
         tabStop(item) {
             if (this.current) this.current.tabIndex = -1;
@@ -1067,6 +1111,7 @@
                 this.selected?.setAttribute("aria-selected", "false");
                 this.selected = item;
                 item.setAttribute("aria-selected", "true");
+                this.notifyView();
                 for (const type of ["input", "change"]) this.dispatchEvent(new Event(type, {bubbles:true}));
             }
         }
@@ -1095,7 +1140,7 @@
         }
     });
 
-    customElements.define("ate-choices", class extends HTMLElement {
+    define("ate-choices", class extends HTMLElement {
         get value() { return this.querySelector("ate-radio input:checked")?.value ?? ""; }
         set value(value) {
             for (const radio of this.querySelectorAll("ate-radio")) radio.checked = radio.value === value;
@@ -1105,8 +1150,58 @@
     for (const kind of ["input", "select", "number", "checkbox", "switch", "radio", "button"]) {
         register("ate-" + kind, kind === "input" ? "text" : kind);
     }
+    // 只负责就地确认与焦点，不缓存业务数据，也不执行删除。
+    define("ate-confirm", class extends HTMLElement {
+        connectedCallback() {
+            if (this.prompt) return;
+            this.hidden = true;
+            this.setAttribute("role", "group");
+            this.prompt = document.createElement("strong");
+            this.prompt.setAttribute("role", "status");
+            this.dismiss = document.createElement("ate-button");
+            this.dismiss.textContent = "取消";
+            this.accept = document.createElement("ate-button");
+            const actions = document.createElement("div");
+            actions.className = "ate-confirm-actions";
+            actions.append(this.dismiss, this.accept);
+            this.append(this.prompt, actions);
+            this.dismiss.addEventListener("click", () => this.cancel());
+            this.accept.addEventListener("click", () => this.finish("confirm"));
+            this.addEventListener("keydown", event => {
+                if (event.key !== "Escape" || event.isComposing || this.hidden) return;
+                event.preventDefault();
+                event.stopPropagation();
+                this.cancel();
+            });
+        }
+        disconnectedCallback() {
+            this.hidden = true;
+            this.trigger = null;
+        }
+        show(message, trigger = document.activeElement) {
+            if (!this.isConnected) throw new Error("请先挂载确认条");
+            if (typeof message !== "string" || !message.trim()) throw new TypeError("请说明操作影响");
+            this.trigger = trigger;
+            this.prompt.textContent = message;
+            this.setAttribute("aria-label", message);
+            this.accept.setAttribute("variant", this.getAttribute("variant") === "danger" ? "danger" : "primary");
+            this.accept.control.textContent = this.getAttribute("confirm-label") || "确认";
+            this.hidden = false;
+            this.dismiss.focus();
+            this.scrollIntoView({block:"nearest"});
+        }
+        cancel() { this.finish("cancel"); }
+        finish(type) {
+            if (this.hidden) return;
+            this.hidden = true;
+            const target = this.trigger;
+            this.trigger = null;
+            if (target?.isConnected) target.focus();
+            this.dispatchEvent(new Event(type, {bubbles:true}));
+        }
+    });
     // 行数据与可见编辑器分离，只有活动单元格挂载一个编辑组件。
-    if (!customElements.get("ate-table-editor")) customElements.define("ate-table-editor", class extends HTMLElement {
+    define("ate-table-editor", class extends HTMLElement {
         static formAssociated = true;
         static get observedAttributes() { return ["disabled"]; }
         constructor() {

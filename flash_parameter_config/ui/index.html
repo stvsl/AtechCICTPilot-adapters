@@ -19,7 +19,7 @@
     #required { color: var(--atech-link); }
     #required.ready, #status { color: var(--atech-success); }
     #importError, #warning, #error, #review { margin-bottom: 10px; }
-    #review .line { margin-top: 8px; }
+
     #tools { margin-bottom: 14px; }
     #tools > div { flex: 1 1 190px; }
     #tools small { display: block; }
@@ -60,10 +60,7 @@
       <div>
         <ate-alert id="warning" type="warning" hidden></ate-alert>
         <ate-alert id="error" type="error" hidden></ate-alert>
-        <ate-alert id="review" type="warning" hidden>
-          <strong id="question"></strong>
-          <div class="line"><ate-button id="accept" variant="primary">确认替换</ate-button><ate-button id="cancel">取消</ate-button></div>
-        </ate-alert>
+        <ate-confirm id="review" hidden></ate-confirm>
         <ate-panel id="business">
           <ate-tabs id="tabs" aria-label="本次任务参数">
             <div data-tab="base" data-label="基础参数">

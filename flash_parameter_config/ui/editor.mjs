@@ -20,7 +20,6 @@ function message(id, text = "") {
 function lock() {
     $("editor").inert = saving || reading || lifecycle.signal.aborted;
     $("inputs").inert = $("business").inert = Boolean(pending);
-    $("review").hidden = !pending;
 }
 
 function showFile() {
@@ -35,25 +34,25 @@ function showFile() {
 }
 
 // 先计算实际受影响的非空项。确认前不替换当前模板和任务参数。
-function review(question, apply) {
+function review(question, action, trigger, apply) {
     if (!question) {
         apply();
     } else {
-        pending = apply;
-        $("question").textContent = question;
+        pending = {apply, trigger};
         lock();
-        $("review").scrollIntoView({block:"nearest"});
-        $("cancel").focus();
+        $("review").setAttribute("confirm-label", action);
+        $("review").show(question, null);
     }
     bridge?.changed();
 }
 
 function resolve(accept) {
-    const apply = pending;
+    if (!pending) return;
+    const {apply, trigger} = pending;
     pending = undefined;
     lock();
-    message("error");
-    if (accept) apply?.();
+    if (accept) apply();
+    $(accept && trigger === "importExcel" ? "replaceExcel" : trigger).focus();
     bridge?.changed();
 }
 
@@ -89,7 +88,7 @@ function choose(oem, platform, model) {
     if (!draft) selectModel(next, oem, platform, model, library);
     const count = switching ? 0 : replaced(next.values);
     if (count) $("model").value = config.model;
-    review(count ? `切换到 ${model} 会清空 ${count} 项基础参数，保留 DID 和原表。继续切换？` : "", () => {
+    review(count ? `切换到 ${model} 会清空 ${count} 项基础参数，保留 DID 和原表。` : "", "确认切换", "model", () => {
         config = next;
         $("tabs").value = "base";
         render();
@@ -145,7 +144,7 @@ function loadPreset() {
     const next = {...config, values: {...config.values}};
     applyPreset(next, library);
     const count = replaced(next.values);
-    review(count ? `载入 ${config.model} 预设会替换 ${count} 项已填写的基础参数，DID 不变。` : "", () => {
+    review(count ? `载入 ${config.model} 预设会替换 ${count} 项已填写的基础参数，DID 不变。` : "", "确认载入", "load", () => {
         config = next;
         render();
         message("status", "已载入车型预设");
@@ -165,7 +164,8 @@ function refill(bytes, name) {
     }
     const affected = replaced(values);
     const operation = name ? `导入 ${name}` : "从原表恢复";
-    review(affected ? `${operation} 会替换 ${affected} 项已填参数，原表中的空白项也会回填为空。` : "", () => {
+    const trigger = name ? (template ? "replaceExcel" : "importExcel") : "refill";
+    review(affected ? `${operation} 会替换 ${affected} 项已填参数，原表中的空白项也会回填为空。` : "", name ? "确认导入" : "确认恢复", trigger, () => {
         config.values = values;
         if (name) {
             template = bytes;
@@ -189,6 +189,9 @@ async function importExcel() {
         if (file.size > 2 * 1024 * 1024) throw new Error("参数表不能超过宿主单文件上限 2 MiB。");
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (lifecycle.signal.aborted) return;
+        // 读取结束后先解除编辑区锁定，确认条才能正确接收键盘焦点。
+        reading = false;
+        lock();
         refill(bytes, file.name);
     } catch (error) {
         message("importError", `导入失败：${error.message}`);
@@ -196,7 +199,6 @@ async function importExcel() {
         $("excel").value = "";
         reading = false;
         lock();
-        if (pending) $("cancel").focus();
         bridge?.changed();
     }
 }
@@ -216,18 +218,9 @@ function initialize(context) {
         catch (error) { message("importError", error.message); }
     }, options);
     $("load").addEventListener("click", loadPreset, options);
-    $("tabs").addEventListener("change", event => {
-        if (event.target === $("tabs")) message("status");
-    }, options);
-    $("accept").addEventListener("click", () => resolve(true), options);
-    $("cancel").addEventListener("click", () => resolve(false), options);
-    $("editor").addEventListener("keydown", event => {
-        if (event.key === "Escape" && pending) {
-            event.preventDefault();
-            event.stopPropagation();
-            resolve(false);
-        }
-    }, options);
+    $("tabs").addEventListener("tabchange", () => message("status"), options);
+    $("review").addEventListener("confirm", () => resolve(true), options);
+    $("review").addEventListener("cancel", () => resolve(false), options);
 }
 
 function archive(submitted) {
@@ -250,7 +243,7 @@ function destroy() {
     lifecycle.abort();
     drafts.clear();
     lock();
-    bridge = template = undefined;
+    pending = bridge = template = undefined;
 }
 
 connectConfigView({initialize, snapshot, buildArchive: archive, destroy, setSaving(value) { saving = value; lock(); }})
