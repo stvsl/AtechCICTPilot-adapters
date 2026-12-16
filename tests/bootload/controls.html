@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>刷写配置控件回归</title>
+<pre id="result">等待模拟宿主</pre>
+<iframe src="./mock.html" width="900" height="540" title="模拟宿主"></iframe>
+<script type="module">
+const result = document.querySelector("#result");
+const preview = document.querySelector("iframe");
+function check(ok, message) {
+    if (!ok) throw new Error(message);
+}
+async function waitFor(read, message) {
+    const end = Date.now() + 5000;
+    while (Date.now() < end) {
+        const value = read();
+        if (value) return value;
+        await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    throw new Error(message);
+}
+try {
+    const host = await waitFor(() => {
+        const doc = preview.contentDocument;
+        return doc?.querySelector("ate-button[value=apply]:not([disabled])") && doc;
+    }, "模拟宿主初始化超时");
+    const doc = host.querySelector("iframe").contentDocument;
+    const form = doc.querySelector("ate-form");
+    const f = doc.querySelector("form").elements;
+    const type = (input, value) => {input.value = value;input.dispatchEvent(new Event("input",{bubbles:true}));};
+    check(f.mode.value === "can-download" && form.values().timeout === 1800, "初始化");
+    type(f.project, "missing");
+    check(!f.project.validity.valid, "严格");
+    type(f.project, "chery v03");
+    check(doc.querySelectorAll(".ate-menu [role=option]").length === 2, "过滤");
+    doc.querySelector(".ate-menu [role=option]").click();
+    type(f.driver,"Custom Driver"); f.driver.focus(); f.driver.blur();
+    check(f.project.validity.valid && f.driver.validity.valid, "自定义");
+    doc.querySelector(".spin-up").click();
+    check(form.values().timeout === 1801, "步进");
+    f.fd.click();
+    check(!f["fd-baud"].matches(":disabled") && form.values().fd, "速率");
+    f.force.click();
+    f.mode[1].click();
+    check(!("driver" in form.values()) && doc.querySelector("#connection-panel").title === "DoIP 参数", "DoIP");
+    const entity = form.field("entity");
+    entity.value = "192.0.2.1";
+    entity.querySelector(".ate-clear").click();
+    check(entity.value === "" && doc.activeElement === entity.parts[0], "清空并定位首段");
+    entity.parts[0].value = "192";
+    entity.parts[0].dispatchEvent(new InputEvent("input", {bubbles:true, inputType:"insertText"}));
+    check(doc.activeElement === entity.parts[1], "地址自动换段");
+    entity.value = "256.0.0.1";
+    check(!form.checkValidity(), "地址校验");
+    entity.value = "192.0.2.1";
+    check(form.checkValidity() && form.values().multicast === "255.255.255.255" && form.values().entity === "192.0.2.1", "地址读取");
+    f.mode[0].click();
+    check(!("entity" in form.values()) && form.values().force && form.checkValidity(), "CAN");
+    check(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth, "横向溢出");
+    host.querySelector("ate-switch").click();
+    host.querySelector("ate-button[value=apply]").click();
+    await waitFor(() => host.querySelector("ate-alert").textContent === "模拟应用成功", "归档应用失败");
+    result.textContent = "PASS";
+} catch (error) {
+    result.textContent = error.stack;
+    throw error;
+}
+</script>
+</html>

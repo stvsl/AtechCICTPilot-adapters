@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>工程配置</title>
+  <style>
+    [hidden] { display: none !important; }
+    main { padding: 12px; overflow-wrap: anywhere; }
+    #editor { display: grid; grid-template-columns: clamp(245px, 28%, 320px) minmax(0, 1fr); gap: 12px; align-items: start; }
+    aside { min-width: 0; position: sticky; top: 12px; }
+    #levels, #importer { display: grid; gap: 12px; }
+    #importer { gap: 8px; }
+    .line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .spread { justify-content: space-between; }
+    strong { font-size: 14px; }
+    small, #source, #status { color: var(--atech-muted); font-size: 12px; line-height: 1.5; }
+    #source.ready { color: var(--atech-foreground); font-weight: 600; }
+    #required { color: var(--atech-link); }
+    #required.ready, #status { color: var(--atech-success); }
+    #importError, #warning, #error, #review { margin-bottom: 10px; }
+    #review .line { margin-top: 8px; }
+    #tools { margin-bottom: 14px; }
+    #tools > div { flex: 1 1 190px; }
+    #tools small { display: block; }
+    #fields { max-height: max(270px, calc(100vh - 180px)); overflow: auto; padding: 2px 5px 4px 2px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,245px),1fr)); align-items: end; gap: 12px 18px; }
+    .grid > [name=CfgReportTitle] { grid-column: 1 / -1; }
+    section + section:not([hidden]) { margin-top: 16px; }
+    section > strong { display: block; margin-bottom: 10px; font-size: 13px; }
+    #business > small { display: flex; border-top: 1px solid var(--atech-separator); margin-top: 12px; padding-top: 8px; }
+    #did { max-height: max(245px, calc(100vh - 156px)); overflow: auto; padding: 2px 5px 4px 2px; }
+    @media(max-width: 730px) {
+      #editor { grid-template-columns: minmax(0,1fr); }
+      aside { position: static; }
+      #levels { grid-template-columns: repeat(auto-fit,minmax(min(100%,135px),1fr)); }
+      #fields, #did { max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <ate-alert id="failure" type="error" hidden></ate-alert>
+    <div id="editor" hidden>
+      <aside id="inputs">
+        <ate-panel title="项目选择"><div id="levels"></div></ate-panel>
+        <ate-panel id="importer">
+          <div class="line spread"><strong>Excel 参数表</strong><small id="required">必选</small></div>
+          <div id="source"></div>
+          <div class="line">
+            <ate-button id="importExcel" variant="primary">导入 Excel</ate-button>
+            <ate-button id="replaceExcel" hidden>更换文件</ate-button>
+            <ate-button id="refill" hidden>从原表恢复</ate-button>
+            <ate-file id="excel" hidden accept=".xlsx,.xlsm"></ate-file>
+          </div>
+          <small id="fileHint"></small>
+          <ate-alert id="importError" type="error" hidden></ate-alert>
+        </ate-panel>
+      </aside>
+      <div>
+        <ate-alert id="warning" type="warning" hidden></ate-alert>
+        <ate-alert id="error" type="error" hidden></ate-alert>
+        <ate-alert id="review" type="warning" hidden>
+          <strong id="question"></strong>
+          <div class="line"><ate-button id="accept" variant="primary">确认替换</ate-button><ate-button id="cancel">取消</ate-button></div>
+        </ate-alert>
+        <ate-panel id="business">
+          <ate-tabs id="tabs" aria-label="本次任务参数">
+            <div data-tab="base" data-label="基础参数">
+              <div class="line spread" id="tools">
+                <div><strong id="vehicle"></strong><small>仅替换同名基础参数，不改 DID</small></div>
+                <ate-button id="load">载入车型预设</ate-button>
+              </div>
+              <div id="fields">
+                <section><strong>常规参数</strong><div class="grid" id="general"></div></section>
+                <section><strong>专项参数</strong><div class="grid" id="special"></div></section>
+                <section><strong>自定义参数</strong><div class="grid" id="extra"></div></section>
+                <small id="empty" hidden>此车型没有基础参数。请在插件设置中维护平台参数定义。</small>
+              </div>
+            </div>
+            <div data-tab="did" data-label="DID 参数" hidden>
+              <div class="grid" id="did"></div>
+            </div>
+          </ate-tabs>
+          <small class="line spread"><span>参数留空时保留 Excel 原值</span><span id="status" role="status"></span></small>
+        </ate-panel>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="./editor.mjs"></script>
+</body>
+</html>

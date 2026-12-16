@@ -56,6 +56,9 @@
   :where(*)::-webkit-scrollbar { width:8px; height:8px }
   :where(*)::-webkit-scrollbar-thumb { border-radius:6px; background:var(--atech-hover-border) }
   :where(button,input,select,textarea) { font:inherit; color:inherit }
+  :where(input:not([type]),input:is([type=text],[type=number],[type=password],[type=email],[type=url],[type=tel],[type=search]),textarea):enabled {
+    caret-color:var(--atech-foreground); cursor:text;
+  }
   :where(input:not([type]),input:is([type=text],[type=number],[type=password],[type=email],[type=url],[type=tel],[type=search],[type=date],[type=time],[type=datetime-local]),textarea,select,button,input:is([type=button],[type=submit],[type=reset])) {
     min-width:0; min-height:28px; padding:3px 7px; border:1px solid var(--atech-border); border-radius:6px; background:var(--atech-input);
   }
@@ -208,6 +211,69 @@
   .ate-picker input[aria-expanded="true"] + .ate-expand::after { transform: rotate(225deg); margin-top: 3px; }
   .ate-menu { max-height: min(220px, 48vh); font-size: 13px; }
   .ate-menu [role="option"]:hover { background: color-mix(in srgb, var(--atech-accent) 18%, var(--atech-surface)); }
+  ate-select .ate-picker > select:not([multiple]) {
+      appearance: none; -webkit-appearance: none; width: 100%; padding-inline-end: 30px;
+      text-overflow: ellipsis; background-image: none; cursor: pointer;
+  }
+  ate-select .ate-picker > select:disabled { cursor: not-allowed; }
+  ate-select select[aria-expanded=true] { border-color: var(--atech-accent); }
+  ate-select select[aria-expanded=true] + .ate-expand::after { transform: rotate(225deg); margin-top: 3px; }
+  ate-select select[multiple] + .ate-expand { display: none; }
+  .ate-menu.ate-select-list {
+      position: fixed; inset: auto; margin: 0; z-index: 10000; color: var(--atech-foreground);
+      font: inherit; line-height: 1.5; text-align: start;
+  }
+  .ate-select-list [aria-selected=true] { font-weight: 600; }
+  .ate-select-list [aria-selected=true]::after { content: "✓"; margin-inline-start: auto; padding-inline-start: 8px; }
+  .ate-select-list .ate-group { padding: 4px 8px; color: var(--atech-muted); font-size: 12px; }
+  ate-tree { display:block; min-width:0; overflow:auto; padding:2px 9px 4px 1px; overscroll-behavior:contain;
+      scrollbar-color:color-mix(in srgb,var(--atech-muted) 38%,transparent) transparent; scrollbar-width:thin }
+  ate-tree:hover { scrollbar-color:var(--atech-hover-border) transparent }
+  ate-tree [role=treeitem] { outline:none; min-width:0 }
+  ate-tree > [role=treeitem] + [role=treeitem][aria-expanded] { margin-block-start:8px }
+  ate-tree [role=group] { margin-inline-start:12px; padding-inline-start:7px; border-inline-start:1px solid var(--atech-separator) }
+  ate-tree .ate-tree-row {
+      display:flex; gap:8px; align-items:center; min-height:29px; margin:1px 0; padding:4px 9px;
+      border-radius:6px; cursor:pointer; user-select:none; line-height:1.45; position:relative;
+  }
+  ate-tree .ate-tree-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  ate-tree [aria-expanded] > .ate-tree-row { font-weight:600; color:var(--atech-foreground) }
+  ate-tree [aria-expanded] > .ate-tree-row::before {
+      content:""; flex:none; width:5px; height:5px; border:solid var(--atech-muted);
+      border-width:0 1.5px 1.5px 0; transform:rotate(-45deg);
+  }
+  ate-tree [aria-expanded=true] > .ate-tree-row::before { transform:translateY(-2px) rotate(45deg) }
+  ate-tree .ate-tree-count { margin-inline-start:auto; font-size:11px; font-weight:500; color:var(--atech-muted);
+      background:var(--atech-disabled-fill); padding:1px 6px; border-radius:10px; font-variant-numeric:tabular-nums }
+  ate-tree .ate-tree-row:hover { background:color-mix(in srgb,var(--atech-foreground) 6%,transparent) }
+  ate-tree [aria-selected=true] > .ate-tree-row {
+      color:var(--atech-link); background:color-mix(in srgb,var(--atech-accent) 13%,transparent); font-weight:600;
+  }
+  ate-tree [aria-selected=true] > .ate-tree-row::before {
+      content:""; position:absolute; inset:6px auto 6px 0; width:3px; border-radius:3px; background:var(--atech-accent);
+  }
+  ate-tree [role=treeitem]:focus-visible > .ate-tree-row { outline:2px solid var(--atech-accent); outline-offset:-2px }
+  ate-tree .ate-tree-empty { text-align:center; padding:16px 4px; color:var(--atech-muted) }
+  .ate-clearable { position:relative; display:block; flex:1; width:100%; min-width:0; --clear-end:4px }
+  .ate-clearable.ate-picker, .ate-clearable.ate-spin { --clear-end:28px }
+  .ate-clearable:has(> input[type=number]):not(.ate-spin) { --clear-end:22px }
+  .ate-clearable > input { width:100%; padding-inline-end:calc(var(--clear-end) + 24px) !important }
+  .ate-clearable > input[type=search]::-webkit-search-cancel-button { appearance:none }
+  button.ate-clear {
+      display:grid; place-items:center; padding:0; min-height:0; width:19px; height:19px; border:0;
+      border-radius:50%; background:transparent; color:var(--atech-muted); font:16px/1 sans-serif; cursor:pointer;
+  }
+  .ate-clearable > .ate-clear { position:absolute; inset-inline-end:var(--clear-end); top:50%; transform:translateY(-50%) }
+  ate-ipv4 .ate-clear { flex:none }
+  button.ate-clear:hover { color:var(--atech-foreground); background:var(--atech-disabled-fill) }
+  .ate-clearable:has(input:is(:disabled,[readonly])) .ate-clear, ate-ipv4:has(input:is(:disabled,[readonly])) .ate-clear,
+  button.ate-clear:disabled, button.ate-clear[hidden] { display:none }
+  ate-table-editor td[data-cell] { min-width:84px; height:40px; overflow-wrap:anywhere; cursor:text }
+  ate-table-editor td[data-cell]:hover { background:var(--atech-disabled-fill) }
+  ate-table-editor td[data-cell]:focus-visible, ate-table-editor td[data-cell]:focus-within { outline:1px solid var(--atech-accent); outline-offset:-1px }
+  ate-table-editor td[aria-invalid=true] { color:var(--atech-danger); box-shadow:inset 0 -2px var(--atech-danger) }
+  ate-table-editor fieldset:disabled td[data-cell] { cursor:default; color:var(--atech-disabled-text) }
+  ate-table-editor td button.ate-clear { color:var(--atech-muted); margin:0; padding:0 }
   :where([hidden]:not([hidden="until-found"])) { display:none !important }
 }
 `;
@@ -248,8 +314,12 @@
                     for (const name of attributes) {
                         if (this.hasAttribute(name)) this.attributeChangedCallback(name, null, this.getAttribute(name));
                     }
+                    if (select) setupSelect(this, control);
                     if (tag === "ate-combobox") setupCombo(this);
                     if (kind === "number" && this.hasAttribute("spin")) setupSpin(control);
+                    if (["text", "number", "search", "email", "url", "tel", "password"].includes(control.type)) {
+                        setupClear(this, [control]);
+                    }
                     // 脚本可能在文档头运行，此时解析器尚未生成选项和按钮文字。
                     if (select || button) this.observer = new MutationObserver(() => this.collectChildren());
                 }
@@ -258,7 +328,7 @@
                     this.observer.observe(this, { childList:true });
                 }
             }
-            disconnectedCallback() { this.observer?.disconnect(); }
+            disconnectedCallback() { this.observer?.disconnect(); this.closeMenu?.(); }
             collectChildren() {
                 const children = [...this.childNodes].filter(node => button ? node !== this.control : node.matches?.("option,optgroup"));
                 if (!children.length) return;
@@ -267,6 +337,7 @@
             }
             attributeChangedCallback(name, oldValue, value) {
                 if (!this.control) return;
+                if (select) this.closeMenu?.();
                 if (name === "label") {
                     if (this.caption) this.caption.textContent = value || "";
                     return;
@@ -283,11 +354,14 @@
                 if (select && name === "value") { this.value = value ?? ""; return; }
                 if (value === null) this.control.removeAttribute(name);
                 else this.control.setAttribute(name, value);
+                this.syncClear?.();
             }
             get value() { return this.control?.value ?? this.getAttribute("value") ?? ""; }
             set value(value) {
                 if (!this.control) { this.setAttribute("value", value); return; }
+                if (select) this.closeMenu?.();
                 this.control.value = value;
+                this.syncClear?.();
                 if (select) this.pendingValue = this.control.selectedIndex < 0 ? value : null;
             }
             get checked() { return this.control?.checked ?? this.hasAttribute("checked"); }
@@ -357,6 +431,41 @@
         return control.validationMessage;
     }
 
+    // 清空操作和手工编辑走相同的事件路径；IPv4 四段作为一个值更新。
+    function setupClear(host, inputs, box) {
+        const first = inputs[0];
+        if (!box) {
+            box = first.parentElement;
+            if (!box.matches(".ate-picker, .ate-spin")) {
+                box = document.createElement("span");
+                first.replaceWith(box);
+                box.append(first);
+            }
+            box.classList.add("ate-clearable");
+        }
+        const clear = document.createElement("button");
+        clear.type = "button";
+        clear.className = "ate-clear";
+        clear.tabIndex = -1;
+        clear.textContent = "×";
+        clear.setAttribute("aria-label", "清空" + (host.getAttribute("label") || host.getAttribute("aria-label") || "输入"));
+        box.append(clear);
+        host.syncClear = () => {
+            clear.hidden = !inputs.some(input => input.value || input.validity.badInput);
+        };
+        host.addEventListener("input", host.syncClear);
+        host.addEventListener("focusin", host.syncClear);
+        host.syncClear();
+        clear.addEventListener("mousedown", event => event.preventDefault());
+        clear.addEventListener("click", event => {
+            event.preventDefault();
+            if (first.matches(":disabled, [readonly]")) return;
+            host.value = "";
+            first.focus();
+            for (const type of ["input", "change"]) first.dispatchEvent(new Event(type, {bubbles:true}));
+        });
+    }
+
     function setupSpin(input) {
         if (input.step === "any") return;
         const container = document.createElement("span");
@@ -389,6 +498,137 @@
     }
 
     let menuId = 0;
+    // 原控件继续负责表单、校验与焦点，只替换单选下拉的系统弹窗。
+    function setupSelect(host, control) {
+        const box = document.createElement("span");
+        box.className = "ate-picker";
+        control.replaceWith(box);
+        const arrow = document.createElement("span");
+        arrow.className = "ate-expand";
+        box.append(control, arrow);
+        const menu = document.createElement("div");
+        menu.className = "ate-menu ate-select-list";
+        menu.id = `ate-options-${++menuId}`;
+        menu.hidden = true;
+        menu.setAttribute("role", "listbox");
+        if (menu.showPopover) menu.setAttribute("popover", "manual");
+        host.append(menu);
+        control.setAttribute("aria-controls", menu.id);
+        control.setAttribute("aria-expanded", "false");
+        let active;
+        let listeners;
+        const enabled = item => item.getAttribute("aria-disabled") !== "true";
+
+        function close() {
+            if (menu.hidden) return;
+            listeners.abort();
+            menu.hidePopover?.();
+            menu.hidden = true;
+            control.setAttribute("aria-expanded", "false");
+            control.removeAttribute("aria-activedescendant");
+            active = undefined;
+        }
+        host.closeMenu = close;
+
+        function highlight(item) {
+            if (!item || !enabled(item)) return;
+            active?.classList.remove("active");
+            active = item;
+            item.classList.add("active");
+            control.setAttribute("aria-activedescendant", item.id);
+            item.scrollIntoView({block: "nearest"});
+        }
+
+        function choose(item) {
+            if (!item || !enabled(item) || control.matches(":disabled")) return;
+            const index = Number(item.dataset.index);
+            close();
+            if (index === control.selectedIndex) return;
+            control.selectedIndex = index;
+            for (const type of ["input", "change"]) control.dispatchEvent(new Event(type, {bubbles: true}));
+        }
+
+        function open() {
+            if (control.matches(":disabled") || control.multiple) return;
+            menu.replaceChildren();
+            let previous;
+            for (const option of control.options) {
+                if (option.hidden || option.parentElement.hidden) continue;
+                const group = option.closest("optgroup");
+                if (group && group !== previous) {
+                    const heading = document.createElement("div");
+                    heading.className = "ate-group";
+                    heading.textContent = group.label;
+                    menu.append(heading);
+                }
+                previous = group;
+                const item = document.createElement("div");
+                item.id = `${menu.id}-${option.index}`;
+                item.dataset.index = option.index;
+                item.textContent = option.label;
+                item.setAttribute("role", "option");
+                item.setAttribute("aria-selected", String(option.selected));
+                item.setAttribute("aria-disabled", String(option.matches(":disabled")));
+                menu.append(item);
+            }
+            if (!menu.childElementCount) return;
+            const rect = control.getBoundingClientRect();
+            const below = innerHeight - rect.bottom - 8;
+            const above = rect.top - 8;
+            menu.style.width = `${rect.width}px`;
+            menu.style.left = `${rect.left}px`;
+            menu.hidden = false;
+            menu.showPopover?.();
+            const up = below < Math.min(220, menu.scrollHeight + 2) && above > below;
+            menu.style.maxHeight = `${Math.max(0, Math.min(220, up ? above : below))}px`;
+            menu.style.top = up ? "auto" : `${rect.bottom + 4}px`;
+            menu.style.bottom = up ? `${innerHeight - rect.top + 4}px` : "auto";
+            control.setAttribute("aria-expanded", "true");
+            const items = [...menu.querySelectorAll("[role=option]")].filter(enabled);
+            highlight(items.find(item => item.getAttribute("aria-selected") === "true") ?? items[0]);
+            listeners = new AbortController();
+            const opts = {capture: true, signal: listeners.signal};
+            window.addEventListener("resize", close, opts);
+            window.addEventListener("scroll", event => { if (!menu.contains(event.target)) close(); }, opts);
+            document.addEventListener("pointerdown", event => { if (!host.contains(event.target)) close(); }, opts);
+        }
+
+        control.addEventListener("mousedown", event => {
+            if (control.multiple || event.button !== 0) return;
+            event.preventDefault();
+            control.focus();
+        });
+        control.addEventListener("click", event => {
+            if (control.multiple) return;
+            event.preventDefault();
+            if (menu.hidden) open(); else close();
+        });
+        control.addEventListener("blur", close);
+        control.addEventListener("keydown", event => {
+            if (control.multiple) return;
+            if (event.key === "Tab") return close();
+            if (["Enter", " ", "F4"].includes(event.key) || (event.altKey && event.key === "ArrowDown")) {
+                event.preventDefault();
+                if (menu.hidden) open(); else choose(active);
+                return;
+            }
+            if (menu.hidden) return;
+            if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                close();
+                return;
+            }
+            if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return close();
+            event.preventDefault();
+            const items = [...menu.querySelectorAll("[role=option]")].filter(enabled);
+            const index = items.indexOf(active);
+            highlight(items[{ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: items.length - 1}[event.key]]);
+        });
+        menu.addEventListener("mousedown", event => event.preventDefault());
+        menu.addEventListener("click", event => choose(event.target.closest("[role=option]")));
+    }
+
     function setupCombo(host) {
         const input = host.control;
         const menu = document.createElement("div");
@@ -467,14 +707,14 @@
         if (strict && selected && !options("").includes(selected)) input.setCustomValidity("请从列表选择有效选项。");
         input.addEventListener("click", () => {
             if (!menu.hidden) return close();
-            if (input.value === selected) input.select();
             open(input.value === selected ? "" : input.value);
         }, {signal});
         input.addEventListener("input", () => {
             if (menu.hidden && input.value === selected && input.validity.valid) return;
-            const valid = options("").includes(input.value);
+            const valid = !input.value || options("").includes(input.value);
             if (valid) selected = input.value;
             input.setCustomValidity(!strict || valid ? "" : "请从列表选择有效选项。");
+            if (!input.value) return close();
             open(input.value);
         }, {signal});
         input.addEventListener("blur", close, {signal});
@@ -501,6 +741,13 @@
     }
 
     customElements.define("ate-ipv4", class extends HTMLElement {
+        static get observedAttributes() { return ["disabled", "readonly"]; }
+        attributeChangedCallback() {
+            for (const input of this.parts ?? []) {
+                input.disabled = this.hasAttribute("disabled");
+                input.readOnly = this.hasAttribute("readonly");
+            }
+        }
         connectedCallback() {
             if (this.parts) return;
             const caption = document.createElement("span");
@@ -522,19 +769,25 @@
                 if (index) group.append(".");
                 group.append(input);
                 controls.push(input);
-                input.addEventListener("input", () => {
+                input.addEventListener("input", event => {
                     input.setCustomValidity(Number(input.value) > 255 ? "地址段不能超过 255。" : "");
+                    if (!event.isComposing && event.inputType?.startsWith("insert") && input.value.length === 3
+                        && input.selectionStart === 3 && input.validity.valid) {
+                        controls[index + 1]?.select();
+                    }
                 });
                 input.addEventListener("keydown", event => {
+                    if (input.readOnly || event.isComposing) return;
                     if (event.key === ".") {
                         event.preventDefault();
-                        controls[index + 1]?.select();
+                        if (input.value && input.validity.valid && input.selectionStart === input.selectionEnd) controls[index + 1]?.select();
                     } else if (event.key === "Backspace" && !input.value) {
                         event.preventDefault();
                         controls[index - 1]?.select();
                     }
                 });
                 input.addEventListener("paste", event => {
+                    if (input.readOnly) return;
                     const text = event.clipboardData.getData("text").trim();
                     if (!text.includes(".")) return;
                     event.preventDefault();
@@ -550,15 +803,18 @@
                     });
                 });
             }
+            this.attributeChangedCallback();
+            setupClear(this, controls, group);
             this.value = this.getAttribute("value") || "";
         }
-        get value() { return this.parts.map(part => part.value).join("."); }
+        get value() { return this.parts.some(part => part.value) ? this.parts.map(part => part.value).join(".") : ""; }
         set value(value) {
             const parts = value.split(".");
             this.parts.forEach((part, index) => {
                 part.value = parts[index] ?? "";
                 part.setCustomValidity(Number(part.value) > 255 ? "地址段不能超过 255。" : "");
             });
+            this.syncClear();
         }
     });
 
@@ -620,6 +876,153 @@
         }
         checkValidity() { return this.control.checkValidity(); }
     });
+    // 树节点只在配置时创建，过滤与折叠保留节点身份和叶子选中状态。
+    customElements.define("ate-tree", class extends HTMLElement {
+        constructor() {
+            super();
+            this.leaves = new Map();
+            this.addEventListener("click", event => {
+                const row = event.target.closest(".ate-tree-row");
+                if (row) this.activate(row.parentElement);
+            });
+            this.addEventListener("keydown", event => this.navigate(event));
+        }
+        connectedCallback() { this.setAttribute("role", "tree"); }
+        configure(nodes, value = "") {
+            const leaves = new Map();
+            const build = node => {
+                const item = document.createElement("div");
+                item.setAttribute("role", "treeitem");
+                item.setAttribute("aria-label", node.label);
+                item.tabIndex = -1;
+                item.dataset.search = `${node.label} ${node.keywords ?? ""}`.toLowerCase();
+                const row = document.createElement("div");
+                row.className = "ate-tree-row";
+                const name = document.createElement("span");
+                name.className = "ate-tree-name";
+                name.textContent = row.title = node.label;
+                row.append(name);
+                item.append(row);
+                if (node.children) {
+                    const count = document.createElement("span");
+                    count.className = "ate-tree-count";
+                    row.append(count);
+                    const group = document.createElement("div");
+                    group.setAttribute("role", "group");
+                    group.append(...node.children.map(build));
+                    item.append(group);
+                    item.dataset.open = String(node.expanded !== false);
+                } else {
+                    if (typeof node.id !== "string" || !node.id || leaves.has(node.id)) {
+                        throw new TypeError("树叶节点需要唯一的非空字符串 id");
+                    }
+                    item.dataset.id = node.id;
+                    item.setAttribute("aria-selected", "false");
+                    leaves.set(node.id, item);
+                }
+                return item;
+            };
+            const roots = nodes.map(build);
+            this.empty = document.createElement("div");
+            this.empty.className = "ate-tree-empty";
+            this.leaves = leaves;
+            this.replaceChildren(...roots, this.empty);
+            this.value = value;
+        }
+        get value() { return this.selected?.dataset.id ?? ""; }
+        set value(id) {
+            this.selected?.setAttribute("aria-selected", "false");
+            this.selected = this.leaves.get(id);
+            this.selected?.setAttribute("aria-selected", "true");
+            for (let parent = this.parentItem(this.selected); parent; parent = this.parentItem(parent)) {
+                parent.dataset.open = "true";
+            }
+            this.filter(this.query);
+        }
+        parentItem(item) { return item?.parentElement === this ? null : item?.parentElement.closest("[role=treeitem]"); }
+        expand(item, open) {
+            item.setAttribute("aria-expanded", String(open));
+            item.lastElementChild.hidden = !open;
+            if (!this.query) item.dataset.open = String(open);
+        }
+        filter(text = "") {
+            this.query = text.trim().toLowerCase();
+            if (!this.empty) return;
+            const visit = (item, matched) => {
+                const match = matched || item.dataset.search.includes(this.query);
+                let count = Number(match);
+                if (item.dataset.open !== undefined) {
+                    count = 0;
+                    for (const child of item.lastElementChild.children) count += visit(child, match);
+                    item.firstElementChild.lastElementChild.textContent = count;
+                    this.expand(item, Boolean(this.query) || item.dataset.open === "true");
+                }
+                item.hidden = !count;
+                return count;
+            };
+            let total = 0;
+            for (const item of this.children) if (item !== this.empty) total += visit(item, false);
+            this.empty.hidden = total > 0;
+            this.empty.textContent = this.query ? "没有匹配项" : "暂无数据";
+            const target = this.selected && !this.selected.closest("[hidden]") ? this.selected : this.visible()[0];
+            this.tabStop(target);
+            if (target && this.scrollHeight > this.clientHeight) {
+                const bounds = this.getBoundingClientRect();
+                const row = target.firstElementChild.getBoundingClientRect();
+                if (row.top < bounds.top) this.scrollTop += row.top - bounds.top;
+                else if (row.bottom > bounds.bottom) this.scrollTop += row.bottom - bounds.bottom;
+            }
+        }
+        visible() {
+            return [...this.querySelectorAll("[role=treeitem]")].filter(item => !item.closest("[hidden]"));
+        }
+        tabStop(item) {
+            if (this.current) this.current.tabIndex = -1;
+            this.current = item;
+            if (item) item.tabIndex = 0;
+        }
+        focusItem(item) {
+            if (!item) return;
+            this.tabStop(item);
+            item.focus({preventScroll:true});
+            item.firstElementChild.scrollIntoView({block:"nearest"});
+        }
+        activate(item) {
+            this.focusItem(item);
+            if (item.hasAttribute("aria-expanded")) {
+                this.expand(item, item.lastElementChild.hidden);
+            } else if (this.selected !== item) {
+                this.selected?.setAttribute("aria-selected", "false");
+                this.selected = item;
+                item.setAttribute("aria-selected", "true");
+                for (const type of ["input", "change"]) this.dispatchEvent(new Event(type, {bubbles:true}));
+            }
+        }
+        navigate(event) {
+            const item = event.target;
+            if (item.getAttribute("role") !== "treeitem") return;
+            const items = this.visible();
+            const index = items.indexOf(item);
+            switch (event.key) {
+            case "ArrowDown": this.focusItem(items[index + 1]); break;
+            case "ArrowUp": this.focusItem(items[index - 1]); break;
+            case "Home": this.focusItem(items[0]); break;
+            case "End": this.focusItem(items.at(-1)); break;
+            case "ArrowRight":
+                if (item.getAttribute("aria-expanded") === "false") this.expand(item, true);
+                else if (item.hasAttribute("aria-expanded")) this.focusItem(items[index + 1]);
+                break;
+            case "ArrowLeft":
+                if (item.getAttribute("aria-expanded") === "true") this.expand(item, false);
+                else this.focusItem(this.parentItem(item));
+                break;
+            case "Enter": case " ": this.activate(item); break;
+            default: return;
+            }
+            event.preventDefault();
+        }
+    });
+
     customElements.define("ate-choices", class extends HTMLElement {
         get value() { return this.querySelector("ate-radio input:checked")?.value ?? ""; }
         set value(value) {
@@ -630,13 +1033,25 @@
     for (const kind of ["input", "select", "number", "checkbox", "switch", "radio", "button"]) {
         register("ate-" + kind, kind === "input" ? "text" : kind);
     }
-    // 行操作只移动原节点，保留未完成的数字输入、校验状态及未展示的业务字段。
+    // 行数据与可见编辑器分离，只有活动单元格挂载一个编辑组件。
     if (!customElements.get("ate-table-editor")) customElements.define("ate-table-editor", class extends HTMLElement {
+        static formAssociated = true;
         static get observedAttributes() { return ["disabled"]; }
+        constructor() {
+            super();
+            this.internals = this.attachInternals();
+            this.invalidCells = new Set();
+            this.addEventListener("invalid", event => {
+                if (event.target !== this) return;
+                event.preventDefault();
+                this.reportValidity();
+            });
+        }
         get disabled() { return this.hasAttribute("disabled"); }
         set disabled(value) { this.toggleAttribute("disabled", Boolean(value)); }
         attributeChangedCallback() {
-            if (this.group) this.group.disabled = this.hasAttribute("disabled");
+            if (this.disabled) this.finish();
+            if (this.group) this.group.disabled = this.disabled;
         }
         configure(columns, rows = []) {
             const keys = new Set();
@@ -662,14 +1077,43 @@
                 header.append(th);
             }
             this.body = table.createTBody();
+            // 复用每列一个离屏校验控件，不给每个单元格常驻输入框。
+            this.validators = columns.map(column => {
+                const validator = document.createElement(column.type === "select" ? "select" : "input");
+                if (column.type === "select") {
+                    for (const option of column.options) validator.add(new Option(option.label, option.value));
+                } else validator.type = column.type || "text";
+                for (const key of ["min", "max", "step", "required", "placeholder", "pattern"]) {
+                    if (column[key] != null) validator[key] = column[key];
+                }
+                return validator;
+            });
+            this.body.ondblclick = event => {
+                if (event.target.matches("td[data-cell]")) this.edit(event.target);
+            };
+            this.body.onkeydown = event => {
+                if (event.isComposing || !["Enter", "F2", "Escape"].includes(event.key)) return;
+                const cell = event.target.closest("td[data-cell]");
+                if (!cell || event.defaultPrevented) return;
+                if (this.active?.cell === cell) {
+                    if (event.key === "F2") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    this.finish(event.key === "Escape");
+                    cell.focus();
+                } else if (event.key !== "Escape") {
+                    event.preventDefault();
+                    this.edit(cell);
+                }
+            };
             viewport.append(table);
             const add = document.createElement("button");
             add.type = "button";
-            add.textContent = "添加行";
             add.onclick = () => {
+                this.finish();
                 const row = this.appendRow({});
                 this.refresh();
-                row.cells[0].firstChild.focus();
+                row.cells[0].focus();
                 this.changed();
             };
             this.group.append(viewport, add);
@@ -677,48 +1121,130 @@
             this.rows = rows;
         }
         set rows(values) {
+            this.active = null;
+            this.invalidCells.clear();
             this.body.replaceChildren();
             for (const value of values) this.appendRow(value);
             this.refresh();
         }
         get rows() {
             return Array.from(this.body.rows, row => {
-                const entries = this.columns.map(({key, type}, index) => {
-                    const input = row.cells[index].firstChild;
-                    const value = type === "checkbox" ? input.checked :
-                        type === "number" ? (input.value === "" ? null : input.valueAsNumber) : input.value;
-                    return [key, value];
-                });
-                return {...row.original, ...Object.fromEntries(entries)};
+                const value = {...row.data};
+                if (this.active?.cell.parentElement === row) {
+                    const {cell, input} = this.active;
+                    value[this.columns[cell.cellIndex].key] = this.readValue(input);
+                }
+                return value;
             });
         }
+        readValue(input) {
+            if (input.type === "checkbox") return input.checked;
+            if (input.type === "number") return input.value === "" ? null : input.valueAsNumber;
+            return input.value;
+        }
+        fill(input, value) {
+            if (input.type === "checkbox") input.checked = Boolean(value);
+            else input.value = value ?? "";
+            if (input.tagName === "SELECT") input.setCustomValidity(input.selectedIndex < 0 ? "请重新选择有效选项" : "");
+        }
+        validate(cell, input) {
+            if (input.validity.valid) {
+                this.invalidCells.delete(cell);
+                cell.removeAttribute("aria-invalid");
+            } else {
+                this.invalidCells.add(cell);
+                cell.setAttribute("aria-invalid", "true");
+            }
+        }
+        syncValidity() {
+            if (this.invalidCells.size) this.internals.setValidity({customError:true}, "请检查表格中的无效数据");
+            else this.internals.setValidity({});
+        }
         reportValidity() {
-            return [...this.body.querySelectorAll("input,select")].every(input => input.reportValidity());
+            if (this.group.matches(":disabled")) return true;
+            if (this.active) {
+                this.validate(this.active.cell, this.active.input);
+                this.syncValidity();
+            }
+            if (!this.invalidCells.size) return true;
+            const cell = this.body.querySelector('td[aria-invalid="true"]');
+            this.edit(cell);
+            this.active.input.reportValidity();
+            return false;
+        }
+        display(cell) {
+            const index = cell.cellIndex;
+            const {key, type} = this.columns[index];
+            const row = cell.parentElement;
+            const value = row.data[key];
+            const validator = this.validators[index];
+            this.fill(validator, value);
+            this.validate(cell, validator);
+            let text = value;
+            if (type === "checkbox") text = value ? "是" : "否";
+            else if (type === "select") text = validator.selectedOptions[0]?.label ?? value;
+            cell.textContent = text == null || text === "" ? "—" : String(text);
+        }
+        edit(cell) {
+            if (this.group.matches(":disabled") || this.active?.cell === cell) return;
+            this.finish();
+            const {key, type = "text", label} = this.columns[cell.cellIndex];
+            const row = cell.parentElement;
+            const validator = this.validators[cell.cellIndex];
+            const field = document.createElement(type === "text" ? "ate-input" : `ate-${type}`);
+            field.setAttribute("aria-label", `第 ${row.sectionRowIndex + 1} 行 ${label || key}`);
+            for (const attr of validator.attributes) if (attr.name !== "type") field.setAttribute(attr.name, attr.value);
+            if (type === "select") field.append(...Array.from(validator.options, item => item.cloneNode(true)));
+            cell.replaceChildren(field);
+            const input = field.control;
+            this.fill(input, row.data[key]);
+            field.syncClear?.();
+            const active = this.active = {cell, input};
+            input.addEventListener("input", () => {
+                if (type === "select") input.setCustomValidity("");
+                this.validate(cell, input);
+                this.syncValidity();
+            });
+            field.addEventListener("focusout", event => {
+                if (this.active === active && !field.contains(event.relatedTarget)) this.finish();
+            });
+            input.focus();
+            // 保留原值并显示插入点，不自动全选覆盖用户内容。
+            if (type === "text") input.setSelectionRange(input.value.length, input.value.length);
+        }
+        finish(cancel = false) {
+            if (!this.active) return;
+            const {cell, input} = this.active;
+            this.active = null;
+            const {key} = this.columns[cell.cellIndex];
+            const data = cell.parentElement.data;
+            const value = this.readValue(input);
+            const restore = cancel || input.validity.badInput || input.selectedIndex === -1;
+            if (!restore) data[key] = value;
+            this.display(cell);
+            this.syncValidity();
+            if (restore && value !== data[key]) this.changed();
         }
         changed() {
             for (const type of ["input", "change"]) this.dispatchEvent(new Event(type, {bubbles:true}));
         }
         appendRow(value) {
             const row = this.body.insertRow();
-            row.original = {...value};
-            for (const column of this.columns) {
-                const {key, type = "text", options} = column;
-                const input = document.createElement(type === "select" ? "select" : "input");
-                if (type === "select") {
-                    for (const option of options) input.add(new Option(option.label, option.value));
-                } else input.type = type;
-                for (const name of ["min", "max", "step", "required", "placeholder", "pattern"]) {
-                    if (column[name] != null) input[name] = column[name];
+            row.data = {...value};
+            for (const {key, type, options, defaultValue} of this.columns) {
+                const cell = row.insertCell();
+                cell.dataset.cell = "";
+                cell.tabIndex = 0;
+                const initial = Object.hasOwn(value, key) ? value[key] : defaultValue;
+                if (type === "checkbox") row.data[key] = Boolean(initial);
+                else if (type === "number") {
+                    const validator = this.validators[cell.cellIndex];
+                    this.fill(validator, initial);
+                    row.data[key] = this.readValue(validator);
                 }
-                const initial = Object.hasOwn(value, key) ? value[key] : column.defaultValue;
-                if (type === "checkbox") input.checked = Boolean(initial);
-                else if (initial != null || type !== "select") input.value = initial ?? "";
-                if (type === "select" && input.selectedIndex < 0) {
-                    // 旧选值不在当前选项内时必须重新选择，不能静默覆盖为空值。
-                    input.setCustomValidity("请重新选择有效选项");
-                    input.oninput = () => input.setCustomValidity("");
-                }
-                row.insertCell().append(input);
+                else if (type === "select") row.data[key] = String(initial ?? options[0].value);
+                else row.data[key] = String(initial ?? "");
+                this.display(cell);
             }
             const actions = row.insertCell();
             for (const [label, delta] of [["上移", -1], ["下移", 1], ["删除", 0]]) {
@@ -726,13 +1252,17 @@
                 button.type = "button";
                 button.textContent = label;
                 button.onclick = () => {
+                    this.finish();
                     const index = row.sectionRowIndex;
                     if (delta < 0) row.previousElementSibling.before(row);
                     else if (delta > 0) row.nextElementSibling.after(row);
-                    else row.remove();
+                    else {
+                        for (const cell of row.cells) this.invalidCells.delete(cell);
+                        row.remove();
+                    }
                     this.refresh();
                     const target = delta ? row : this.body.rows[Math.min(index, this.body.rows.length - 1)];
-                    (target?.cells[0].firstChild ?? this.group.lastChild).focus();
+                    (target?.cells[0] ?? this.group.lastChild).focus();
                     this.changed();
                 };
                 actions.append(button);
@@ -744,14 +1274,12 @@
             for (const row of rows) {
                 const index = row.sectionRowIndex;
                 const prefix = `第 ${index + 1} 行 `;
-                this.columns.forEach(({label, key}, i) => {
-                    row.cells[i].firstChild.setAttribute("aria-label", prefix + (label || key));
-                });
                 const buttons = row.lastChild.children;
                 buttons[0].disabled = index === 0;
                 buttons[1].disabled = index === rows.length - 1;
                 for (const button of buttons) button.setAttribute("aria-label", prefix + button.textContent);
             }
+            this.syncValidity();
             this.group.lastChild.textContent = rows.length ? "添加行" : "暂无数据，添加首行";
         }
     });

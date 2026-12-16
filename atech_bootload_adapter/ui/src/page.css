@@ -1,23 +1,39 @@
-main { margin: auto; max-width: 1060px; }
-#editor { gap: 12px; padding: 16px 20px; }
-ate-panel { margin: 0; padding: 14px 20px 16px; }
+main { margin-inline: auto; max-width: 1120px; }
+#editor { padding: 14px 18px; gap: 12px; }
+ate-panel { margin: 0; padding: 12px 16px 14px; }
+ate-fields { gap: 12px 16px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+ate-fields > * { min-width: 0; }
+ate-combobox, ate-choices { grid-column: span 2; }
 ate-switch { align-self: end; }
 #status { overflow-wrap: anywhere; }
 #status:empty { display: none; }
-@media (min-width: 760px) {
-    ate-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 16px; }
-    ate-combobox, ate-choices { grid-column: span 2; }
-    #doip-parameters ate-fields { grid-template-columns: repeat(12, minmax(0, 1fr)); }
-    #doip-parameters ate-fields > * { grid-column: span 3; }
-    #doip-parameters ate-fields > :nth-child(-n+3) { grid-column: span 4; }
+
+/* 保留单选组的键盘操作，增大两种传输方式的点击区域。 */
+ate-choices[label] { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; }
+ate-choices[label]::before { grid-column: 1 / -1; }
+ate-radio { border: 1px solid var(--atech-border); border-radius: 6px; }
+ate-radio > label { justify-content: center; min-height: 26px; padding-inline: 8px; }
+ate-radio:has(:checked) {
+    color: var(--atech-link); border-color: var(--atech-accent);
+    background: color-mix(in srgb, var(--atech-accent) 8%, var(--atech-surface));
 }
-@media (max-height: 440px) {
-    #editor { padding-block: 12px; }
-    ate-panel { padding-block: 12px; }
-    ate-fields { row-gap: 9px; }
+ate-radio:focus-within { outline: 2px solid var(--atech-accent); outline-offset: 1px; }
+#doip-parameters ate-fields { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+#doip-parameters ate-input { grid-column: span 3; }
+#doip-parameters :is(ate-ipv4, ate-number) { grid-column: span 4; }
+@media (max-height: 460px) {
+    #editor { padding-block: 10px; gap: 10px; }
+    ate-panel { padding-block: 10px; }
+    ate-fields { row-gap: 8px; }
 }
-@media (max-width: 560px) {
+@media (max-width: 759px) {
     #editor { padding: 12px; }
     ate-panel { padding: 12px; }
-    ate-fields { gap: 12px; }
+    ate-fields, #doip-parameters ate-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    #doip-parameters :is(ate-ipv4, ate-number, ate-input), ate-combobox { grid-column: auto; }
+    ate-combobox[name=project], #doip-parameters ate-number { grid-column: 1 / -1; }
+}
+@media (max-width: 519px) {
+    ate-fields, #doip-parameters ate-fields { grid-template-columns: minmax(0, 1fr); }
+    ate-choices { grid-column: 1 / -1; }
 }

@@ -145,7 +145,12 @@ class PackageGoldenTest(unittest.TestCase):
             with self.subTest(case=index):
                 source = {name: unhex(value) for name, value in case["source"].items()}
                 expected = {name: unhex(value) for name, value in case["expected_files"].items()}
-                manifest = pack.parse_manifest(source["PackageInfo.json"])
+                # 历史样本缺少新必填字段；仅补齐校验副本，原始归档仍逐字节比对。
+                raw = source["PackageInfo.json"]
+                with self.assertRaisesRegex(pack.PackError, "Author"):
+                    pack.parse_manifest(raw)
+                updated = dict(json.loads(raw), Author="测试作者", NodeType="Test")
+                manifest = pack.parse_manifest(pack.json_bytes(updated))
                 payload = {name: data for name, data in source.items() if pack.distributed(name)}
                 workflow = pack.compile_workflow(source["StepConfig.groovy"].decode("utf-8"),
                                                  case["language"])
@@ -217,6 +222,7 @@ class LedgerTest(unittest.TestCase):
             encoding="utf-8")
         (source / "PackageInfo.json").write_text(json.dumps({
             "ManifestVersion": 2, "PackageId": name, "PackageVersion": version,
+            "Author": "测试作者", "NodeType": "Custom",
             "Runtime": {"ApiVersion": "1.0", "Language": "javascript"},
             "Permissions": {}}, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
         if changelog:
@@ -224,6 +230,18 @@ class LedgerTest(unittest.TestCase):
                 "# 变更记录\n\n## " + version + " - 2026-12-01\n\n### 变更\n- 初始版本。\n",
                 encoding="utf-8")
         return source
+
+    def test_author_and_node_type_require_non_blank_strings(self):
+        manifest = json.loads((self.make_plugin() / "PackageInfo.json").read_bytes())
+        self.assertEqual(pack.parse_manifest(pack.json_bytes(manifest)), manifest)
+        for key in ("Author", "NodeType"):
+            missing = manifest.copy()
+            del missing[key]
+            with self.subTest(missing=key), self.assertRaisesRegex(pack.PackError, key):
+                pack.parse_manifest(pack.json_bytes(missing))
+            for invalid in (None, False, 1, [], {}, "", " \t\n\u3000"):
+                with self.subTest(key=key, invalid=invalid), self.assertRaisesRegex(pack.PackError, key):
+                    pack.parse_manifest(pack.json_bytes({**manifest, key: invalid}))
 
     def bootstrap(self):
         ledger = self.root / "plugin_version_status.md"
@@ -254,7 +272,7 @@ class LedgerTest(unittest.TestCase):
         manifest_path = source / "PackageInfo.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         manifest["PluginUIConfig"] = {"Entry": "ui/index.html", "Width": 1080,
-                                    "Height": 720, "Permissions": []}
+                                    "Height": 720, "Permissions": ["read_settings"]}
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         result = pack.build(source, self.root / "build", self.bootstrap())
         with zipfile.ZipFile(result["archive"]) as archive:
@@ -263,6 +281,28 @@ class LedgerTest(unittest.TestCase):
             self.assertIn("ui/app.js", names)
             self.assertFalse(any(name.startswith("ui_src/") for name in names))
             self.assertEqual(archive.read("ui/index.html"), b"<html>actual ui</html>")
+
+    def test_settings_ui_is_independent_and_must_be_packaged(self):
+        source = self.make_plugin()
+        path = source / "PackageInfo.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        page = {"Entry": "ui/settings.html", "Width": 1080, "Height": 720}
+        manifest["PluginSettingsUI"] = page
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        ledger = self.bootstrap()
+        with self.assertRaises(pack.PackError) as caught:
+            pack.build(source, self.root / "build", ledger)
+        self.assertIn("PluginSettingsUI.Entry", caught.exception.message)
+        (source / "ui").mkdir()
+        (source / page["Entry"]).write_bytes(b"<html>settings</html>")
+        result = pack.build(source, self.root / "build", ledger)
+        with zipfile.ZipFile(result["archive"]) as archive:
+            self.assertEqual(archive.read(page["Entry"]), b"<html>settings</html>")
+        for patch in ({"Entry": "other.html"}, {"Entry": "ui/../settings.html"},
+                      {"Entry": "ui/ui_src/test.html"}, {"Height": 0}, {"Permissions": []}):
+            with self.subTest(patch=patch), self.assertRaises(pack.PackError):
+                manifest["PluginSettingsUI"] = {**page, **patch}
+                pack.validate_manifest_metadata({patch.get("Entry", page["Entry"]): b""}, manifest)
 
     def test_ui_entry_must_exist_in_package_snapshot(self):
         source = self.make_plugin()
@@ -443,6 +483,8 @@ class IconMetadataTest(unittest.TestCase):
             "ManifestVersion": 2,
             "PackageId": "demo",
             "PackageVersion": "1.0.0",
+            "Author": "测试作者",
+            "NodeType": "Test",
             "Runtime": {"ApiVersion": "1.0", "Language": "javascript"},
             "Permissions": {},
         }

@@ -36,6 +36,7 @@ Python 使用 `from atech.utils.time import deadline` 导入对应工具。`@ate
 | --- | --- | --- |
 | [ATECH BootLoad](atech_bootload_adapter/README.md) | `atech_bootload_adapter` | 调用厂商 CLI 进行 CAN / DoIP 离线刷写 |
 | [CANoe 测试](canoe_test_adapter/README.md) | `canoe_test_adapter` | VTEST / 通信测试、报告生成与发布 |
+| [刷写参数表配置工具](flash_parameter_config/README.md) | `flash_parameter_config` | 按厂商、平台、车型导入 Excel、替换刷写素材并生成工程 ZIP 与变更记录 |
 | [ExcelModifyTest](excel_modify_test_adapter/README.md) | `ExcelModifyTest` | 验证随包 JavaScript 库定点修改 XLSX |
 | [动态阶段测试](dynamic_stage_test_adapter/README.md) | `dynamic_stage_test_plugin` | 验证阶段在运行时逐个创建后继阶段及失败收尾 |
 | [Hello World](hello_world_adapter/README.md) | `hello_world_adapter` | 验证多阶段执行、日志、进度、产物与清理 |
@@ -51,8 +52,11 @@ Python 使用 `from atech.utils.time import deadline` 导入对应工具。`@ate
 ├── docs/                 使用契约、工程格式、示例、维护指南与历史调研
 ├── PackageInfo.json      清单、权限、输入与设备属性
 ├── StepConfig.groovy     受限 Groovy 工作流源文件
+├── ui/                   可选，独立配置页面的唯一源码和发布目录
 └── scripts/              入口模块、业务脚本与随包依赖
 ```
+
+独立配置页直接编辑 `ui/index.html` 和同目录运行资源，无需复制构建。模拟宿主及回归测试放在插件仓库根目录的 `tests/` 下，直接加载实际页面，不放入插件包。
 
 目录名与 `PackageId` 可以不同，构建目标使用清单中的 `PackageId`，例如
 `excel_modify_test_adapter` 对应 `plugin_ExcelModifyTest`。主程序只会发现同时存在
@@ -93,6 +97,7 @@ python3 tools/plugin_pack.py build --source hello_world_adapter
 python3 tools/plugin_pack.py build --source hello_world_adapter --dry-run
 python3 tools/plugin_pack.py verify                    # 账本与已提交产物是否一致
 python3 -B tools/test_plugin_pack.py                   # 黄金包与规则回归
+node --test tests/bootload/demo.test.mjs                # UDS 配置及页面资产
 node --test tests/hello_world_canoe_test_modules.test.mjs  # hello_world 解析夹具（需 Node 18+）
 node --test tests/canoe_test_project_cases.test.mjs       # canoe_test 工程解析夹具（需 Node 22.15+）
 node --test tests/canoe_test_hello_world_parity.test.mjs   # 两个适配器解析一致性夹具（需 Node 22.15+）

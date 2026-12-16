@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>车型预设</title>
+  <style>
+    main { padding: 12px; overflow-wrap: anywhere; }
+    [hidden] { display: none !important; }
+    .bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .spread { justify-content: space-between; }
+    .platform { gap: 20px; }
+    #summary { margin-inline-start: auto; }
+    #editor { margin-top: 12px; }
+    #target { width: 100%; }
+    #modelName { margin-top: 8px; }
+    #modelForm:not([hidden]) ~ #models { max-height: 160px; }
+    #defaults { display: grid; grid-template-columns: clamp(242px, 26%, 330px) minmax(0, 1fr); gap: 20px; }
+    aside { border-inline-end: 1px solid var(--atech-separator); padding-inline-end: 16px; }
+    aside, section { min-width: 0; }
+    #search, #models, #modelForm, #modelActions, #modelError { margin-top: 10px; }
+    #models { max-height: max(150px, calc(100vh - 320px)); overflow: auto; }
+    #modelActions { padding-top: 10px; border-top: 1px solid var(--atech-separator); }
+    #modelActions > ate-button:last-child { margin-inline-start: auto; }
+    #modelForm .bar { margin-top: 8px; }
+    .toolbar { min-height: 28px; margin-bottom: 10px; }
+    .toolbar > div { flex: 1 1 240px; }
+    strong { font-size: 14px; }
+    small { display: block; line-height: 1.6; color: var(--atech-muted); }
+    ate-table { max-height: max(180px, calc(100vh - 219px)); border-radius: 6px; scroll-padding-top: 32px; }
+    table { table-layout: fixed; min-width: 480px; }
+    th { position: sticky; top: 0; z-index: 1; }
+    th, td { padding: 5px 9px; }
+    tr:focus-within { background: var(--atech-disabled-fill); }
+    #values th:first-child { width: 32%; }
+    #values th:last-child { width: 38%; }
+    #parameters th:nth-child(3) { width: 126px; }
+    #parameters th:last-child { width: 84px; }
+    #parameters td:nth-child(n+3), #parameters th:nth-child(n+3) { text-align: center; }
+    .question { padding-block: 5px; }
+    .question strong { flex: 1 1 260px; font-size: 13px; }
+    @media(max-width: 760px) {
+      #defaults { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+      aside { padding: 0; border: none; }
+      #models { max-height: 120px; }
+      .platform { gap: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <ate-alert id="failure" type="error" hidden></ate-alert>
+    <div id="workspace" hidden>
+      <ate-panel>
+        <div class="bar platform">
+          <strong>当前平台</strong>
+          <ate-choices id="platform" aria-label="选择平台"></ate-choices>
+          <small id="summary"></small>
+        </div>
+      </ate-panel>
+      <ate-panel id="editor">
+        <ate-tabs id="tabs" aria-label="参数设置">
+          <div id="defaults" data-tab="defaults" data-label="车型默认参数">
+            <aside>
+              <div class="bar spread">
+                <strong>车型目录</strong>
+                <ate-button id="addModel" variant="primary">新增车型</ate-button>
+              </div>
+              <div id="modelForm" hidden>
+                <strong id="modelPrompt"></strong>
+                <ate-input id="modelName" aria-label="车型名称" placeholder="填写车型名称"></ate-input>
+                <ate-alert id="modelError" type="error" hidden></ate-alert>
+                <div class="bar">
+                  <ate-button id="submitModel" variant="primary">确认</ate-button>
+                  <ate-button id="confirmDeleteModel" variant="danger" hidden>确认删除</ate-button>
+                  <ate-button id="cancelModel">取消</ate-button>
+                </div>
+              </div>
+              <ate-input id="search" aria-label="搜索车型" placeholder="搜索本平台车型"></ate-input>
+              <ate-tree id="models" aria-label="车型目录"></ate-tree>
+              <div class="bar" id="modelActions">
+                <small id="target"></small>
+                <ate-button id="copyModel">复制</ate-button>
+                <ate-button id="renameModel">改名</ate-button>
+                <ate-button id="deleteModel" variant="danger">删除</ate-button>
+              </div>
+            </aside>
+            <section>
+              <ate-alert id="filtered" hidden>当前车型不在搜索结果中。请选择匹配的车型，或清空搜索。</ate-alert>
+              <div id="valueHeading" class="bar spread toolbar">
+                <div><strong id="current"></strong><small>仅修改此车型的预设。留空时不覆盖 Excel 原值。</small></div>
+                <small id="filled"></small>
+              </div>
+              <ate-table id="values">
+                <table aria-label="车型默认参数">
+                  <thead><tr><th>参数名</th><th>注释</th><th>默认值</th></tr></thead>
+                  <tbody id="valueRows"></tbody>
+                </table>
+              </ate-table>
+            </section>
+          </div>
+          <div data-tab="definitions" data-label="平台参数定义" hidden>
+            <div class="bar spread toolbar">
+              <div><strong id="scope"></strong><small>修改参数名会保留各车型的值。要修改默认值，请切换到「车型默认参数」。</small></div>
+              <ate-button id="addParam" variant="primary">新增参数</ate-button>
+            </div>
+            <ate-table id="parameters">
+              <table aria-label="平台参数定义">
+                <thead><tr><th>参数名</th><th>注释（可选）</th><th>已填值的车型</th><th>操作</th></tr></thead>
+                <tbody id="rows"></tbody>
+              </table>
+            </ate-table>
+            <small>新增参数对所有车型默认为空。只有原表已映射的变量才会写入 Excel。</small>
+          </div>
+        </ate-tabs>
+      </ate-panel>
+    </div>
+  </main>
+  <script type="module" src="./settings.mjs"></script>
+</body>
+</html>

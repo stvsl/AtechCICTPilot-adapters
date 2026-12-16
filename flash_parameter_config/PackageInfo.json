@@ -1,0 +1,89 @@
+{
+  "ManifestVersion": 2,
+  "PackageId": "flash_parameter_config",
+  "DefaultFailAction": "stop",
+  "PackageNameCN": "刷写参数表配置工具",
+  "PackageNameEN": "Flash Parameter Configuration",
+  "PackageVersion": "1.1.3",
+  "DescriptionCN": "按厂商、平台和车型导入 Excel 参数表，结合刷写素材输出配置后的工程副本。",
+  "DescriptionEN": "Generate a test project using a manufacturer, platform, vehicle and Excel parameter template.",
+  "CapabilityNameCN": "刷写参数表配置",
+  "CapabilityNameEN": "Flash Parameter Configuration",
+  "Runtime": {
+    "ApiVersion": "1.0",
+    "Language": "javascript"
+  },
+  "Permissions": {},
+  "PackageIcon": "icons/icon.svg",
+  "PluginSettingsUI": {
+    "Entry": "ui/settings.html",
+    "Width": 1080,
+    "Height": 720
+  },
+  "PluginUIConfig": {
+    "Entry": "ui/index.html",
+    "Width": 980,
+    "Height": 650,
+    "Permissions": [
+      "read_settings",
+      "read_selection",
+      "save_archive"
+    ]
+  },
+  "PlatformEngineeringInfo": [
+    {
+      "EngineeringPackageId": "FLASH_PARAMETER_CONFIG",
+      "EngineeringPackageNameCN": "刷写参数表配置",
+      "EngineeringPackageNameEN": "Flash Parameter Configuration",
+      "EnablePluginUI": true
+    }
+  ],
+  "RequirementProperty": [
+    {
+      "id": "project",
+      "type": "project",
+      "required": true,
+      "nameCN": "刷写工程（ZIP 或目录）",
+      "platform": {
+        "type": "EngineeringPackage"
+      }
+    },
+    {
+      "id": "media",
+      "type": "directory",
+      "nameCN": "刷写测试文件夹",
+      "required": true
+    },
+    {
+      "id": "config",
+      "nameCN": "刷写参数（含 Excel 参数表）",
+      "type": "config_view",
+      "required": true,
+      "fileExtension": ".zip"
+    }
+  ],
+  "Outputs": {
+    "Publications": [
+      {
+        "id": "ENGINEERING",
+        "nameCN": "配置后的工程",
+        "mediaTypes": [
+          "application/zip"
+        ],
+        "cardinality": "one",
+        "required": true
+      },
+      {
+        "id": "REPORT",
+        "nameCN": "替换记录",
+        "mediaTypes": [
+          "application/json"
+        ],
+        "cardinality": "one",
+        "required": true
+      }
+    ]
+  },
+  "Author": "Dotrust",
+  "NodeType": "Standard"
+}

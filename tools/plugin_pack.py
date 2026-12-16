@@ -527,6 +527,10 @@ def parse_manifest(raw: bytes) -> dict:
         raise contract("PackageInfo.json must be a JSON object")
     if manifest.get("ManifestVersion") != 2:
         raise contract("ManifestVersion must be 2")
+    for key in ("Author", "NodeType"):
+        value = manifest.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise contract(f"{key} must be a non-blank string")
     package_id = manifest.get("PackageId")
     if not isinstance(package_id, str) or not SAFE_COMPONENT.fullmatch(package_id):
         raise contract("PackageId must be a safe package component")
@@ -688,28 +692,38 @@ def validate_node_defaults(manifest: dict) -> None:
 
 
 def validate_manifest_metadata(files: dict[str, bytes], manifest: dict) -> None:
-    """打包前统一复核图标与节点默认值，避免产出宿主会拒绝的包。"""
+    """打包前复核节点默认值、图标与两个独立页面，避免产出宿主会拒绝的包。"""
     validate_node_defaults(manifest)
     validate_package_icon(files, manifest)
-    ui_config = manifest.get("PluginUIConfig")
-    if ui_config is not None:
-        if not isinstance(ui_config, dict) or set(ui_config) != {"Entry", "Width", "Height", "Permissions"}:
-            raise contract("PluginUIConfig must contain only Entry, Width, Height and Permissions")
+    for field in ("PluginUIConfig", "PluginSettingsUI"):
+        if field not in manifest:
+            continue
+        ui_config = manifest[field]
+        keys = {"Entry", "Width", "Height"}
+        if field == "PluginUIConfig":
+            keys.add("Permissions")
+        if not isinstance(ui_config, dict) or set(ui_config) != keys:
+            raise contract(f"{field} must contain exactly {', '.join(sorted(keys))}")
         entry = ui_config["Entry"]
-        if (not is_safe_path(entry) or not entry.endswith(".html")
-                or "ui_src" in entry.split("/")):
-            raise contract("PluginUIConfig.Entry must be a safe packaged .html path")
-        width, height, permissions = (ui_config["Width"], ui_config["Height"], ui_config["Permissions"])
+        if (not is_safe_path(entry) or len(entry.encode("utf-8")) > 1024 or not entry.endswith(".html")
+                or not distributed(entry)):
+            raise contract(f"{field}.Entry must be a safe packaged .html path")
+        if field == "PluginSettingsUI" and (not entry.startswith("ui/") or entry.endswith("/.html")):
+            raise contract("PluginSettingsUI.Entry must be a safe ui/*.html path")
+        width, height = ui_config["Width"], ui_config["Height"]
         if (not isinstance(width, int) or isinstance(width, bool) or not 320 <= width <= 3840
                 or not isinstance(height, int) or isinstance(height, bool) or not 240 <= height <= 2160):
-            raise contract("PluginUIConfig dimensions are outside the supported range")
-        allowed_permissions = {"select_files", "read_selection", "save_archive"}
+            raise contract(f"{field} dimensions are outside the supported range")
+        if entry not in files:
+            raise contract(f"{field}.Entry is not a package file: {entry}")
+        if field == "PluginSettingsUI":
+            continue
+        permissions = ui_config["Permissions"]
+        allowed_permissions = {"select_files", "read_selection", "save_archive", "read_settings"}
         if (not isinstance(permissions, list) or len(permissions) > 16
                 or any(not isinstance(value, str) or value not in allowed_permissions for value in permissions)
                 or len(set(permissions)) != len(permissions)):
             raise contract("PluginUIConfig.Permissions contains an invalid or duplicate permission")
-        if entry not in files:
-            raise contract(f"PluginUIConfig.Entry is not a package file: {entry}")
 
 
 def distributed(name: str) -> bool:

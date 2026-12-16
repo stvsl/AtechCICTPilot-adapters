@@ -31,7 +31,7 @@
                     <ate-fields>
                         <ate-combobox label="驱动" name="driver" placeholder="搜索或输入驱动目录名" required></ate-combobox>
                         <ate-number label="通道" name="channel" required min="0" max="2147483647" step="1" spin></ate-number>
-                        <ate-switch name="fd" label="强制启用 CAN FD"></ate-switch>
+                        <ate-switch name="fd" label="强制 CAN FD"></ate-switch>
                         <ate-combobox label="仲裁域波特率 (bit/s)" name="baud" placeholder="选择或自定义" inputmode="numeric" pattern="[0-9]+" required></ate-combobox>
                         <ate-combobox label="数据域波特率 (bit/s)" name="fd-baud" placeholder="项目默认，可自定义" inputmode="numeric" pattern="[0-9]+" hidden disabled></ate-combobox>
                     </ate-fields>
@@ -41,10 +41,10 @@
                         <ate-ipv4 label="实体 IPv4 地址" name="entity" required></ate-ipv4>
                         <ate-ipv4 label="广播 / 组播 IPv4 地址" name="multicast" required></ate-ipv4>
                         <ate-number label="路由超时" unit="毫秒" name="route-timeout" required min="1" max="2147483647" step="1" spin></ate-number>
-                        <ate-input label="协议版本" name="version" placeholder="项目默认 · 2 位十六进制" pattern="(0[xX])?[0-9a-fA-F]{1,2}" maxlength="4" autocomplete="off" spellcheck="false"></ate-input>
-                        <ate-input label="测试端逻辑地址" name="source" placeholder="项目默认 · 4 位十六进制" pattern="(0[xX])?[0-9a-fA-F]{1,4}" maxlength="6" autocomplete="off" spellcheck="false"></ate-input>
-                        <ate-input label="ECU 物理地址" name="target" placeholder="项目默认 · 4 位十六进制" pattern="(0[xX])?[0-9a-fA-F]{1,4}" maxlength="6" autocomplete="off" spellcheck="false"></ate-input>
-                        <ate-input label="ECU 功能地址" name="target-functional" placeholder="项目默认 · 4 位十六进制" pattern="(0[xX])?[0-9a-fA-F]{1,4}" maxlength="6" autocomplete="off" spellcheck="false"></ate-input>
+                        <ate-input label="协议版本" name="version" placeholder="默认 · 2 位 HEX" pattern="(0[xX])?[0-9a-fA-F]{1,2}" maxlength="4" autocomplete="off" spellcheck="false"></ate-input>
+                        <ate-input label="测试端逻辑地址" name="source" placeholder="默认 · 4 位 HEX" pattern="(0[xX])?[0-9a-fA-F]{1,4}" maxlength="6" autocomplete="off" spellcheck="false"></ate-input>
+                        <ate-input label="ECU 物理地址" name="target" placeholder="默认 · 4 位 HEX" pattern="(0[xX])?[0-9a-fA-F]{1,4}" maxlength="6" autocomplete="off" spellcheck="false"></ate-input>
+                        <ate-input label="ECU 功能地址" name="target-functional" placeholder="默认 · 4 位 HEX" pattern="(0[xX])?[0-9a-fA-F]{1,4}" maxlength="6" autocomplete="off" spellcheck="false"></ate-input>
                     </ate-fields>
                 </ate-fieldset>
             </ate-panel>
