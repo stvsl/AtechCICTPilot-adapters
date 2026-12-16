@@ -3,15 +3,15 @@ import {validateEnvelope} from "./protocol-transport.mjs";
 
 if (!["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) throw new Error("仅限本地预览。");
 const frame = document.querySelector("iframe");
-const status = document.querySelector("output");
-const dark = document.querySelector("input");
+const status = document.querySelector("ate-alert");
+const dark = document.querySelector("ate-switch");
 dark.checked = window.matchMedia("(prefers-color-scheme: dark)").matches;
 function appearance() {
     const body = {theme: dark.checked ? "dark" : "light"};
     globalThis.atechApplyTheme(body, window);
     return body;
 }
-const buttons = document.querySelectorAll("button");
+const buttons = document.querySelectorAll("ate-button");
 const {port1: port, port2} = new MessageChannel();
 let seq = 0;
 let ready = false;

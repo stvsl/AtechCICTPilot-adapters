@@ -15,6 +15,8 @@ python3 -m http.server --bind 127.0.0.1 8080
 
 打开 <http://127.0.0.1:8080/ui_src/mock.html>，在独立模拟宿主内预览交付页面。填写项目和 CAN 驱动，或切换到 DoIP 并填写实体地址。模拟宿主只校验归档交接，不写文件；「应用」更新基线，「确定」成功后关闭，「取消」对未应用修改询问是否放弃。刷新还原默认值。
 
+在同一回环服务打开 <http://127.0.0.1:8080/ui_src/tests/controls.html> 自动检查搜索、数字步进、模式切换、地址校验和模拟归档。页面显示 `PASS` 表示通过；不调用设备。
+
 模拟宿主按系统主题初始化，勾选或取消「深色主题」可在编辑中切换。桌面自动提供样式；平台及预览通过通信模块加载同一份 `lib/auto-ui.js`。业务页面不判断明暗、不监听换肤、不维护颜色表，切换主题不重置表单。
 
 ```sh
@@ -27,7 +29,7 @@ node --test ui_src/tests/demo.test.mjs
 
 ## 目录与宿主边界
 
-- `lib/`：原生控件使用统一自动样式。保留 `<boot-panel>` 的动态标题、`<boot-select>` 的键盘和定位、`<boot-spin>` 的步进操作；这些定制控件按需引用公共语义色。`installFormValidation(form)` 将浏览器校验气泡替换为字段旁的错误提示。
+- `lib/auto-ui.js` 与客户端公共组件库同步。业务页只用 `ate-*` 组件；`ate-form` 管理取值和校验，`ate-fieldset` 隔离非当前模式，`ate-combobox` 区分严格选项与自定义输入，`ate-number[spin]` 和 `ate-ipv4` 分别处理步进和地址分段。
 - `src/`：页面、参数校验、配置归档及页面宿主接口。
 - `src/host-api.mjs`、`src/protocol-transport.mjs`：宿主独占操作栏。包络版本 1，`ui.ready.body.schemaVersion` 为 2。首次 `ui.state` 后宿主可发 `host.action`；页面以同一 id 和 action 交付 `ui.config_archive`，更新状态后以同一 id 回复 `ui.action_result`。校验或生成失败也返回失败结果，允许重试。初始化失败仅发 `ui.init_error`，仍响应宿主关闭检查。
 - `mock.html` 和 `src/mock-host.mjs`：通过独立 iframe 和 MessageChannel 预览，不进入交付目录。

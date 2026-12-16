@@ -13,8 +13,8 @@
     {
       "package_id": "atech_bootload_adapter",
       "base_version": "1.4.0",
-      "build_number": 1,
-      "content_sha256": "7b693959e4062a9c80aa12190a5470974d008e1f1dc76ef2caaa6dee2cd15025"
+      "build_number": 2,
+      "content_sha256": "b8da9699125701bfee76fca565384c5c98183a1c860e978f6edb95c314102711"
     },
     {
       "package_id": "dynamic_stage_test_plugin",

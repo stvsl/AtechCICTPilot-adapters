@@ -176,9 +176,14 @@ test("业务页面不自行初始化主题或维护色板，公共样式随通�
     assert.ok(transport.includes('import "../lib/auto-ui.js"'));
     assert.doesNotMatch(transport, /dataset[.]theme|setProperty|PALETTE_KEYS/);
     assert.doesNotMatch(await source("src/page.mjs"), /matchMedia|dataset[.]theme|atechApplyTheme/);
-    for (const path of ["lib/components.css", "lib/panel.css", "lib/select.css", "src/page.css"]) {
-        assert.doesNotMatch(await source(path), /theme[.]css|data-theme|prefers-color-scheme|#[0-9a-f]{3,8}\b/i);
+    const html = await source("index.html");
+    for (const tag of ["ate-panel", "ate-fields", "ate-choices", "ate-switch", "ate-form", "ate-fieldset",
+        "ate-radio", "ate-combobox", "ate-ipv4", "ate-input", "ate-number", "ate-alert"]) {
+        assert.ok(html.includes(`<${tag}`), tag);
     }
+    assert.doesNotMatch(html + await source("mock.html"),
+        /<(?:boot-|input\b|label\b|select\b|form\b|fieldset\b|textarea\b|button\b|output\b)/i);
+    assert.doesNotMatch(await source("src/page.css"), /theme[.]css|data-theme|prefers-color-scheme|#[0-9a-f]{3,8}\b/i);
 });
 
 test("交付页面不提供保存、关闭、下载或模拟入口", async () => {
@@ -186,7 +191,10 @@ test("交付页面不提供保存、关闭、下载或模拟入口", async () =>
     const page = await readFile(new URL("../../ui/src/page.mjs", import.meta.url), "utf8");
     assert.doesNotMatch(html, /<footer|<button| download[ =]/);
     assert.doesNotMatch(page, /mock-host|atechBootloadUIHost|onApply|stageConfiguration/);
-    assert.match(page, /"submit", event => event.preventDefault\(\)/);
+    assert.doesNotMatch(page + await readFile(new URL("../../ui/src/projects.mjs", import.meta.url), "utf8"),
+        /createElement|new FormData|form\.elements/);
+    const kit = await readFile(new URL("../../ui/lib/auto-ui.js", import.meta.url), "utf8");
+    assert.match(kit, /"submit", event => event.preventDefault\(\)/);
     assert.throws(() => createHostApi(undefined), /未连接/);
 });
 

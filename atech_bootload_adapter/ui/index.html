@@ -4,87 +4,52 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>BootLoad 工程配置</title>
-    <link rel="stylesheet" href="./lib/components.css">
     <link rel="stylesheet" href="./src/page.css">
     <script type="module" src="./src/page.mjs"></script>
 </head>
 <body>
 <main>
     <noscript>此配置页需要 JavaScript。</noscript>
-    <form id="configuration">
-        <fieldset id="editor" disabled>
-            <p id="status" role="alert"></p>
-            <boot-panel>
-                <h2 slot="title">刷写参数</h2>
-                <div class="fields">
-                    <div class="field">
-                        <label for="project">刷写项目</label>
-                        <div class="project-picker">
-                            <input id="project" name="project" role="combobox" aria-autocomplete="list"
-                                aria-controls="projects" aria-expanded="false" autocomplete="off"
-                                placeholder="选择或搜索项目" required maxlength="128">
-                            <span class="expand" aria-hidden="true"></span>
-                            <div id="projects" class="select-menu" role="listbox" aria-label="刷写项目" hidden></div>
-                        </div>
-                    </div>
-                    <div class="field">
-                        <span id="mode-label">传输方式</span>
-                        <div class="modes" role="radiogroup" aria-labelledby="mode-label">
-                            <label><input type="radio" name="mode" value="can-download" required>CAN</label>
-                            <label><input type="radio" name="mode" value="doip-download">DoIP</label>
-                        </div>
-                    </div>
-                    <label><span>总超时 <span class="unit">秒</span></span><boot-spin><input name="timeout" type="number" required min="1" max="2700" step="1"></boot-spin></label>
-                    <label><span>进度停滞超时 <span class="unit">秒</span></span><boot-spin><input name="stall-timeout" type="number" required min="1" max="2700" step="1"></boot-spin></label>
-                    <label class="check"><input type="checkbox" role="switch" name="force">强制会话请求</label>
-                    <label class="check"><input type="checkbox" role="switch" name="verbose">详细日志</label>
-                </div>
-            </boot-panel>
-            <boot-panel>
-                <h2 slot="title" id="connection-title">CAN 参数</h2>
-                <fieldset class="fields" id="can-parameters" aria-label="CAN 参数">
-                    <div class="field">
-                        <label for="driver">驱动</label>
-                        <div class="project-picker">
-                            <input name="driver" id="driver" role="combobox" aria-controls="driver-options" aria-expanded="false"
-                                aria-autocomplete="list" autocomplete="off" placeholder="搜索或输入驱动目录名" required>
-                            <span class="expand" aria-hidden="true"></span>
-                            <div id="driver-options" class="select-menu" role="listbox" aria-label="驱动" hidden></div>
-                        </div>
-                    </div>
-                    <label>通道<boot-spin><input name="channel" type="number" required min="0" max="2147483647" step="1"></boot-spin></label>
-                    <label class="check"><input name="fd" type="checkbox" role="switch">强制启用 CAN FD</label>
-                    <div class="field">
-                        <label for="baud">仲裁域波特率 (bit/s)</label>
-                        <div class="project-picker">
-                            <input name="baud" id="baud" role="combobox" aria-controls="baud-options" aria-expanded="false"
-                                aria-autocomplete="list" autocomplete="off" placeholder="选择或自定义" required inputmode="numeric" pattern="[0-9]+">
-                            <span class="expand" aria-hidden="true"></span>
-                            <div id="baud-options" class="select-menu" role="listbox" aria-label="仲裁域波特率 (bit/s)" hidden></div>
-                        </div>
-                    </div>
-                    <div class="field" id="data-rate" hidden>
-                        <label for="fd-baud">数据域波特率 (bit/s)</label>
-                        <div class="project-picker">
-                            <input name="fd-baud" id="fd-baud" role="combobox" aria-controls="fd-baud-options" aria-expanded="false"
-                                aria-autocomplete="list" autocomplete="off" placeholder="项目默认，可自定义" inputmode="numeric" pattern="[0-9]+">
-                            <span class="expand" aria-hidden="true"></span>
-                            <div id="fd-baud-options" class="select-menu" role="listbox" aria-label="数据域波特率 (bit/s)" hidden></div>
-                        </div>
-                    </div>
-                </fieldset>
-                <fieldset class="fields" id="doip-parameters" aria-label="DoIP 参数" disabled hidden>
-                    <div class="field"><span id="entity-title">实体 IPv4 地址</span><div class="ipv4" role="group" aria-labelledby="entity-title" data-address="entity"></div></div>
-                    <div class="field"><span id="multicast-title">广播 / 组播 IPv4 地址</span><div class="ipv4" role="group" aria-labelledby="multicast-title" data-address="multicast"></div></div>
-                    <label><span>路由超时 <span class="unit">毫秒</span></span><boot-spin><input name="route-timeout" type="number" required min="1" max="2147483647" step="1"></boot-spin></label>
-                    <label>协议版本<input name="version" placeholder="项目默认 · 2 位十六进制" pattern="(0[xX])?[0-9a-fA-F]{1,2}" maxlength="4" autocomplete="off" spellcheck="false"></label>
-                    <label>测试端逻辑地址<input name="source" placeholder="项目默认 · 4 位十六进制" pattern="(0[xX])?[0-9a-fA-F]{1,4}" maxlength="6" autocomplete="off" spellcheck="false"></label>
-                    <label>ECU 物理地址<input name="target" placeholder="项目默认 · 4 位十六进制" pattern="(0[xX])?[0-9a-fA-F]{1,4}" maxlength="6" autocomplete="off" spellcheck="false"></label>
-                    <label>ECU 功能地址<input name="target-functional" placeholder="项目默认 · 4 位十六进制" pattern="(0[xX])?[0-9a-fA-F]{1,4}" maxlength="6" autocomplete="off" spellcheck="false"></label>
-                </fieldset>
-            </boot-panel>
-        </fieldset>
-    </form>
+    <ate-form id="configuration">
+        <ate-fieldset id="editor" disabled>
+            <ate-alert id="status" type="error" role="alert"></ate-alert>
+            <ate-panel title="刷写参数" role="group" aria-label="刷写参数">
+                <ate-fields>
+                    <ate-combobox label="刷写项目" name="project" placeholder="选择或搜索项目" strict required maxlength="128"></ate-combobox>
+                    <ate-choices name="mode" label="传输方式" role="radiogroup" aria-label="传输方式">
+                        <ate-radio name="mode" value="can-download" required label="CAN"></ate-radio>
+                        <ate-radio name="mode" value="doip-download" label="DoIP"></ate-radio>
+                    </ate-choices>
+                    <ate-number label="总超时" unit="秒" name="timeout" required min="1" max="2700" step="1" spin></ate-number>
+                    <ate-number label="进度停滞超时" unit="秒" name="stall-timeout" required min="1" max="2700" step="1" spin></ate-number>
+                    <ate-switch name="force" label="强制会话请求"></ate-switch>
+                    <ate-switch name="verbose" label="详细日志"></ate-switch>
+                </ate-fields>
+            </ate-panel>
+            <ate-panel id="connection-panel" title="CAN 参数" role="group" aria-label="CAN 参数">
+                <ate-fieldset id="can-parameters" aria-label="CAN 参数">
+                    <ate-fields>
+                        <ate-combobox label="驱动" name="driver" placeholder="搜索或输入驱动目录名" required></ate-combobox>
+                        <ate-number label="通道" name="channel" required min="0" max="2147483647" step="1" spin></ate-number>
+                        <ate-switch name="fd" label="强制启用 CAN FD"></ate-switch>
+                        <ate-combobox label="仲裁域波特率 (bit/s)" name="baud" placeholder="选择或自定义" inputmode="numeric" pattern="[0-9]+" required></ate-combobox>
+                        <ate-combobox label="数据域波特率 (bit/s)" name="fd-baud" placeholder="项目默认，可自定义" inputmode="numeric" pattern="[0-9]+" hidden disabled></ate-combobox>
+                    </ate-fields>
+                </ate-fieldset>
+                <ate-fieldset id="doip-parameters" aria-label="DoIP 参数" disabled hidden>
+                    <ate-fields>
+                        <ate-ipv4 label="实体 IPv4 地址" name="entity" required></ate-ipv4>
+                        <ate-ipv4 label="广播 / 组播 IPv4 地址" name="multicast" required></ate-ipv4>
+                        <ate-number label="路由超时" unit="毫秒" name="route-timeout" required min="1" max="2147483647" step="1" spin></ate-number>
+                        <ate-input label="协议版本" name="version" placeholder="项目默认 · 2 位十六进制" pattern="(0[xX])?[0-9a-fA-F]{1,2}" maxlength="4" autocomplete="off" spellcheck="false"></ate-input>
+                        <ate-input label="测试端逻辑地址" name="source" placeholder="项目默认 · 4 位十六进制" pattern="(0[xX])?[0-9a-fA-F]{1,4}" maxlength="6" autocomplete="off" spellcheck="false"></ate-input>
+                        <ate-input label="ECU 物理地址" name="target" placeholder="项目默认 · 4 位十六进制" pattern="(0[xX])?[0-9a-fA-F]{1,4}" maxlength="6" autocomplete="off" spellcheck="false"></ate-input>
+                        <ate-input label="ECU 功能地址" name="target-functional" placeholder="项目默认 · 4 位十六进制" pattern="(0[xX])?[0-9a-fA-F]{1,4}" maxlength="6" autocomplete="off" spellcheck="false"></ate-input>
+                    </ate-fields>
+                </ate-fieldset>
+            </ate-panel>
+        </ate-fieldset>
+    </ate-form>
 </main>
 </body>
 </html>
