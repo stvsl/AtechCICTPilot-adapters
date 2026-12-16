@@ -14,18 +14,9 @@
     <form id="configuration">
         <fieldset id="editor" disabled>
             <boot-panel>
-                <div class="package-row">
-                    <label id="package-label" for="package">配置参数包</label>
-                    <boot-select>
-                        <select id="package" name="packageId" aria-describedby="package-note" required></select>
-                    </boot-select>
-                    <span id="package-note" class="package-file" hidden></span>
-                </div>
-            </boot-panel>
-            <boot-panel>
                 <h2 slot="title">刷写参数</h2>
                 <div class="fields">
-                    <label>刷写项目<input name="project" required maxlength="128"></label>
+                    <label>刷写项目<input placeholder="请输入项目名称" name="project" required maxlength="128"></label>
                     <div class="field">
                         <label id="mode-label" for="mode">传输方式</label>
                         <boot-select>
@@ -35,18 +26,21 @@
                             </select>
                         </boot-select>
                     </div>
-                    <label>总超时（秒）<boot-spin><input name="timeout" type="number" required min="1" max="2700" step="1"></boot-spin></label>
-                    <label>进度停滞超时（秒）<boot-spin><input name="stall-timeout" type="number" required min="1" max="2700" step="1"></boot-spin></label>
+                    <label><span>总超时 <span class="unit">秒</span></span><boot-spin><input name="timeout" type="number" required min="1" max="2700" step="1"></boot-spin></label>
+                    <label><span>进度停滞超时 <span class="unit">秒</span></span><boot-spin><input name="stall-timeout" type="number" required min="1" max="2700" step="1"></boot-spin></label>
                 </div>
+            </boot-panel>
+            <boot-panel>
+                <h2 slot="title" id="connection-title">CAN 参数</h2>
                 <fieldset class="fields" id="can-parameters" aria-label="CAN 参数">
-                    <label>驱动<input name="driver" required></label>
+                    <label>驱动<input placeholder="请输入驱动名称" name="driver" required></label>
                     <label>通道<boot-spin><input name="channel" type="number" required min="0" max="2147483647" step="1"></boot-spin></label>
-                    <label>波特率（bit/s）<boot-spin><input name="baud" type="number" required min="1" max="2147483647" step="1"></boot-spin></label>
+                    <label><span>波特率 <span class="unit">bit/s</span></span><boot-spin><input name="baud" type="number" required min="1" max="2147483647" step="1"></boot-spin></label>
                     <label class="check"><input name="fd" type="checkbox">启用 CAN FD</label>
                 </fieldset>
                 <fieldset class="fields" id="doip-parameters" aria-label="DoIP 参数" disabled hidden>
-                    <label>实体 IPv4 地址<input name="entity" required inputmode="decimal"></label>
-                    <label>路由超时（毫秒）<boot-spin><input name="route-timeout" type="number" required min="1" max="2147483647" step="1"></boot-spin></label>
+                    <label>实体 IPv4 地址<input placeholder="例如 192.0.2.10" name="entity" required inputmode="decimal"></label>
+                    <label><span>路由超时 <span class="unit">毫秒</span></span><boot-spin><input name="route-timeout" type="number" required min="1" max="2147483647" step="1"></boot-spin></label>
                 </fieldset>
             </boot-panel>
         </fieldset>
@@ -55,7 +49,9 @@
                 <p id="status" role="status" aria-live="polite">正在连接宿主…</p>
                 <a id="download" download="bootload-config.zip" hidden>下载示例 ZIP</a>
             </div>
-            <button id="apply" type="submit" disabled>应用配置</button>
+            <button id="apply" type="submit" disabled>应用</button>
+            <button id="confirm" type="submit" disabled>确定</button>
+            <button id="cancel" type="button" disabled>取消</button>
         </footer>
     </form>
 </main>

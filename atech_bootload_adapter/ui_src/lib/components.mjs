@@ -4,7 +4,7 @@ import "./spin.mjs";
 
 let nextErrorId = 0;
 
-export function installFormValidation(form) {
+export function installFormValidation(form, signal) {
     const error = document.createElement("span");
     error.id = `boot-field-error-${++nextErrorId}`;
     error.className = "boot-field-error";
@@ -21,8 +21,8 @@ export function installFormValidation(form) {
         anchor = undefined;
     }
 
-    form.addEventListener("input", clear);
-    form.addEventListener("reset", clear);
+    form.addEventListener("input", clear, {signal});
+    form.addEventListener("reset", clear, {signal});
     form.addEventListener("invalid", (event) => {
         event.preventDefault();
         if (pending) return;
@@ -31,7 +31,7 @@ export function installFormValidation(form) {
         // 浏览器可能在相邻 invalid 事件之间执行微任务。等整轮校验结束再聚焦首个错误控件。
         setTimeout(() => {
             pending = false;
-            if (!form.contains(control) || !control.willValidate || control.validity.valid) return;
+            if (signal?.aborted || !form.contains(control) || !control.willValidate || control.validity.valid) return;
             clear();
             const wrapper = control.closest("boot-select, boot-spin");
             anchor = wrapper?.querySelector(".select-trigger") ?? control;
@@ -42,7 +42,7 @@ export function installFormValidation(form) {
             (wrapper ?? control).after(error);
             anchor.focus();
         });
-    }, true);
+    }, {capture: true, signal});
 }
 
 function validationMessage(control) {

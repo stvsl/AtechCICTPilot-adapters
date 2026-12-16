@@ -1,4 +1,8 @@
-export const ENGINEERING_PACKAGE_TYPE = "ATECH_FLASH_PARAMETERS_PACKAGE";
+export const defaults = {
+    mode: "can-download", project: "", timeout: 1800, "stall-timeout": 60,
+    driver: "", channel: 0, baud: 500000, fd: false,
+    entity: "", "route-timeout": 2000,
+};
 
 function text(value, label) {
     if (typeof value !== "string" || !value.trim() || /^-/.test(value.trim())

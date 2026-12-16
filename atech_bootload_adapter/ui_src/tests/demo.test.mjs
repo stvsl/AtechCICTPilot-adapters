@@ -6,8 +6,8 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {ENGINEERING_PACKAGE_TYPE, normalizeConfiguration} from "../src/configuration.mjs";
-import {createHostApi, mockRequested} from "../src/host-api.mjs";
+import {defaults, normalizeConfiguration} from "../src/configuration.mjs";
+import {createEditor, createHostApi, mockRequested} from "../src/host-api.mjs";
 import {createMockHost} from "../src/mock-host.mjs";
 import {configurationArchive, readSelection, taskArchive} from "../src/task-archive.mjs";
 import {createProtocolTransport, validateEnvelope} from "../src/protocol-transport.mjs";
@@ -55,6 +55,7 @@ test("拒绝多成员、无效编码和不能按当前传输模式执行的参�
     }
     assert.throws(() => readSelection([...selected(prefix), ...selected(prefix, "b.yml")]));
     assert.throws(() => readSelection(selected(prefix, "a.txt")));
+    assert.throws(() => readSelection(selected(prefix, "../a.yml")), /路径/);
     assert.throws(() => readSelection([{path:"a.yml", bytes: Uint8Array.of(255).buffer}]));
 });
 
@@ -85,6 +86,7 @@ test("清单入口存在，config_view 保留旧 CONFIG_PACKAGE 的 ZIP 输入�
     const manifest = JSON.parse(await readFile(new URL("../../PackageInfo.json", import.meta.url), "utf8"));
     assert.deepEqual(manifest.PluginUIConfig, {Entry: "ui/index.html", Width: 840, Height: 480,
         Permissions: ["select_files", "read_selection", "save_archive"]});
+    const ENGINEERING_PACKAGE_TYPE = "ATECH_FLASH_PARAMETERS_PACKAGE";
     const engineering = manifest.PlatformEngineeringInfo.find((item) => item.EngineeringPackageId === ENGINEERING_PACKAGE_TYPE);
     assert.equal(engineering.EnablePluginUI, true);
     const requirement = manifest.RequirementProperty.find((item) => item.id === "CONFIG_PACKAGE");
@@ -104,45 +106,62 @@ test("只允许显式本地模拟，真实宿主缺失不回退模拟", () => {
     assert.throws(() => createHostApi(undefined), /未连接/);
 });
 
-test("只显示指定工程包类型，暂存只更新当前模拟包", async () => {
-    const mock = createMockHost();
-    assert.deepEqual(await mock.listEngineeringPackages("OTHER"), []);
-    const host = createHostApi(mock);
-    const [can, doip] = await host.listEngineeringPackages();
-    const {configuration, archive} = await host.stageConfiguration(can.id, {...can.configuration, project: "新项目"});
-    assert.equal(configuration.project, "新项目");
-    assert.ok(archive instanceof Uint8Array);
-    const [saved, unchanged] = await host.listEngineeringPackages();
-    assert.equal(saved.configuration.project, "新项目");
-    assert.deepEqual(unchanged, doip);
-    assert.equal((await createHostApi(createMockHost()).listEngineeringPackages())[0].configuration.project, "DemoCAN");
-    await assert.rejects(() => host.stageConfiguration("unknown", can.configuration), /未找到/);
+const can = {mode: "can-download", project: "DemoCAN", driver: "DemoCANDriver",
+    timeout: 1800, "stall-timeout": 60, channel: 0, baud: 500000, fd: false};
+const doip = {mode: "doip-download", project: "DemoDoIP", entity: "192.0.2.10",
+    timeout: 900, "stall-timeout": 45, "route-timeout": 2000};
+
+test("单包模拟返回新 ZIP，不改写初始配置", async () => {
+    const host = createHostApi(createMockHost());
+    const draft = {...defaults, ...await host.initialize()};
+    assert.equal(draft.mode, "can-download");
+    assert.equal(draft.project, "");
+    assert.equal(draft.driver, "");
+    const {archive} = await host.stageConfiguration({...draft, project: "新项目", driver: "驱动"});
+    assert.equal(readSelection([savedEntry(archive)]).form.project, "新项目");
+    assert.deepEqual(await host.initialize(), {});
+});
+
+test("无包时使用表单默认值，非法宿主配置不能作为空表单保存", async () => {
+    const host = init => createHostApi({...createMockHost(), initialize: () => init});
+    for (const config of [undefined, null, {}]) {
+        const api = host({packageId: "demo", config});
+        assert.deepEqual(await api.initialize(), {});
+        assert.ok((await api.stageConfiguration(can)).archive instanceof Uint8Array);
+    }
+    for (const config of [[], "", {mode: "broken"}, {...doip, force: 1}]) {
+        const api = host({packageId: "demo", config});
+        await assert.rejects(api.initialize());
+        await assert.rejects(api.stageConfiguration(can), /未初始化/);
+    }
+    await assert.rejects(host({packageId: " "}).initialize(), /包标识/);
 });
 
 test("拒绝不合法的配置，不提交配置或混入另一模式字段", async () => {
     const host = createHostApi(createMockHost());
-    const [can, doip] = await host.listEngineeringPackages();
-    assert.throws(() => normalizeConfiguration({...can.configuration, fd: "false"}), /布尔值/);
-    await assert.rejects(() => host.stageConfiguration(can.id, {...can.configuration, project: "-flag"}), /刷写项目/);
-    await assert.rejects(() => host.stageConfiguration(can.id, {...can.configuration, timeout: 1}), /停滞超时/);
-    await assert.rejects(() => host.stageConfiguration(doip.id, {...doip.configuration, entity: "256.0.0.1"}), /IPv4/);
-    await assert.rejects(() => host.stageConfiguration(doip.id, {...doip.configuration, entity: "1x2x3x4"}), /IPv4/);
-    assert.deepEqual(normalizeConfiguration({...doip.configuration, driver: "CAN-only"}), doip.configuration);
-    assert.deepEqual(normalizeConfiguration({...can.configuration, entity: "DoIP-only"}), can.configuration);
+    await host.initialize();
+    assert.throws(() => normalizeConfiguration({...can, fd: "false"}), /布尔值/);
+    await assert.rejects(() => host.stageConfiguration({...can, project: "-flag"}), /刷写项目/);
+    await assert.rejects(() => host.stageConfiguration({...can, timeout: 1}), /停滞超时/);
+    await assert.rejects(() => host.stageConfiguration({...doip, entity: "256.0.0.1"}), /IPv4/);
+    await assert.rejects(() => host.stageConfiguration({...doip, entity: "1x2x3x4"}), /IPv4/);
+    assert.deepEqual(normalizeConfiguration({...doip, driver: "CAN-only"}), doip);
+    assert.deepEqual(normalizeConfiguration({...can, entity: "DoIP-only"}), can);
     assert.throws(() => taskArchive("a".repeat(65537)), /大小/);
 });
 
 test("不把宿主拒绝当作已暂存", async () => {
     const mock = createMockHost();
     const host = createHostApi({...mock, async stageConfiguration() { return {accepted: false}; }});
-    const [can] = await host.listEngineeringPackages();
-    await assert.rejects(() => host.stageConfiguration(can.id, can.configuration), /未确认/);
+    await host.initialize();
+    await assert.rejects(() => host.stageConfiguration(can), /未确认/);
 });
 
 test("CAN / DoIP ZIP 均能被独立解码且只包含原脚本所需的 bootload.yaml", async () => {
     const host = createHostApi(createMockHost());
-    for (const {id, configuration} of await host.listEngineeringPackages()) {
-        const {archive} = await host.stageConfiguration(id, {...configuration, project: "示例项目"});
+    await host.initialize();
+    for (const configuration of [can, doip]) {
+        const {archive} = await host.stageConfiguration({...configuration, project: "示例项目"});
         const python = [
             "import io, sys, zipfile",
             "with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:",
@@ -157,77 +176,123 @@ test("CAN / DoIP ZIP 均能被独立解码且只包含原脚本所需的 bootloa
     }
 });
 
-test("protocol-v1 使用 window 握手后专用 MessagePort，并在 task 回执时不提供伪下载", async () => {
-    class Port extends EventTarget {
-        constructor() { super(); this.sent = []; }
-        postMessage(message) {
-            this.sent.push(message);
-            if (message.kind === "ui.config_archive") {
-                queueMicrotask(() => {
-                    const event = new Event("message");
-                    event.data = {protocol: "atech.plugin-ui", version: 1, session: "s_test", seq: 2,
-                        kind: "host.config_archive_result", id: message.id, body: {status: "accepted_for_task"}};
-                    this.dispatchEvent(event);
-                });
-            }
-        }
-        start() {}
-        close() { this.closed = true; }
-    }
+function connect(t, init) {
     const page = new EventTarget();
-    const parent = {postMessage(message) {
-        assert.equal(message.kind, "ui.ready");
-        const port = new Port();
-        queueMicrotask(() => {
-            const event = new Event("message");
-            Object.assign(event, {data: {protocol: "atech.plugin-ui", version: 1, session: "s_test", seq: 1,
-            kind: "host.init", id: "i1", body: {mode: "task", capabilities: ["select_files", "read_selection", "save_archive"], configRevision: 4,
-                    source: {packageId: "p1", packageName: "Demo", configFileName: "input.zip"},
-                    config: {mode: "can-download", project: "Demo", timeout: 60, "stall-timeout": 5,
-                        driver: "Driver", channel: 0, baud: 500000, fd: false},
-                }}, origin: "https://host.example", source: parent, ports: [port]});
-            page.dispatchEvent(event);
-        });
+    const {port1, port2} = new MessageChannel();
+    t.after(() => { port1.close(); port2.close(); });
+    let seq = 0;
+    let received = 0;
+    const messages = [];
+    const waiting = [];
+    port1.on("message", (message) => {
+        if (waiting.length) waiting.shift()(message);
+        else messages.push(message);
+    });
+    async function next(kind, body, id) {
+        const message = messages.shift() ?? await new Promise(resolve => waiting.push(resolve));
+        validateEnvelope(message, "session");
+        assert.equal(message.seq, ++received);
+        assert.equal(message.kind, kind);
+        if (body) assert.deepEqual(message.body, body);
+        if (id) assert.equal(message.id, id);
+        return message;
+    }
+    const envelope = (kind, id, body) => ({protocol: "atech.plugin-ui", version: 1,
+        session: "session", seq: ++seq, kind, id, body});
+    const send = (...args) => port1.postMessage(envelope(...args));
+    const origin = "https://host.example";
+    page.parent = {postMessage() {
+        const data = envelope("host.init", "i", {packageId: "pkg", capabilities: ["save_archive", "read_selection"], ...init});
+        queueMicrotask(() => page.dispatchEvent(Object.assign(new Event("message"),
+            {data, origin, source: page.parent, ports: [port2]})));
     }};
-    const host = createProtocolTransport({windowRef: Object.assign(page, {parent}), parentOrigin: "https://host.example"});
-    const api = createHostApi(host);
-    const [entry] = await api.listEngineeringPackages();
-    const result = await api.stageConfiguration(entry.id, entry.configuration);
-    assert.ok(result.archive instanceof Uint8Array);
-    assert.equal(result.archive.byteLength, result.archive.buffer.byteLength);
-    assert.equal(host.close instanceof Function, true);
+    const transport = createProtocolTransport({windowRef: page, parentOrigin: origin});
+    return {transport, next, send};
+}
+
+test("非法 selection 不降级到 config 或默认值，仍能取消并完成关闭握手", {timeout: 5000}, async t => {
+    const {transport, next, send} = connect(t, {mode: "task", config: can, selection: []});
+    let destroyed = false;
+    const editor = createEditor(transport, {onLoad: assert.fail, destroy() { destroyed = true; }});
+    await assert.rejects(editor.onInit(), /必须只包含/);
+    await editor.onApply("confirm");
+    editor.cancel();
+    await next("ui.close", {reason: "cancel"});
+    send("host.before_close", "check", {reason: "cancel"});
+    await next("ui.before_close_result", {dirty: false, saving: false}, "check");
+    send("host.closed", "closed", {});
+    await next("ui.closed", {}, "closed");
+    assert.equal(destroyed, true);
 });
 
-test("project/task use real MessageChannel for one typed archive message", async () => {
-    for (const mode of ["project", "task"]) {
-        const page = new EventTarget();
-        const parent = {postMessage(message) {
-            const channel = new MessageChannel();
-            channel.port1.on("message", (request) => {
-                assert.equal(request.kind, "ui.config_archive");
-                assert.ok(request.body.archive instanceof ArrayBuffer);
-                assert.equal(request.body.archive.byteLength, request.body.size);
-                channel.port1.postMessage({protocol: "atech.plugin-ui", version: 1, session: "real", seq: 2,
-                    kind: "host.config_archive_result", id: request.id, body: {status: mode === "project" ? "accepted_for_project_form" : "accepted_for_task"}});
-                channel.port1.close();
-            });
-            queueMicrotask(() => {
-                const event = new Event("message");
-                Object.assign(event, {data: {protocol: "atech.plugin-ui", version: 1, session: "real", seq: 1, kind: "host.init", id: "init",
-                    body: {mode, capabilities: ["save_archive"], configRevision: 1, source: {packageId: "pkg"},
-                        config: {mode: "can-download", project: "Demo", timeout: 60, "stall-timeout": 5, driver: "Driver", channel: 0, baud: 500000, fd: false}}},
-                    origin: "https://host.example", source: parent, ports: [channel.port2]});
-                page.dispatchEvent(event);
-            });
-        }};
-        const transport = createProtocolTransport({windowRef: Object.assign(page, {parent}), parentOrigin: "https://host.example"});
-        const api = createHostApi(transport);
-        const [entry] = await api.listEngineeringPackages();
-        const result = await api.stageConfiguration(entry.id, entry.configuration);
-        assert.ok(result.archive instanceof Uint8Array);
-        transport.close();
-    }
-});
+for (const mode of ["task", "project"]) {
+    test(`${mode}：连续应用、失败重试、确定回执及关闭握手`, {timeout: 5000}, async (t) => {
+        const init = mode === "task"
+            ? {mode, config: doip, selection: selected("mode: can-download\nproject: Demo\ndriver: Driver\nforce: true\n")}
+            : {mode, config: {force: true, ...can, project: "Demo"}};
+        const {transport, next, send} = connect(t, init);
+        let draft, destroyed = false, busy = false, applied = 0;
+        const editor = createEditor(transport, {
+            read: () => { assert.equal(busy, false); return draft; },
+            onLoad: config => { draft = {...config, packageId: "forged"}; },
+            busy: value => { busy = value; },
+            applied: () => applied++,
+            destroy: () => { destroyed = true; },
+        });
+        const state = (dirty, saving = false) => next("ui.state", {dirty, saving});
+        await editor.onInit();
+        await state(false);
+        assert.equal(draft.project, "Demo");
+        assert.equal(draft.mode, "can-download");
+        draft.project = "";
+        editor.onChange();
+        await state(true);
+        await assert.rejects(editor.onApply("confirm"), /刷写项目/);
+        editor.cancel();
+        await next("ui.close", {reason: "cancel"});
+        send("host.before_close", "check", {reason: "cancel"});
+        await next("ui.before_close_result", {dirty: true, saving: false}, "check");
+        draft.project = "Demo";
+        editor.onChange();
+        await state(false);
+        const status = mode === "task" ? "accepted_for_task" : "accepted_for_project_form";
+        for (const [action, failure] of [["apply"], ["apply"], ["confirm", "error"], ["confirm", "mode"], ["confirm"]]) {
+            draft.project += "x";
+            editor.onChange();
+            await state(true);
+            const save = editor.onApply(action);
+            await state(true, true);
+            editor.cancel();
+            await editor.onApply("apply");
+            const {id, body} = await next("ui.config_archive");
+            assert.equal(body.action, action);
+            assert.equal(body.mode, mode);
+            assert.equal(body.packageId, "pkg");
+            assert.ok(body.archive instanceof ArrayBuffer);
+            assert.equal(body.archive.byteLength, body.size);
+            const saved = readSelection([savedEntry(new Uint8Array(body.archive))]);
+            assert.equal(saved.form.project, draft.project);
+            assert.equal(saved.member, mode === "task" ? "参数/客户.YmL" : "bootload.yaml");
+            assert.equal(saved.fields.force, true);
+            send("host.config_archive_result", "stale", {mode, status});
+            send("host.before_close", "window", {reason: "window"});
+            await next("ui.before_close_result", {dirty: true, saving: true}, "window");
+            if (failure === "error") send("host.error", id, {message: "宿主拒绝"});
+            else send("host.config_archive_result", id, {mode: failure ? "other" : mode, status});
+            if (failure) await assert.rejects(save, /宿主拒绝|未确认/);
+            else await save;
+            await state(Boolean(failure));
+        }
+        assert.equal(applied, 3);
+        await next("ui.close", {reason: "confirm"});
+        send("host.before_close", "final", {reason: "confirm"});
+        await next("ui.before_close_result", {dirty: false, saving: false}, "final");
+        assert.equal(destroyed, false);
+        send("host.closed", "closed", {});
+        await next("ui.closed", {}, "closed");
+        assert.equal(destroyed, true);
+    });
+}
 
 test("protocol envelope rejects stale session and non-positive sequence", () => {
     assert.throws(() => validateEnvelope({protocol: "atech.plugin-ui", version: 1, session: "s", seq: 0, kind: "x", id: "i", body: {}}), /无效/);

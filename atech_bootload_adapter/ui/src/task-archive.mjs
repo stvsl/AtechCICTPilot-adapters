@@ -18,14 +18,19 @@ function crc32(data) {
     return (crc ^ 0xffffffff) >>> 0;
 }
 
-// 只生成一个 UTF-8 YAML 成员；编辑时保留用户原包内的成员名。
-export function taskArchive(yaml, member = "bootload.yaml") {
+function memberName(member) {
     if (typeof member !== "string" || /[\\:\x00-\x1f]/.test(member)
             || member.split("/").some((part) => !part || part === "." || part === "..")) {
         throw new Error("配置 ZIP 成员路径无效。");
     }
     const filename = encoder.encode(member);
     if (filename.length > 65535) throw new Error("配置 ZIP 成员路径过长。");
+    return filename;
+}
+
+// 只生成一个 UTF-8 YAML 成员；编辑时保留用户原包内的成员名。
+export function taskArchive(yaml, member = "bootload.yaml") {
+    const filename = memberName(member);
     const data = encoder.encode(yaml);
     if (!data.length || data.length > 64 * 1024) throw new Error("任务 YAML 大小超出允许范围。");
     const central = 30 + filename.length + data.length;
@@ -64,14 +69,28 @@ export function taskArchive(yaml, member = "bootload.yaml") {
     return bytes;
 }
 
+export function initialSelection({selection, config}) {
+    if (selection != null) return readSelection(selection);
+    if (config == null) return;
+    if (typeof config !== "object" || Array.isArray(config)) throw new Error("宿主配置无效。");
+    if (!Object.keys(config).length) return;
+    // 工程表单传入的是对象，不要求它像 YAML 一样按字段顺序排列。
+    return selectionFromFields({mode: config.mode, ...config});
+}
+
+function selectionFromFields(fields, member) {
+    return {member, fields, form: normalizeConfiguration(configurationValues(fields))};
+}
+
 export function readSelection(entries) {
-    if (!Array.isArray(entries) || entries.length !== 1 || !/\.ya?ml$/i.test(entries[0].path)) {
+    if (!Array.isArray(entries) || entries.length !== 1 || !/\.ya?ml$/i.test(entries[0]?.path)) {
         throw new Error("配置 ZIP 内必须只包含一份 .yaml 或 .yml 文件");
     }
     const {path, bytes} = entries[0];
+    memberName(path);
     if (!(bytes instanceof ArrayBuffer) || bytes.byteLength > 64 * 1024) throw new Error("无效的 YAML 配置大小");
     const fields = readFields(new TextDecoder("utf-8", {fatal: true}).decode(bytes));
-    return {member: path, fields, form: normalizeConfiguration(configurationValues(fields))};
+    return selectionFromFields(fields, path);
 }
 
 export function configurationArchive(configuration, selection) {

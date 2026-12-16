@@ -1,5 +1,3 @@
-import {configurationArchive, readSelection} from "./task-archive.mjs";
-
 const PROTOCOL = "atech.plugin-ui";
 const VERSION = 1;
 const MESSAGE_LIMIT = 1024 * 1024;
@@ -34,20 +32,6 @@ async function sha256(bytes) {
     return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("");
 }
 
-function archiveBuffer(value) {
-    if (value instanceof Uint8Array) return value;
-    if (value instanceof ArrayBuffer) return new Uint8Array(value);
-    throw new Error("宿主归档回执缺少可传输二进制。");
-}
-
-async function archiveReceipt(value) {
-    if (!value || (value.status !== "saved" && value.status !== "committed")) throw new Error("宿主未确认配置归档。");
-    const bytes = archiveBuffer(value.bytes);
-    if (bytes.byteLength === 0 || bytes.byteLength > 64 * 1024 || value.byteLength !== bytes.byteLength || typeof value.sha256 !== "string") throw new Error("宿主归档回执元数据无效。");
-    if (await sha256(bytes) !== value.sha256.toLowerCase()) throw new Error("宿主归档摘要校验失败。");
-    return bytes;
-}
-
 export function createProtocolTransport({windowRef = globalThis.window, parentOrigin, timeoutMs = 10000} = {}) {
     if (!windowRef || typeof windowRef.addEventListener !== "function" || !windowRef.parent) {
         throw new Error("当前页面没有可用的宿主窗口。");
@@ -63,8 +47,11 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
     let receiveSeq = 0;
     let sendSeq = 0;
     let requestId = 0;
+    let lifecycle;
     let init;
-    let selection;
+    function send(kind, body, id = `r${++requestId}`) {
+        port.postMessage(envelope(kind, session, ++sendSeq, id, body));
+    }
     const pending = new Map();
     let readyResolve;
     let readyReject;
@@ -81,8 +68,25 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
             const message = validateEnvelope(event.data, session);
             if (message.seq <= receiveSeq) throw new Error("宿主消息序号重复或倒退。");
             receiveSeq = message.seq;
+            if (message.kind === "host.before_close") {
+                if (!["window", "cancel", "confirm"].includes(message.body.reason)) throw new Error("关闭原因无效。");
+                send("ui.before_close_result", lifecycle.onBeforeClose(), message.id);
+                return;
+            }
+            if (message.kind === "host.closed") {
+                port.removeEventListener("message", onPortMessage);
+                fail(new Error("配置页已关闭。"));
+                try {
+                    lifecycle.onDestroy();
+                    send("ui.closed", {}, message.id);
+                } finally {
+                    port.close();
+                    port = undefined;
+                }
+                return;
+            }
             const item = pending.get(message.id);
-            if (!item) throw new Error("宿主消息关联 ID 未知。");
+            if (!item) return; // 迟到或无关的回执不能结束本次保存。
             pending.delete(message.id);
             if (message.kind === "host.error") {
                 item.reject(new Error(message.body.message || `宿主操作失败：${message.body.code || "UNKNOWN"}`));
@@ -101,13 +105,6 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
             if (!Array.isArray(message.body.capabilities) || !["project", "task"].includes(message.body.mode)) {
                 throw new Error("宿主能力上下文无效。");
             }
-            if (!message.body.capabilities.includes("save_archive")) {
-                throw new Error("宿主未签发配置归档能力。");
-            }
-            if (message.body.selection != null) {
-                if (!message.body.capabilities.includes("read_selection")) throw new Error("宿主未授权读取所选配置。");
-                selection = readSelection(message.body.selection);
-            }
             session = message.session;
             receiveSeq = message.seq;
             init = message.body;
@@ -121,7 +118,7 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
     };
     windowRef.addEventListener("message", onWindowMessage);
     const hello = envelope("ui.ready", "pending", 1, "ready-1", {schemaVersion: 1, readSelection: true});
-    try { parent.postMessage(hello, "*", []); } catch (error) { fail(error); }
+    try { parent.postMessage(hello, trustedOrigin, []); } catch (error) { fail(error); }
     readyTimer = setTimeout(() => fail(new Error("连接宿主超时；请在宿主页面中打开此插件。")), timeoutMs);
     const request = async (kind, body, transfer = [], responseKinds = []) => {
         await ready;
@@ -135,41 +132,30 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
     };
     return {
         version: VERSION,
-        async listEngineeringPackages(type) {
+        async initialize() {
             await ready;
-            if (type !== "ATECH_FLASH_PARAMETERS_PACKAGE") return [];
-            const records = Array.isArray(init.engineeringPackages) ? init.engineeringPackages : [{
-                id: init.source?.packageId,
-                name: init.source?.packageName || init.source?.packageId,
-                filename: init.source?.configFileName || "configuration.zip",
-                configuration: selection?.form ?? init.config,
-            }];
-            return records.filter((item) => item && typeof item.id === "string").map((item) => ({
-                id: item.id, name: item.name || item.id, filename: item.filename || "configuration.zip",
-                configuration: item.configuration ?? init.config ?? {},
-            }));
+            // 先建立关闭通道，授权不足或配置损坏时仍可取消。
+            if (!init.capabilities.includes("save_archive")) throw new Error("宿主未签发配置归档能力。");
+            if (init.selection != null && !init.capabilities.includes("read_selection")) {
+                throw new Error("宿主未授权读取所选配置。");
+            }
+            return init;
         },
-        async stageConfiguration({packageId, configuration}) {
-            await ready;
-            const selectedPackageId = String(packageId || "");
-            const bytes = archiveBuffer(configurationArchive(configuration, selection));
+        async stageConfiguration({packageId, archive: bytes, action}) {
             const digest = await sha256(bytes);
-            const configArchive = {format: "atech-bootload-config/v1", byteLength: bytes.byteLength, sha256: digest, bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)};
-            const body = await request("ui.config_archive", {mode: init.mode, packageId: selectedPackageId, archive: configArchive.bytes, sha256: digest, size: bytes.byteLength}, [configArchive.bytes], ["host.config_archive_result"]);
-            if (!body || !["accepted_for_project_form", "accepted_for_task", "accepted"].includes(body.status)) {
+            const archive = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+            const body = await request("ui.config_archive", {
+                action, mode: init.mode, packageId, archive, sha256: digest, size: bytes.byteLength,
+            }, [archive], ["host.config_archive_result"]);
+            const expected = init.mode === "task" ? "accepted_for_task" : "accepted_for_project_form";
+            if ((Object.hasOwn(body, "mode") && body.mode !== init.mode) || body.status !== expected) {
                 throw new Error("宿主未确认配置归档交接。");
             }
-            return {configuration, archive: bytes, accepted: true};
+            return {accepted: true};
         },
-        close() {
-            if (port && session) {
-                const message = envelope("ui.close", session, ++sendSeq, `close-${++requestId}`, {});
-                port.postMessage(message);
-            }
-            port?.close?.();
-            port = undefined;
-            session = undefined;
-        },
+        bindLifecycle(handlers) { lifecycle = handlers; },
+        state(body) { send("ui.state", body); },
+        close(reason) { if (port) send("ui.close", {reason}); },
     };
 }
 

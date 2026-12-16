@@ -55,7 +55,13 @@ input:not([type="checkbox"]), select, button {
 }
 input:not([type="checkbox"]):hover:enabled, select:hover:enabled { border-color: var(--hover-border); }
 :is(input, select, button, a):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-:is(input, select):focus { border-color: var(--accent); }
+input:not([type="checkbox"]) { cursor: text; caret-color: var(--foreground); }
+input::placeholder { color: var(--muted); opacity: .72; }
+input:not([type="checkbox"]):enabled:focus, select:enabled:focus {
+    border-color: var(--accent);
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 0;
+}
 select { cursor: pointer; }
 input[type="checkbox"] {
     appearance: none;

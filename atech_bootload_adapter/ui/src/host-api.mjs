@@ -1,5 +1,5 @@
-import {ENGINEERING_PACKAGE_TYPE, normalizeConfiguration} from "./configuration.mjs";
-import {configurationYaml} from "./task-archive.mjs";
+import {normalizeConfiguration} from "./configuration.mjs";
+import {configurationArchive, initialSelection} from "./task-archive.mjs";
 
 export function mockRequested(location) {
     return ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
@@ -7,38 +7,97 @@ export function mockRequested(location) {
         && new URLSearchParams(location.search).get("mock") === "1";
 }
 
-// 此对象仅是示例页面的适配边界，不等于应用壳的正式插件桥接协议。
 export function createHostApi(transport) {
-    if (transport?.version !== 1 || typeof transport.listEngineeringPackages !== "function"
+    if (transport?.version !== 1 || typeof transport.initialize !== "function"
             || typeof transport.stageConfiguration !== "function") {
         throw new Error("未连接兼容的插件 UI 宿主；本地开发请使用 ?mock=1。");
     }
+    let source;
     return {
-        async listEngineeringPackages() {
-            const items = await transport.listEngineeringPackages(ENGINEERING_PACKAGE_TYPE);
-            if (!Array.isArray(items)) throw new Error("宿主返回的工程包列表无效。");
-            const seen = new Set();
-            return items.map(({id, name, filename, configuration}) => {
-                if ([id, name, filename].some((value) => typeof value !== "string" || !value.trim())
-                        || seen.has(id) || !/[.]zip$/i.test(filename)) {
-                    throw new Error("宿主返回了无效或重复的工程包。");
-                }
-                seen.add(id);
-                // 宿主尚未保存过参数时不要强行规范化：空配置应回落到插件默认值。
-                const hasConfiguration = configuration && Object.keys(configuration).length > 0;
-                return {id, name, filename,
-                    configuration: hasConfiguration ? normalizeConfiguration(configuration) : {}};
-            });
+        async initialize() {
+            const init = await transport.initialize();
+            if (typeof init?.packageId !== "string" || !init.packageId.trim()) throw new Error("宿主未提供有效的包标识。");
+            const selection = initialSelection(init);
+            source = {packageId: init.packageId, selection};
+            return selection?.form ?? {};
         },
-        async stageConfiguration(packageId, configuration) {
-            if (typeof packageId !== "string" || !packageId.trim()) throw new Error("请选择工程包。");
-            const normalized = normalizeConfiguration(configuration);
-            const receipt = await transport.stageConfiguration({
-                engineeringPackageType: ENGINEERING_PACKAGE_TYPE, packageId, configuration: normalized,
-                entries: [{path: "bootload.yaml", text: configurationYaml(normalized)}],
-            });
+        async stageConfiguration(configuration, action = "apply") {
+            if (!source) throw new Error("配置尚未初始化。");
+            if (!["apply", "confirm"].includes(action)) throw new Error("无效的保存操作。");
+            const archive = configurationArchive(configuration, source.selection);
+            const receipt = await transport.stageConfiguration({action, packageId: source.packageId, archive});
             if (receipt?.accepted !== true) throw new Error("宿主未确认暂存，参数尚未应用。");
-            return {configuration: normalized, archive: receipt.archive};
+            return {archive};
         },
     };
+}
+
+// 快照只记录表单输入；校验、归档和等待回执期间不再读取禁用的表单。
+export function createEditor(transport, view) {
+    const host = createHostApi(transport);
+    let baseline;
+    let current;
+    let saving = false;
+    let destroyed = false;
+    const state = () => ({dirty: current !== baseline, saving});
+    function onChange() {
+        if (saving || destroyed || baseline === undefined) return;
+        const snapshot = JSON.stringify(view.read());
+        if (snapshot === current) return;
+        current = snapshot;
+        transport.state(state());
+    }
+    function onBeforeClose() {
+        if (!saving && !destroyed && baseline !== undefined) current = JSON.stringify(view.read());
+        return state();
+    }
+    function onDestroy() {
+        destroyed = true;
+        view.destroy();
+    }
+    function onReady() {
+        baseline = current = JSON.stringify(view.read());
+        view.busy(false);
+        transport.state(state());
+    }
+    async function onInit() {
+        transport.bindLifecycle({onBeforeClose, onDestroy});
+        const configuration = await host.initialize();
+        if (destroyed) return;
+        view.onLoad(configuration);
+        onReady();
+    }
+    function onValidate(draft) {
+        return normalizeConfiguration(draft);
+    }
+    function onApplied(result, submitted) {
+        baseline = submitted;
+        view.applied(result);
+    }
+    async function onApply(action) {
+        if (saving || destroyed || baseline === undefined) return;
+        const draft = view.read();
+        const submitted = current = JSON.stringify(draft);
+        const configuration = onValidate(draft);
+        saving = true;
+        view.busy(true);
+        try {
+            transport.state(state());
+            const result = await host.stageConfiguration(configuration, action);
+            if (destroyed) return;
+            onApplied(result, submitted);
+        } finally {
+            saving = false;
+            if (!destroyed) {
+                view.busy(false);
+                current = JSON.stringify(view.read());
+                transport.state(state());
+            }
+        }
+        if (action === "confirm" && current === baseline) transport.close("confirm");
+    }
+    function cancel() {
+        if (!saving && !destroyed) transport.close("cancel");
+    }
+    return {onInit, onChange, onApply, cancel};
 }
