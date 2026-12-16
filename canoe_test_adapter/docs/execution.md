@@ -98,6 +98,14 @@ CANoe 在测试运行期间只写暂存报告，测试或 Measurement 结束后�
 识别（`report`、`reports` 或以它们结尾的编号目录），CANoe 的 `rpt<十六进制>.vtestreport`
 暂存文件与配置/数据库目录里的 XML 不会被当成最终报告。
 
+VTEST 选择 HTML 时生成原生 vtestreport；只选 XML 时仍直接生成 XML。通信测试由工程决定原生格式。
+宿主包内资源没有直接的本机路径。插件先把提取脚本以带 BOM 的 UTF-8 写入本次临时目录，
+再交给 PowerShell 执行。XML 中的 skipped 不参与已执行用例的顺序匹配。成功时日志记录补充数量。
+有原生报告时，插件用 Windows PowerShell 5.1（仅子进程 RemoteSigned）加载所选查看器随附的
+`API Packages` 中的 Vector DataApi（net48），在临时副本上按报告 GUID、用例顺序、标题和开始时间匹配。
+只为没有步骤的用例补充真实 TestStep（含嵌套步骤），不将准备阶段或判定原因伪装成用例步骤。
+无原生报告时直接转换 XML；接口缺失、策略限制或匹配失败时告警并使用原 XML。单独发布的 XML 不补写。
+
 HTML 由目标 CANoe 安装中的 `Exec64/sabcmd.exe` 使用 `Report/onepage.xslt` 转换 XML。
 样式表与输入输出参数均使用文件 URI，转换前先还原 Windows 的 `\\?\` 和 `\\?\UNC\`
 扩展路径前缀，并保留原样空格、中文和百分号，以兼容转换器的路径读取方式。

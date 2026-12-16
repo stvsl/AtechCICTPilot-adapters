@@ -95,7 +95,9 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 
 ### 5.2 CLI 可执行文件
 
-`Permissions.CLI.Executables` 声明四个工具。脚本通过稳定的 `Id` 解析可执行文件，
+`Permissions.CLI.Executables` 声明四个 Vector 工具和 Windows PowerShell。
+`CANOE_REPORT_STEPS` 固定使用 `C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`
+执行插件内的 HTML 步骤提取脚本，不需要额外设备属性。其余工具通过稳定的 `Id` 解析，
 宿主按 `WindowsInstalledProduct` 发现安装目录并拼接相对路径。
 
 | `Id` | `DisplayNameTemplate` | `RelativePath` | 目录回退属性 | 用途 |

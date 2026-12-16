@@ -7,8 +7,8 @@ import {join} from "node:path";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {defaults, normalizeConfiguration} from "../src/configuration.mjs";
-import {createEditor, createHostApi, mockRequested} from "../src/host-api.mjs";
-import {createMockHost} from "../src/mock-host.mjs";
+import {createEditor, createHostApi} from "../src/host-api.mjs";
+
 import {configurationArchive, readSelection, taskArchive} from "../src/task-archive.mjs";
 import {createProtocolTransport, validateEnvelope} from "../src/protocol-transport.mjs";
 
@@ -98,13 +98,31 @@ test("清单入口存在，config_view 保留旧 CONFIG_PACKAGE 的 ZIP 输入�
     assert.ok(entry.includes("./src/page.mjs"));
 });
 
-test("只允许显式本地模拟，真实宿主缺失不回退模拟", () => {
-    assert.equal(mockRequested(new URL("http://127.0.0.1/?mock=1")), true);
-    assert.equal(mockRequested(new URL("http://localhost/")), false);
-    assert.equal(mockRequested(new URL("https://example.test/?mock=1")), false);
-    assert.equal(mockRequested(new URL("file:///local/index.html?mock=1")), false);
+test("业务页面不自行初始化主题或维护色板，公共样式随通信模块加载", async () => {
+    const source = path => readFile(new URL(`../${path}`, import.meta.url), "utf8");
+    const transport = await source("src/protocol-transport.mjs");
+    assert.ok(transport.includes('import "../lib/auto-ui.js"'));
+    assert.doesNotMatch(transport, /dataset[.]theme|setProperty|PALETTE_KEYS/);
+    assert.doesNotMatch(await source("src/page.mjs"), /matchMedia|dataset[.]theme|atechApplyTheme/);
+    for (const path of ["lib/components.css", "lib/panel.css", "lib/select.css", "src/page.css"]) {
+        assert.doesNotMatch(await source(path), /theme[.]css|data-theme|prefers-color-scheme|#[0-9a-f]{3,8}\b/i);
+    }
+});
+
+test("交付页面不提供保存、关闭、下载或模拟入口", async () => {
+    const html = await readFile(new URL("../../ui/index.html", import.meta.url), "utf8");
+    const page = await readFile(new URL("../../ui/src/page.mjs", import.meta.url), "utf8");
+    assert.doesNotMatch(html, /<footer|<button| download[ =]/);
+    assert.doesNotMatch(page, /mock-host|atechBootloadUIHost|onApply|stageConfiguration/);
+    assert.match(page, /"submit", event => event.preventDefault\(\)/);
     assert.throws(() => createHostApi(undefined), /未连接/);
 });
+
+function createMockHost() {
+    return {version: 1, initialize: () => ({packageId: "demo"}),
+        stageConfiguration: () => ({accepted: true})};
+}
+const apply = {id: "test", action: "apply"};
 
 const can = {mode: "can-download", project: "DemoCAN", driver: "DemoCANDriver",
     timeout: 1800, "stall-timeout": 60, channel: 0, baud: 500000, fd: false};
@@ -117,7 +135,7 @@ test("单包模拟返回新 ZIP，不改写初始配置", async () => {
     assert.equal(draft.mode, "can-download");
     assert.equal(draft.project, "");
     assert.equal(draft.driver, "");
-    const {archive} = await host.stageConfiguration({...draft, project: "新项目", driver: "驱动"});
+    const {archive} = await host.stageConfiguration({...draft, project: "新项目", driver: "驱动"}, apply);
     assert.equal(readSelection([savedEntry(archive)]).form.project, "新项目");
     assert.deepEqual(await host.initialize(), {});
 });
@@ -127,12 +145,12 @@ test("无包时使用表单默认值，非法宿主配置不能作为空表单�
     for (const config of [undefined, null, {}]) {
         const api = host({packageId: "demo", config});
         assert.deepEqual(await api.initialize(), {});
-        assert.ok((await api.stageConfiguration(can)).archive instanceof Uint8Array);
+        assert.ok((await api.stageConfiguration(can, apply)).archive instanceof Uint8Array);
     }
     for (const config of [[], "", {mode: "broken"}, {...doip, force: 1}]) {
         const api = host({packageId: "demo", config});
         await assert.rejects(api.initialize());
-        await assert.rejects(api.stageConfiguration(can), /未初始化/);
+        await assert.rejects(api.stageConfiguration(can, apply), /未初始化/);
     }
     await assert.rejects(host({packageId: " "}).initialize(), /包标识/);
 });
@@ -141,10 +159,10 @@ test("拒绝不合法的配置，不提交配置或混入另一模式字段", as
     const host = createHostApi(createMockHost());
     await host.initialize();
     assert.throws(() => normalizeConfiguration({...can, fd: "false"}), /布尔值/);
-    await assert.rejects(() => host.stageConfiguration({...can, project: "-flag"}), /刷写项目/);
-    await assert.rejects(() => host.stageConfiguration({...can, timeout: 1}), /停滞超时/);
-    await assert.rejects(() => host.stageConfiguration({...doip, entity: "256.0.0.1"}), /IPv4/);
-    await assert.rejects(() => host.stageConfiguration({...doip, entity: "1x2x3x4"}), /IPv4/);
+    await assert.rejects(() => host.stageConfiguration({...can, project: "-flag"}, apply), /刷写项目/);
+    await assert.rejects(() => host.stageConfiguration({...can, timeout: 1}, apply), /停滞超时/);
+    await assert.rejects(() => host.stageConfiguration({...doip, entity: "256.0.0.1"}, apply), /IPv4/);
+    await assert.rejects(() => host.stageConfiguration({...doip, entity: "1x2x3x4"}, apply), /IPv4/);
     assert.deepEqual(normalizeConfiguration({...doip, driver: "CAN-only"}), doip);
     assert.deepEqual(normalizeConfiguration({...can, entity: "DoIP-only"}), can);
     assert.throws(() => taskArchive("a".repeat(65537)), /大小/);
@@ -154,14 +172,14 @@ test("不把宿主拒绝当作已暂存", async () => {
     const mock = createMockHost();
     const host = createHostApi({...mock, async stageConfiguration() { return {accepted: false}; }});
     await host.initialize();
-    await assert.rejects(() => host.stageConfiguration(can), /未确认/);
+    await assert.rejects(() => host.stageConfiguration(can, apply), /未确认/);
 });
 
 test("CAN / DoIP ZIP 均能被独立解码且只包含原脚本所需的 bootload.yaml", async () => {
     const host = createHostApi(createMockHost());
     await host.initialize();
     for (const configuration of [can, doip]) {
-        const {archive} = await host.stageConfiguration({...configuration, project: "示例项目"});
+        const {archive} = await host.stageConfiguration({...configuration, project: "示例项目"}, apply);
         const python = [
             "import io, sys, zipfile",
             "with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:",
@@ -178,6 +196,12 @@ test("CAN / DoIP ZIP 均能被独立解码且只包含原脚本所需的 bootloa
 
 function connect(t, init) {
     const page = new EventTarget();
+    const colors = new Map();
+    const root = {dataset: {}, style: {
+        setProperty: (key, value) => colors.set(key, value),
+        removeProperty: key => colors.delete(key),
+    }};
+    page.document = {documentElement: root};
     const {port1, port2} = new MessageChannel();
     t.after(() => { port1.close(); port2.close(); });
     let seq = 0;
@@ -201,23 +225,46 @@ function connect(t, init) {
         session: "session", seq: ++seq, kind, id, body});
     const send = (...args) => port1.postMessage(envelope(...args));
     const origin = "https://host.example";
-    page.parent = {postMessage() {
+    page.parent = {postMessage(hello) {
+        assert.equal(validateEnvelope(hello).kind, "ui.ready");
+        assert.equal(hello.body.schemaVersion, 2);
         const data = envelope("host.init", "i", {packageId: "pkg", capabilities: ["save_archive", "read_selection"], ...init});
         queueMicrotask(() => page.dispatchEvent(Object.assign(new Event("message"),
             {data, origin, source: page.parent, ports: [port2]})));
     }};
     const transport = createProtocolTransport({windowRef: page, parentOrigin: origin});
-    return {transport, next, send};
+    return {transport, next, send, root, colors};
 }
+
+test("宿主初始化和切换只应用合法主题及白名单颜色，不改变编辑状态", {timeout: 5000}, async t => {
+    const {transport, next, send, root, colors} = connect(t, {mode: "project", config: can, theme: "dark",
+        palette: {canvas: "#121212", accentHover: "#AaBBcc", bad: "#998877", input: "url(x)", border: ["#123456"]}});
+    let draft;
+    const editor = createEditor(transport, {onLoad(config) { draft = {...config}; }, read: () => draft});
+    await editor.onInit();
+    await next("ui.state", {dirty: false, saving: false});
+    draft.project = "Edited";
+    editor.onChange();
+    await next("ui.state", {dirty: true, saving: false});
+    assert.equal(root.dataset.theme, "dark");
+    assert.equal(root.style.colorScheme, "dark");
+    assert.deepEqual([...colors], [["--atech-canvas", "#121212"], ["--atech-accent-hover", "#AaBBcc"]]);
+    send("host.theme", "light", {theme: "light", palette: {canvas: "#fff", disabledText: "#555555"}});
+    send("host.theme", "invalid", {theme: "unknown", palette: {input: "#000000"}});
+    send("host.before_close", "check", {reason: "cancel"});
+    await next("ui.before_close_result", {dirty: true, saving: false}, "check");
+    assert.equal(draft.project, "Edited");
+    assert.equal(root.dataset.theme, "light");
+    assert.equal(root.style.colorScheme, "light");
+    assert.deepEqual([...colors], [["--atech-disabled-text", "#555555"]]);
+});
 
 test("非法 selection 不降级到 config 或默认值，仍能取消并完成关闭握手", {timeout: 5000}, async t => {
     const {transport, next, send} = connect(t, {mode: "task", config: can, selection: []});
     let destroyed = false;
     const editor = createEditor(transport, {onLoad: assert.fail, destroy() { destroyed = true; }});
-    await assert.rejects(editor.onInit(), /必须只包含/);
-    await editor.onApply("confirm");
-    editor.cancel();
-    await next("ui.close", {reason: "cancel"});
+    await editor.onInit();
+    assert.match((await next("ui.init_error")).body.message, /必须只包含/);
     send("host.before_close", "check", {reason: "cancel"});
     await next("ui.before_close_result", {dirty: false, saving: false}, "check");
     send("host.closed", "closed", {});
@@ -231,12 +278,12 @@ for (const mode of ["task", "project"]) {
             ? {mode, config: doip, selection: selected("mode: can-download\nproject: Demo\ndriver: Driver\nforce: true\n")}
             : {mode, config: {force: true, ...can, project: "Demo"}};
         const {transport, next, send} = connect(t, init);
-        let draft, destroyed = false, busy = false, applied = 0;
+        let draft, destroyed = false, busy = false;
         const editor = createEditor(transport, {
             read: () => { assert.equal(busy, false); return draft; },
             onLoad: config => { draft = {...config, packageId: "forged"}; },
             busy: value => { busy = value; },
-            applied: () => applied++,
+            validate() {},
             destroy: () => { destroyed = true; },
         });
         const state = (dirty, saving = false) => next("ui.state", {dirty, saving});
@@ -247,24 +294,34 @@ for (const mode of ["task", "project"]) {
         draft.project = "";
         editor.onChange();
         await state(true);
-        await assert.rejects(editor.onApply("confirm"), /刷写项目/);
-        editor.cancel();
-        await next("ui.close", {reason: "cancel"});
+        send("host.action", "invalid", {action: "confirm"});
+        await state(true);
+        const rejected = async (id, pattern) => {
+            const {body} = await next("ui.action_result", null, id);
+            assert.equal(body.ok, false);
+            assert.match(body.message, pattern);
+        };
+        await rejected("invalid", /刷写项目/);
+        draft.project = "x".repeat(65537);
+        send("host.action", "oversized", {action: "apply"});
+        await state(true, true);
+        await state(true);
+        await rejected("oversized", /大小/);
         send("host.before_close", "check", {reason: "cancel"});
         await next("ui.before_close_result", {dirty: true, saving: false}, "check");
         draft.project = "Demo";
         editor.onChange();
         await state(false);
         const status = mode === "task" ? "accepted_for_task" : "accepted_for_project_form";
+        let counter = 0;
         for (const [action, failure] of [["apply"], ["apply"], ["confirm", "error"], ["confirm", "mode"], ["confirm"]]) {
             draft.project += "x";
             editor.onChange();
             await state(true);
-            const save = editor.onApply(action);
+            const id = `save-${++counter}`;
+            send("host.action", id, {action});
             await state(true, true);
-            editor.cancel();
-            await editor.onApply("apply");
-            const {id, body} = await next("ui.config_archive");
+            const {body} = await next("ui.config_archive", null, id);
             assert.equal(body.action, action);
             assert.equal(body.mode, mode);
             assert.equal(body.packageId, "pkg");
@@ -279,12 +336,10 @@ for (const mode of ["task", "project"]) {
             await next("ui.before_close_result", {dirty: true, saving: true}, "window");
             if (failure === "error") send("host.error", id, {message: "宿主拒绝"});
             else send("host.config_archive_result", id, {mode: failure ? "other" : mode, status});
-            if (failure) await assert.rejects(save, /宿主拒绝|未确认/);
-            else await save;
             await state(Boolean(failure));
+            if (failure) await rejected(id, /宿主拒绝|未确认/);
+            else await next("ui.action_result", {ok: true}, id);
         }
-        assert.equal(applied, 3);
-        await next("ui.close", {reason: "confirm"});
         send("host.before_close", "final", {reason: "confirm"});
         await next("ui.before_close_result", {dirty: false, saving: false}, "final");
         assert.equal(destroyed, false);

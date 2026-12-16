@@ -16,17 +16,27 @@ const runtimeStub = "data:text/javascript," + encodeURIComponent(`
     export function isCancelled() { return false; }
     export function warning(message) { fixture.warnings.push(message); }
     export function exists(uri) { return fixture.files.has(uri); }
-    export function mkdir(uri) { fixture.created = uri; }
+    export function mkdir(uri) { fixture.created = uri; fixture.files.add(uri); }
+    export function readText(uri) { fixture.resource = uri; return "# 测试步骤"; }
+    export function writeText(uri, text) { fixture.script = [uri, text]; fixture.files.add(uri); }
+    export function copy(src, dest) { fixture.copies.push([src, dest]); fixture.files.add(dest); }
     export function remove(uri) {
         fixture.removed.push(uri);
         fixture.files.delete(uri);
     }
-    export function nativePath(uri) { return fixture.nativePaths.get(uri); }
+    export function nativePath(uri) {
+        if (uri.startsWith("plugin://")) throw new Error("包资源没有本机路径");
+        return fixture.nativePaths.get(uri) || uri.replace("temp://", "C:/temp/");
+    }
     export function resolveExecutable(id) {
         return fixture.executables[id];
     }
     export function run(request) {
         fixture.requests.push(request);
+        if (request.executable === "powershell") {
+            if (fixture.steps) fixture.files.add(request.workingDirectoryUri + "/steps.xml");
+            return fixture.helperResult;
+        }
         if (fixture.createOutput) {
             fixture.files.add(fixture.outputUri);
         }
@@ -49,14 +59,14 @@ registerHooks({
         }
         // 仅测试装载暴露内部入口，生产脚本的导出契约保持原状。
         return { ...loaded, source: loaded.source + `
-            export { nativeFileUri };
-            export function convertHtmlFixture(root, prefix, inputs) {
+            export { nativeFileUri, nativeReportFormat, convertNativeReports };
+            export function convertHtmlFixture(root, prefix, inputs, sources) {
                 run.projectRootUri = root;
                 batch.currentReportPrefix = prefix;
                 run.reportTypes = [REPORT_TYPE_HTML];
                 batch.generatedReports = [];
                 batch.reportErrors = [];
-                convertXmlReportsToHtml(inputs);
+                convertXmlReportsToHtml(inputs, sources);
                 return { reports: batch.generatedReports.slice(), errors: batch.reportErrors.slice() };
             }
         ` };
@@ -64,7 +74,7 @@ registerHooks({
 });
 
 const { fixture } = await import(runtimeStub);
-const { nativeFileUri, convertHtmlFixture } = await import(entryUrl);
+const { nativeFileUri, nativeReportFormat, convertHtmlFixture, convertNativeReports } = await import(entryUrl);
 
 for (const [name, input, expected] of [
     ["普通盘符路径", String.raw`C:\Program Files\Vector CANoe 19\Report\onepage.xslt`,
@@ -94,6 +104,8 @@ const outputUri = `${root}/reports/${prefix}-report.html`;
 function resetFixture() {
     Object.assign(fixture, {
         executables: {
+            CANOE_REPORT_VIEWER: String.raw`\\?\C:\Vector 19\ReportViewerCli.exe`,
+            CANOE_REPORT_STEPS: "powershell",
             CANOE_EXECUTABLE: String.raw`\\?\C:\Program Files\Vector CANoe 19\Exec64\CANoe64.exe`,
             CANOE_SABCMD: String.raw`\\?\C:\Program Files\Vector CANoe 19\Exec64\sabcmd.exe`
         },
@@ -104,6 +116,9 @@ function resetFixture() {
         files: new Set([xmlUri]),
         outputUri,
         requests: [],
+        copies: [],
+        steps: true,
+        helperResult: { crashed: false, exitCode: 0 },
         removed: [],
         warnings: [],
         createOutput: true,
@@ -177,4 +192,57 @@ test("HTML 源报告缺失时停止转换并记录失败", () => {
     assert.deepEqual(fixture.requests, []);
     assert.deepEqual(result.reports, []);
     assert.match(result.errors[0], /找不到生成 CANoe HTML 报告所需的源文件/);
+});
+
+test("HTML 请求保留原生步骤，单独 XML 不依赖查看器", () => {
+    assert.equal(nativeReportFormat(["HTML"]), 1);
+    assert.equal(nativeReportFormat(["XML", "HTML"]), 1);
+    assert.equal(nativeReportFormat(["XML"]), 2);
+});
+
+const original = "input://project/native.vtestreport";
+const sources = new Map([[xmlUri, [original]]]);
+
+test("查看器只迁移临时副本，XML 来源仍指向原始报告", async () => {
+    resetFixture();
+    convertHtmlFixture(root, prefix, []);
+    fixture.outputUri = xmlUri;
+    const map = new Map();
+    const result = await convertNativeReports([original], "XML", "-e", false, map);
+    assert.deepEqual(result, [xmlUri]);
+    assert.deepEqual(map.get(xmlUri), [original]);
+    assert.equal(fixture.copies[0][0], original);
+    assert.match(fixture.requests[0].arguments[0], /^-r=C:\/temp\/.+\/source.vtestreport$/);
+});
+
+test("只用临时步骤 XML 生成 HTML，保留原始 XML 和原生文件", () => {
+    resetFixture();
+    const result = convertHtmlFixture(root, prefix, [xmlUri], sources);
+    const [helper, transform] = fixture.requests;
+    const dir = helper.workingDirectoryUri;
+    assert.equal(fixture.resource, "plugin://scripts/canoe_test/report_steps.ps1");
+    assert.deepEqual(fixture.script, [dir + "/report_steps.ps1", "\uFEFF# 测试步骤"]);
+    assert.deepEqual(fixture.copies, [
+        [xmlUri, dir + "/source.xml"], [original, dir + "/0.vtestreport"]
+    ]);
+    assert.deepEqual(helper.arguments.slice(-3), [
+        dir.replace("temp://", "C:/temp/") + "/report_steps.ps1", "-Viewer", "C:/Vector 19/ReportViewerCli.exe"
+    ]);
+    assert.equal(transform.arguments[1], dir.replace("temp://", "file:///C:/temp/") + "/steps.xml");
+    assert.deepEqual(fixture.removed, [dir]);
+    assert.deepEqual(result.reports, [{ type: "HTML", uri: outputUri }]);
+});
+
+test("原 XML 已有步骤时不重复补写；提取失败时不采用残留输出并告警", () => {
+    for (const failed of [false, true]) {
+        resetFixture();
+        fixture.steps = failed;
+        if (failed) fixture.helperResult = { exitCode: 1, standardErrorLocalText: "identity mismatch" };
+        const result = convertHtmlFixture(root, prefix, [xmlUri], sources);
+        assert.equal(fixture.requests[1].arguments[1], nativeFileUri(fixture.nativePaths.get(xmlUri)));
+        assert.equal(fixture.warnings.length, failed ? 1 : 0);
+        if (failed) assert.match(fixture.warnings[0], /identity mismatch/);
+        assert.equal(result.reports.length, 1);
+        assert.deepEqual(fixture.removed, [fixture.requests[0].workingDirectoryUri]);
+    }
 });

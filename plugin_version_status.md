@@ -12,9 +12,9 @@
   "builds": [
     {
       "package_id": "atech_bootload_adapter",
-      "base_version": "1.3.1",
-      "build_number": 8,
-      "content_sha256": "eeee19e5d70389d203443b47c34ad4490226018fb05095c0eaedc03a9c297167"
+      "base_version": "1.3.3",
+      "build_number": 1,
+      "content_sha256": "43019bdb78c68ba7b5e9b150efe9dc22e6ea4ca244844aa5fe6a65b6d2b655e1"
     },
     {
       "package_id": "dynamic_stage_test_plugin",
@@ -48,9 +48,9 @@
     },
     {
       "package_id": "canoe_test_adapter",
-      "base_version": "1.3.3",
+      "base_version": "1.4.1",
       "build_number": 2,
-      "content_sha256": "f83f8a73a82b5ec04f97eca25dc728bf16eb099102cf1f8cbe759de7e02f21c2"
+      "content_sha256": "c1b79c6a0436a311b698ab17db282547668ea351ef600019b60154b987b3966c"
     }
   ]
 }

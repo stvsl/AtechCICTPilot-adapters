@@ -1,3 +1,5 @@
+import "../lib/auto-ui.js";
+
 const PROTOCOL = "atech.plugin-ui";
 const VERSION = 1;
 const MESSAGE_LIMIT = 1024 * 1024;
@@ -68,6 +70,14 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
             const message = validateEnvelope(event.data, session);
             if (message.seq <= receiveSeq) throw new Error("宿主消息序号重复或倒退。");
             receiveSeq = message.seq;
+            if (message.kind === "host.theme") {
+                globalThis.atechApplyTheme(message.body, windowRef);
+                return;
+            }
+            if (message.kind === "host.action") {
+                lifecycle.onAction({id: message.id, action: message.body.action});
+                return;
+            }
             if (message.kind === "host.before_close") {
                 if (!["window", "cancel", "confirm"].includes(message.body.reason)) throw new Error("关闭原因无效。");
                 send("ui.before_close_result", lifecycle.onBeforeClose(), message.id);
@@ -102,12 +112,10 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
         try {
             const message = validateEnvelope(event.data);
             if (message.kind !== "host.init" || session || message.seq < 1) throw new Error("宿主初始化消息无效。");
-            if (!Array.isArray(message.body.capabilities) || !["project", "task"].includes(message.body.mode)) {
-                throw new Error("宿主能力上下文无效。");
-            }
             session = message.session;
             receiveSeq = message.seq;
             init = message.body;
+            globalThis.atechApplyTheme(init, windowRef);
             port = event.ports[0];
             port.addEventListener("message", onPortMessage);
             port.start?.();
@@ -117,13 +125,12 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
         } catch (error) { fail(error); }
     };
     windowRef.addEventListener("message", onWindowMessage);
-    const hello = envelope("ui.ready", "pending", 1, "ready-1", {schemaVersion: 1, readSelection: true});
+    const hello = envelope("ui.ready", "pending", 1, "ready-1", {schemaVersion: 2, readSelection: true});
     try { parent.postMessage(hello, trustedOrigin, []); } catch (error) { fail(error); }
     readyTimer = setTimeout(() => fail(new Error("连接宿主超时；请在宿主页面中打开此插件。")), timeoutMs);
-    const request = async (kind, body, transfer = [], responseKinds = []) => {
+    const request = async (id, kind, body, transfer = [], responseKinds = []) => {
         await ready;
         if (!REQUEST_KINDS.has(kind)) throw new Error("UI 请求类型未获允许。");
-        const id = `r${++requestId}`;
         const message = envelope(kind, session, ++sendSeq, id, body);
         return new Promise((resolve, reject) => {
             pending.set(id, {resolve, reject, responseKinds});
@@ -135,16 +142,19 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
         async initialize() {
             await ready;
             // 先建立关闭通道，授权不足或配置损坏时仍可取消。
+            if (!Array.isArray(init.capabilities) || !["project", "task"].includes(init.mode)) {
+                throw new Error("宿主能力上下文无效。");
+            }
             if (!init.capabilities.includes("save_archive")) throw new Error("宿主未签发配置归档能力。");
             if (init.selection != null && !init.capabilities.includes("read_selection")) {
                 throw new Error("宿主未授权读取所选配置。");
             }
             return init;
         },
-        async stageConfiguration({packageId, archive: bytes, action}) {
+        async stageConfiguration({id, packageId, archive: bytes, action}) {
             const digest = await sha256(bytes);
             const archive = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-            const body = await request("ui.config_archive", {
+            const body = await request(id, "ui.config_archive", {
                 action, mode: init.mode, packageId, archive, sha256: digest, size: bytes.byteLength,
             }, [archive], ["host.config_archive_result"]);
             const expected = init.mode === "task" ? "accepted_for_task" : "accepted_for_project_form";
@@ -155,7 +165,11 @@ export function createProtocolTransport({windowRef = globalThis.window, parentOr
         },
         bindLifecycle(handlers) { lifecycle = handlers; },
         state(body) { send("ui.state", body); },
-        close(reason) { if (port) send("ui.close", {reason}); },
+        actionResult(id, body) { send("ui.action_result", body, id); },
+        initError(error) {
+            if (!port) throw error;
+            send("ui.init_error", {message: error.message});
+        },
     };
 }
 

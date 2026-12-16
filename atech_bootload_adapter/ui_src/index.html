@@ -13,6 +13,7 @@
     <noscript>此配置页需要 JavaScript。</noscript>
     <form id="configuration">
         <fieldset id="editor" disabled>
+            <p id="status" role="alert"></p>
             <boot-panel>
                 <h2 slot="title">刷写参数</h2>
                 <div class="fields">
@@ -44,15 +45,6 @@
                 </fieldset>
             </boot-panel>
         </fieldset>
-        <footer class="actions">
-            <div class="feedback">
-                <p id="status" role="status" aria-live="polite">正在连接宿主…</p>
-                <a id="download" download="bootload-config.zip" hidden>下载示例 ZIP</a>
-            </div>
-            <button id="apply" type="submit" disabled>应用</button>
-            <button id="confirm" type="submit" disabled>确定</button>
-            <button id="cancel" type="button" disabled>取消</button>
-        </footer>
     </form>
 </main>
 </body>

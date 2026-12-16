@@ -17,9 +17,17 @@
       <stop offset="1" stop-color="#3DDC97"/>
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="28" fill="url(#base)"/>
-  <rect width="128" height="128" rx="28" fill="url(#light)"/>
-  <path d="M32 24h53c6 0 11 5 11 11v41l-26 26H32c-6 0-11-5-11-11V35c0-6 5-11 11-11Zm0 19v9h10v-9Zm17 0v9h13v-9Zm20 0v9h13v-9ZM32 59v9h10v-9Zm17 0v9h13v-9Zm20 0v9h13v-9ZM32 75v9h10v-9Zm17 0v9h13v-9Zm20 0v9h13v-9Z" fill="url(#porcelain)" fill-rule="evenodd"/>
-  <path d="m82 100 19-19a3.7 3.7 0 0 1 5.2 0l4.8 4.8a3.7 3.7 0 0 1 0 5.2l-19 19-12 2Z" fill="url(#accent)"/>
-  <path d="m95 87 6-6a3.7 3.7 0 0 1 5.2 0l4.8 4.8a3.7 3.7 0 0 1 0 5.2l-6 6Z" fill="#A4F7DA"/>
+  <rect width="128" height="128" rx="31" fill="url(#base)"/>
+  <rect width="128" height="128" rx="31" fill="url(#light)"/>
+  <rect x="1" y="1" width="126" height="126" rx="30" fill="none" stroke="#102543" stroke-opacity=".12" stroke-width="2"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="none" stroke="#FFFFFF" stroke-opacity=".16" stroke-width="2"/>
+  <g transform="translate(62 63) scale(.94) translate(-57 -61.5)">
+    <path fill="url(#porcelain)" fill-rule="evenodd" d="M30 20H84Q97 20 97 33V71L65 103H30Q17 103 17 90V33Q17 20 30 20Z M28 41H41V53H28Z M49 41H63V53H49Z M71 41H85V53H71Z M28 60H41V72H28Z M49 60H63V72H49Z M28 79H41V91H28Z"/>
+  </g>
+  <g transform="translate(98 98) scale(.82) translate(-90 -89)">
+    <g transform="translate(2 3) scale(.95)">
+      <path fill="url(#accent)" d="M70 99L97 72L111 86L84 113L67 116Z"/>
+      <path fill="#A4F7DA" d="M99 70L103 66Q107 62 111 66L117 72Q121 76 117 80L113 84Z"/>
+    </g>
+  </g>
 </svg>

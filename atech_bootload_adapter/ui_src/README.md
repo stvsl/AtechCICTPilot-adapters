@@ -10,10 +10,12 @@
 
 ```sh
 node ui_src/build.mjs
-python3 -m http.server --bind 127.0.0.1 --directory ui 8080
+python3 -m http.server --bind 127.0.0.1 8080
 ```
 
-打开 <http://127.0.0.1:8080/?mock=1>。预览从默认值开始。填写刷写项目和 CAN 驱动，或切换到 DoIP 并填写实体地址，然后点击「应用」；可尝试无效的 IPv4 或过大的进度停滞超时以查看错误反馈。应用成功后可下载示例 ZIP；刷新会还原默认值。「确定」在成功回执后关闭；「取消」不保存，未应用的修改需要确认放弃。不带 `?mock=1` 时页面不会自动回退到模拟宿主。
+打开 <http://127.0.0.1:8080/ui_src/mock.html>，在独立模拟宿主内预览交付页面。填写项目和 CAN 驱动，或切换到 DoIP 并填写实体地址。模拟宿主只校验归档交接，不写文件；「应用」更新基线，「确定」成功后关闭，「取消」对未应用修改询问是否放弃。刷新还原默认值。
+
+模拟宿主按系统主题初始化，勾选或取消「深色主题」可在编辑中切换。桌面自动提供样式；平台及预览通过通信模块加载同一份 `lib/auto-ui.js`。业务页面不判断明暗、不监听换肤、不维护颜色表，切换主题不重置表单。
 
 ```sh
 node ui_src/build.mjs
@@ -25,9 +27,9 @@ node --test ui_src/tests/demo.test.mjs
 
 ## 目录与宿主边界
 
-- `lib/`：通过 `components.css` 和 `components.mjs` 接入亮／暗主题、文本框、按钮、复选框，以及 `<boot-panel>`、`<boot-select>`、`<boot-spin>`。`<boot-spin>` 包裹原生数字输入，保留表单值和键盘步进。调用 `installFormValidation(form)` 可将浏览器校验气泡替换为字段旁的错误提示。
+- `lib/`：原生控件使用统一自动样式。保留 `<boot-panel>` 的动态标题、`<boot-select>` 的键盘和定位、`<boot-spin>` 的步进操作；这些定制控件按需引用公共语义色。`installFormValidation(form)` 将浏览器校验气泡替换为字段旁的错误提示。
 - `src/`：页面、参数校验、配置归档及页面宿主接口。
-- `src/host-api.mjs`：本示例的宿主适配边界。预留注入 `globalThis.atechBootloadUIHost`（`version: 1`）；`initialize()` 提供 `{packageId, selection?, config?}`，包标识只来自初始化；`stageConfiguration({action, packageId, archive})` 接收新 ZIP 字节并返回 `{accepted: true}` 才代表宿主接受暂存。注入宿主还需实现 `bindLifecycle({onBeforeClose, onDestroy})`、`state({dirty, saving})` 和 `close(reason)`。桌面配置页使用 protocol-transport.mjs，经受限 MessagePort 交付归档。
-- `src/mock-host.mjs`：仅在显式回环预览且未注入宿主时加载，从无包状态开始，仅在本地预览提供 ZIP 下载；不请求或授予任何宿主权限。
+- `src/host-api.mjs`、`src/protocol-transport.mjs`：宿主独占操作栏。包络版本 1，`ui.ready.body.schemaVersion` 为 2。首次 `ui.state` 后宿主可发 `host.action`；页面以同一 id 和 action 交付 `ui.config_archive`，更新状态后以同一 id 回复 `ui.action_result`。校验或生成失败也返回失败结果，允许重试。初始化失败仅发 `ui.init_error`，仍响应宿主关闭检查。
+- `mock.html` 和 `src/mock-host.mjs`：通过独立 iframe 和 MessageChannel 预览，不进入交付目录。
 
 插件清单在专用 UI 区块申请 `select_files`、`read_selection`、`save_archive`，与刷写运行脚本的 CLI 权限相互独立。桌面宿主在离线向导中将已选 ZIP 的成员交给页面，校验返回 ZIP 后另存并回填当前字段。工程模式则交给工程表单。每次应用成功更新基线，失败保留修改；保存中不能关闭，收到 `host.closed` 后清理页面并回复 `ui.closed`。

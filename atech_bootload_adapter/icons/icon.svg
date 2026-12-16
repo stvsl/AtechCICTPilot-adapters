@@ -17,8 +17,14 @@
       <stop offset="1" stop-color="#44A0FF"/>
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="28" fill="url(#base)"/>
-  <rect width="128" height="128" rx="28" fill="url(#light)"/>
-  <path d="M62 17 48 30.5a2 2 0 0 0 1.4 3.5H58v10h12V34h8.6a2 2 0 0 0 1.4-3.5L66 17a2.9 2.9 0 0 0-4 0Z" fill="url(#accent)"/>
-  <path d="m19 104 35-58q3-5 7-5h6q4 0 7 5l35 58H89l-8-14H47l-8 14Zm34-25h22L64 60Z" fill="url(#porcelain)" fill-rule="evenodd"/>
+  <rect width="128" height="128" rx="31" fill="url(#base)"/>
+  <rect width="128" height="128" rx="31" fill="url(#light)"/>
+  <rect x="1" y="1" width="126" height="126" rx="30" fill="none" stroke="#102543" stroke-opacity=".12" stroke-width="2"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="none" stroke="#FFFFFF" stroke-opacity=".16" stroke-width="2"/>
+  <g transform="translate(64 65) scale(.91 .99) translate(-64 -77)">
+    <path fill="url(#porcelain)" fill-rule="evenodd" d="M14 106L47 51Q49 48 53 48H75Q79 48 81 51L114 106H92L85 94H43L36 106Z M52 79H76L64 58Z"/>
+  </g>
+  <g transform="translate(96 26) scale(.73) translate(-64 -29)">
+    <path fill="url(#accent)" d="M46 32L62 16Q64 14 66 16L82 32H71V43H57V32Z"/>
+  </g>
 </svg>

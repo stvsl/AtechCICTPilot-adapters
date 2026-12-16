@@ -25,13 +25,10 @@ function abortIfRequired(error, abortOnError) {
     }
 }
 
-/*
- * XML 和 HTML 可以共用 CANoe 原生 XML。只有请求原生 VTESTReport 或 PDF 时，
- * 才先生成 VTESTReport，再由 Report Viewer 派生其他格式。
- */
+// HTML 需要原生用例活动树；单独请求 XML 时仍由 CANoe 直接写出。
 export function nativeReportFormat(reportTypes) {
     const selected = Array.isArray(reportTypes) ? reportTypes : [];
-    return selected.includes("vtestreport") || selected.includes("PDF") ? 1 : 2;
+    return selected.some(type => ["vtestreport", "PDF", "HTML"].includes(type)) ? 1 : 2;
 }
 
 /*

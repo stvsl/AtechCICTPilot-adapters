@@ -22,22 +22,21 @@
       <stop offset="1" stop-color="#B70032"/>
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="28" fill="url(#base)"/>
-  <rect width="128" height="128" rx="28" fill="url(#light)"/>
-  <rect x="0.85" y="0.85" width="126.3" height="126.3" rx="27.15" fill="none" stroke="#28513A" stroke-opacity="0.18" stroke-width="1.7"/>
-  <g transform="translate(-3 -4) rotate(45 64 64)">
-    <path d="M64 5c9 10 14.5 18.5 18.5 29C87 46 88.7 61 88 76c-.8 17.5-9.4 34.2-23 46a1.7 1.7 0 0 1-2 0C49 111.5 39.2 94.6 38.7 77c-.4-14.3 1.8-29 6.5-42C49 24.4 55 15 64 5Z" fill="url(#green)"/>
-    <path d="M64 20c7.8 8.5 13.5 20 15.5 32.5.4 2.3.5 4.3.5 6.5H47c.4-3.5.8-6.5 1.5-9.5C51 37.7 56.5 28.2 64 20Z" fill="#145C2A"/>
-    <path d="M46 69h34c-.2 17.3-5.8 31.5-16 42.2-11-10.5-17.2-24.8-18-42.2Z" fill="#0C3F1E"/>
+  <rect width="128" height="128" rx="31" fill="url(#base)"/>
+  <rect width="128" height="128" rx="31" fill="url(#light)"/>
+  <rect x="1" y="1" width="126" height="126" rx="30" fill="none" stroke="#102543" stroke-opacity=".12" stroke-width="2"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="none" stroke="#FFFFFF" stroke-opacity=".16" stroke-width="2"/>
+  <g transform="translate(63 63) scale(.95) rotate(44)">
+    <path fill="url(#green)" transform="translate(-64 -64)" d="M64 3C100 35 100 93 64 125C28 93 28 35 64 3Z"/>
+    <path fill="#145C2A" d="M0-46Q-15-28-17-5H17Q15-28 0-46Z"/>
+    <path fill="#0C3F1E" d="M0 46Q-15 28-17 5H17Q15 28 0 46Z"/>
   </g>
-  <g transform="translate(31 32) rotate(137)">
-    <path d="M0-19v10" fill="none" stroke="#84968A" stroke-width="7.5" stroke-linecap="round"/>
-    <path d="M-4-12h8L8 7q1 6.5-5 7h-6q-6-.5-5-7Z" fill="url(#blade)"/>
+  <g transform="translate(63 63) rotate(19) scale(.93)">
+    <path stroke="#84968A" stroke-width="6" d="M-40 0H40"/>
+    <path fill="url(#blade)" d="M-30-5L-46-10Q-56-12-56-3V3Q-56 12-46 10L-30 5Z M30-5L46-10Q56-12 56-3V3Q56 12 46 10L30 5Z"/>
   </g>
-  <g transform="translate(98 69) rotate(-61)">
-    <path d="M0-19v10" fill="none" stroke="#84968A" stroke-width="7.5" stroke-linecap="round"/>
-    <path d="M-4-12h8L8 7q1 6.5-5 7h-6q-6-.5-5-7Z" fill="url(#blade)"/>
+  <g transform="translate(101 101) scale(.83) translate(-97 -99)">
+    <circle cx="97" cy="99" r="19" fill="url(#action)"/>
+    <path fill="white" d="M91 88L108 99L91 110Z"/>
   </g>
-  <circle cx="98" cy="102" r="16" fill="url(#action)"/>
-  <path d="M93 94q0-2.4 2.2-1.2l12 7.6a1.8 1.8 0 0 1 0 3.2l-12 7.6q-2.2 1.2-2.2-1.2Z" fill="#FFFFFF"/>
 </svg>

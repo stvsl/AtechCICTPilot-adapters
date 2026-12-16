@@ -2,9 +2,9 @@
     display: block;
     min-width: 0;
     padding: 12px;
-    border: 1px solid var(--separator);
-    border-radius: var(--radius);
-    background: var(--surface);
+    border: 1px solid var(--atech-separator);
+    border-radius: 6px;
+    background: var(--atech-surface);
 }
 :host([hidden]) { display: none; }
 ::slotted([slot="title"]) {
@@ -12,5 +12,4 @@
     font-size: 14px;
     line-height: 20px;
     font-weight: 500;
-    color: var(--foreground);
 }

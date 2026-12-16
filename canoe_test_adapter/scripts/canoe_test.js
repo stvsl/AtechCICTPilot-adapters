@@ -432,11 +432,15 @@ function onePageStylesheetPath() {
     return `${canoeExecutableDirectory()}/Report/onepage.xslt`;
 }
 
-function nativeFileUri(path) {
-    // sabcmd 按原样读取文件 URI。先还原 Win32 扩展路径，保留空格、中文和百分号。
-    const normalized = String(path).trim().replace(/\\/g, "/")
+// PowerShell 5.1 和 sabcmd 都需要还原 Win32 扩展路径。
+function reportToolPath(path) {
+    return String(path).trim().replace(/\\/g, "/")
         .replace(/^\/\/\?\/UNC\//i, "//")
         .replace(/^\/\/\?\//, "");
+}
+
+function nativeFileUri(path) {
+    const normalized = reportToolPath(path);
     if (/^[A-Za-z]:\//.test(normalized)) {
         return `file:///${normalized}`;
     }
@@ -538,8 +542,21 @@ function viewerInputUris(nativeReportUris) {
     return vtestReports.length > 0 ? vtestReports : nativeReportUris;
 }
 
+let reportSequence = 0;
+function reportScratch() {
+    return `temp://canoe-report-${Date.now()}-${++reportSequence}`;
+}
+
+function cleanReportScratch(dir) {
+    try {
+        if (fs.exists(dir)) fs.remove(dir, true);
+    } catch (error) {
+        task.warning(`清理报告临时目录失败：${errorMessage(error)}`);
+    }
+}
+
 async function convertNativeReports(nativeReportUris, type, option,
-                                    registerOutputs = true) {
+                                    registerOutputs = true, sources = null) {
     const requested = run.reportTypes.includes(type)
         || (type === REPORT_TYPE_XML
             && run.reportTypes.includes(REPORT_TYPE_HTML));
@@ -559,10 +576,19 @@ async function convertNativeReports(nativeReportUris, type, option,
     for (let index = 0; index < inputs.length; ++index) {
         task.checkCancelled();
         const outputUri = reportOutputUri(type, index, inputs.length);
+        const dir = reportScratch();
         try {
-            await runReportViewer(inputs[index], option, outputUri, type,
-                                  executable);
+            // 查看器打开旧版 vtestreport 会原地迁移，只传入临时副本。
+            let input = inputs[index];
+            if (input.toLowerCase().endsWith(".vtestreport")) {
+                fs.mkdir(dir);
+                input = `${dir}/source.vtestreport`;
+                fs.copy(inputs[index], input, true);
+            }
+            await runReportViewer(input, option, outputUri, type, executable);
             outputs.push(outputUri);
+            // 单份转换可能失败，不能按压缩后的输出下标反推原始报告。
+            if (sources) sources.set(outputUri, [inputs[index]]);
             if (registerOutputs) {
                 addGeneratedReport(type, outputUri);
             }
@@ -572,6 +598,8 @@ async function convertNativeReports(nativeReportUris, type, option,
             }
             addReportError(errorMessage(error));
             task.warning(errorMessage(error));
+        } finally {
+            cleanReportScratch(dir);
         }
     }
     return outputs;
@@ -611,7 +639,49 @@ function runHtmlTransform(xmlUri, outputUri, executable, stylesheet) {
     }
 }
 
-function convertXmlReportsToHtml(xmlReportUris) {
+function stageReportScript(dir) {
+    // 包资源没有本机路径。显式添加 UTF-8 BOM，避免 PowerShell 5.1 按本地代码页解析中文。
+    const script = `${dir}/report_steps.ps1`;
+    const source = fs.readText("plugin://scripts/canoe_test/report_steps.ps1");
+    fs.writeText(script, "\uFEFF" + source, false);
+    return reportToolPath(fs.nativePath(script));
+}
+
+// 只在临时目录读取原生副本，避免 DataApi 迁移文件或在工程中留下锁。
+function htmlInput(xmlUri, originals, dir) {
+    if (!originals.length) return xmlUri;
+    const output = `${dir}/steps.xml`;
+    try {
+        fs.mkdir(dir);
+        const script = stageReportScript(dir);
+        fs.copy(xmlUri, `${dir}/source.xml`, true);
+        for (let i = 0; i < originals.length; ++i) {
+            task.checkCancelled();
+            fs.copy(originals[i], `${dir}/${i}.vtestreport`, true);
+        }
+        const result = cli.run({
+            executable: cli.resolveExecutable("CANOE_REPORT_STEPS"),
+            arguments: ["-NoLogo", "-NoProfile", "-NonInteractive",
+                "-ExecutionPolicy", "RemoteSigned", "-File",
+                script,
+                "-Viewer", reportToolPath(reportViewerExecutable())],
+            workingDirectoryUri: dir,
+            timeoutMs: CANOE_REPORT_CONVERSION_TIMEOUT_MS
+        });
+        if (result.crashed || result.exitCode !== 0) {
+            throw new Error(cliResultText(result) || `退出码 ${result.exitCode}`);
+        }
+        if (!fs.exists(output)) return xmlUri;
+        task.info(`CANoe HTML 已补充 ${cliResultText(result)} 条用例步骤`);
+        return output;
+    } catch (error) {
+        if (task.isCancelled()) throw error;
+        task.warning(`无法补充 CANoe 用例步骤，使用原 XML 生成 HTML：${errorMessage(error)}`);
+        return xmlUri;
+    }
+}
+
+function convertXmlReportsToHtml(xmlReportUris, sources = new Map()) {
     if (!run.reportTypes.includes(REPORT_TYPE_HTML) || xmlReportUris.length === 0) {
         return;
     }
@@ -629,9 +699,12 @@ function convertXmlReportsToHtml(xmlReportUris) {
         task.checkCancelled();
         const outputUri = reportOutputUri(
             REPORT_TYPE_HTML, index, xmlReportUris.length);
+        const xml = xmlReportUris[index];
+        const dir = reportScratch();
         try {
-            runHtmlTransform(xmlReportUris[index], outputUri,
-                             executable, stylesheet);
+            const input = htmlInput(xml, sources.get(xml) || [], dir);
+            task.checkCancelled();
+            runHtmlTransform(input, outputUri, executable, stylesheet);
             addGeneratedReport(REPORT_TYPE_HTML, outputUri);
         } catch (error) {
             if (task.isCancelled()) {
@@ -639,6 +712,8 @@ function convertXmlReportsToHtml(xmlReportUris) {
             }
             addReportError(errorMessage(error));
             task.warning(errorMessage(error));
+        } finally {
+            cleanReportScratch(dir);
         }
     }
 }
@@ -725,15 +800,20 @@ async function generateSelectedReports({ignoreCancellation = false,
         uri.toLowerCase().endsWith(".xml"));
     const xmlRequired = run.reportTypes.includes(REPORT_TYPE_XML)
         || run.reportTypes.includes(REPORT_TYPE_HTML);
+    const sources = new Map();
     if (xmlRequired && xmlReportUris.length === 0) {
         xmlReportUris = await convertNativeReports(
             nativeReportUris,
             REPORT_TYPE_XML,
             "-e",
-            run.reportTypes.includes(REPORT_TYPE_XML));
+            run.reportTypes.includes(REPORT_TYPE_XML), sources);
+    } else if (run.reportTypes.includes(REPORT_TYPE_HTML)) {
+        // 工程自行输出两种格式时，按报告唯一标识配对，不依赖文件名或顺序。
+        const originals = nativeReportUris.filter(uri => uri.toLowerCase().endsWith(".vtestreport"));
+        for (const xml of xmlReportUris) sources.set(xml, originals);
     }
     publishSelectedReports();
-    convertXmlReportsToHtml(xmlReportUris);
+    convertXmlReportsToHtml(xmlReportUris, sources);
     publishSelectedReports();
     await convertNativeReports(nativeReportUris, REPORT_TYPE_PDF, "-p");
     publishSelectedReports();

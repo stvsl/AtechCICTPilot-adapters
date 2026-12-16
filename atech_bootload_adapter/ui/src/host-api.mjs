@@ -1,16 +1,10 @@
 import {normalizeConfiguration} from "./configuration.mjs";
 import {configurationArchive, initialSelection} from "./task-archive.mjs";
 
-export function mockRequested(location) {
-    return ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
-        && ["http:", "https:"].includes(location.protocol)
-        && new URLSearchParams(location.search).get("mock") === "1";
-}
-
 export function createHostApi(transport) {
     if (transport?.version !== 1 || typeof transport.initialize !== "function"
             || typeof transport.stageConfiguration !== "function") {
-        throw new Error("未连接兼容的插件 UI 宿主；本地开发请使用 ?mock=1。");
+        throw new Error("未连接兼容的插件 UI 宿主。");
     }
     let source;
     return {
@@ -21,11 +15,11 @@ export function createHostApi(transport) {
             source = {packageId: init.packageId, selection};
             return selection?.form ?? {};
         },
-        async stageConfiguration(configuration, action = "apply") {
+        async stageConfiguration(configuration, {id, action}) {
             if (!source) throw new Error("配置尚未初始化。");
-            if (!["apply", "confirm"].includes(action)) throw new Error("无效的保存操作。");
+            if (!id || !["apply", "confirm"].includes(action)) throw new Error("无效的保存操作。");
             const archive = configurationArchive(configuration, source.selection);
-            const receipt = await transport.stageConfiguration({action, packageId: source.packageId, archive});
+            const receipt = await transport.stageConfiguration({id, action, packageId: source.packageId, archive});
             if (receipt?.accepted !== true) throw new Error("宿主未确认暂存，参数尚未应用。");
             return {archive};
         },
@@ -55,49 +49,47 @@ export function createEditor(transport, view) {
         destroyed = true;
         view.destroy();
     }
-    function onReady() {
-        baseline = current = JSON.stringify(view.read());
-        view.busy(false);
-        transport.state(state());
-    }
     async function onInit() {
-        transport.bindLifecycle({onBeforeClose, onDestroy});
-        const configuration = await host.initialize();
-        if (destroyed) return;
-        view.onLoad(configuration);
-        onReady();
-    }
-    function onValidate(draft) {
-        return normalizeConfiguration(draft);
-    }
-    function onApplied(result, submitted) {
-        baseline = submitted;
-        view.applied(result);
-    }
-    async function onApply(action) {
-        if (saving || destroyed || baseline === undefined) return;
-        const draft = view.read();
-        const submitted = current = JSON.stringify(draft);
-        const configuration = onValidate(draft);
-        saving = true;
-        view.busy(true);
+        transport.bindLifecycle({onAction, onBeforeClose, onDestroy});
         try {
-            transport.state(state());
-            const result = await host.stageConfiguration(configuration, action);
+            const configuration = await host.initialize();
             if (destroyed) return;
-            onApplied(result, submitted);
-        } finally {
-            saving = false;
-            if (!destroyed) {
-                view.busy(false);
-                current = JSON.stringify(view.read());
-                transport.state(state());
-            }
+            view.onLoad(configuration);
+            baseline = current = JSON.stringify(view.read());
+            transport.state(state());
+        } catch (error) {
+            if (destroyed) return;
+            transport.initError(error);
         }
-        if (action === "confirm" && current === baseline) transport.close("confirm");
     }
-    function cancel() {
-        if (!saving && !destroyed) transport.close("cancel");
+    async function onAction({id, action}) {
+        if (destroyed) return;
+        if (saving || baseline === undefined || !["apply", "confirm"].includes(action)) {
+            transport.actionResult(id, {ok: false, message: "当前无法执行此操作。"});
+            return;
+        }
+        let result;
+        try {
+            const draft = view.read();
+            current = JSON.stringify(draft);
+            view.validate();
+            const configuration = normalizeConfiguration(draft);
+            saving = true;
+            view.busy(true);
+            transport.state(state());
+            await host.stageConfiguration(configuration, {id, action});
+            baseline = current;
+            result = {ok: true};
+        } catch (error) {
+            result = {ok: false, message: error.message};
+        }
+        if (destroyed) return;
+        saving = false;
+        view.busy(false);
+        current = JSON.stringify(view.read());
+        // 宿主先取得最新脏状态，再根据同一请求的结果决定是否关闭。
+        transport.state(state());
+        transport.actionResult(id, result);
     }
-    return {onInit, onChange, onApply, cancel};
+    return {onInit, onChange};
 }

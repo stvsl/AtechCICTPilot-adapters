@@ -17,16 +17,18 @@
       <stop offset="1" stop-color="#3DDC97"/>
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="28" fill="url(#base)"/>
-  <rect width="128" height="128" rx="28" fill="url(#light)"/>
+  <rect width="128" height="128" rx="31" fill="url(#base)"/>
+  <rect width="128" height="128" rx="31" fill="url(#light)"/>
+  <rect x="1" y="1" width="126" height="126" rx="30" fill="none" stroke="#102543" stroke-opacity=".12" stroke-width="2"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="none" stroke="#FFFFFF" stroke-opacity=".16" stroke-width="2"/>
   <mask id="globe" maskUnits="userSpaceOnUse" x="0" y="0" width="128" height="128">
     <rect width="128" height="128" fill="#FFFFFF"/>
-    <circle cx="96" cy="36" r="18" fill="#000000"/>
+    <circle cx="98" cy="30" r="16" fill="#000000"/>
   </mask>
   <g fill="none" stroke="url(#porcelain)" mask="url(#globe)">
-    <circle cx="58" cy="67" r="35" stroke-width="9"/>
-    <ellipse cx="58" cy="67" rx="14.5" ry="35" stroke-width="8"/>
-    <path d="M23 67h70" stroke-width="8.5"/>
+    <circle cx="63" cy="65" r="38" stroke-width="9"/>
+    <ellipse cx="63" cy="65" rx="16" ry="38" stroke-width="8"/>
+    <path d="M25 65h76" stroke-width="8.5"/>
   </g>
-  <circle cx="96" cy="36" r="13" fill="url(#accent)"/>
+  <circle cx="98" cy="30" r="11" fill="url(#accent)"/>
 </svg>
