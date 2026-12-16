@@ -1,10 +1,8 @@
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 import {dump, CORE_SCHEMA} from "../vendor/js-yaml.js";
-import {COMMON, CAN, DOIP, configurationValues, readFields} from "./fields.js";
-
-const FIRMWARE = {APP_FILE: "application", FLASH_DRIVER: "flash-driver",
-    CALIBRATION: "calibration"};
+import {configurationValues, readFields} from "./fields.js";
+import {FIRMWARE} from "./arguments.js";
 
 export function parseConfiguration(source) {
     return configurationValues(readFields(source));
@@ -28,7 +26,7 @@ export function prepareConfiguration() {
     const config = parseConfiguration(fs.readText(files[0].uri));
     for (const [input, option] of Object.entries(FIRMWARE)) {
         const value = task.input(input);
-        if (value === undefined) continue;
+        if (value === undefined && input !== "APP_FILE") continue;
         const multiple = input !== "FLASH_DRIVER";
         if (multiple && (!Array.isArray(value) || value.length === 0)) {
             throw new Error(`${input} 必须至少选择一个固件文件`);
@@ -44,31 +42,13 @@ export function prepareConfiguration() {
         });
         config[option] = multiple ? paths : paths[0];
     }
-    fs.mkdir("artifact://bootload");
+    return config;
+}
+
+export function publishConfiguration(config) {
     fs.writeText("artifact://bootload/resolved.yaml", dump(config, {
         schema: CORE_SCHEMA, forceQuotes: true, quotingType: '"', lineWidth: -1
     }));
     task.publish("BOOTLOAD_CONFIG", "artifact://bootload/resolved.yaml",
         "实际刷写配置", "application/yaml", "");
-    return config;
-}
-
-export function commandArguments(config) {
-    const result = [config.mode];
-    for (const key of [...COMMON, ...(config.mode === "can-download" ? CAN : DOIP),
-        ...Object.values(FIRMWARE)]) {
-        const value = config[key];
-        if (value === undefined || value === false
-                || (Array.isArray(value) && value.length === 0)) {
-            continue;
-        }
-        result.push(`--${key}`);
-        if (value !== true) {
-            // CLI 在宿主侧解析资源 URI 为临时硬链接，本插件不接触任务输入的本机路径。
-            const values = Array.isArray(value) ? value : [value];
-            result.push(...values.map((item) => typeof item === "string" && item.startsWith("input://")
-                ? {uri: item} : String(item)));
-        }
-    }
-    return result;
 }

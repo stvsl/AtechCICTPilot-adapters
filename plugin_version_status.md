@@ -12,45 +12,45 @@
   "builds": [
     {
       "package_id": "atech_bootload_adapter",
-      "base_version": "1.3.3",
+      "base_version": "1.4.0",
       "build_number": 1,
-      "content_sha256": "43019bdb78c68ba7b5e9b150efe9dc22e6ea4ca244844aa5fe6a65b6d2b655e1"
+      "content_sha256": "7b693959e4062a9c80aa12190a5470974d008e1f1dc76ef2caaa6dee2cd15025"
     },
     {
       "package_id": "dynamic_stage_test_plugin",
       "base_version": "1.2.0",
-      "build_number": 9,
-      "content_sha256": "9309b2a2bddc43c2a2f118dbafbdd249a0d22027933557d2eace86d254e44f0c"
+      "build_number": 10,
+      "content_sha256": "9b54b74d259193d523d37690d6d7a32c7207a36a05e4bb813c6758c672de4dd2"
     },
     {
       "package_id": "hello_world_adapter",
       "base_version": "1.2.1",
-      "build_number": 2,
-      "content_sha256": "9e5db64d95d2044ef280d05f80ab8008d4d113f1fca2d0f9613f4183e9ba4164"
+      "build_number": 3,
+      "content_sha256": "536c1d4e4a87df21b0c5b6560c72efd30aed8f3a8ae596a728214499abe7b908"
     },
     {
       "package_id": "vcarea_test_adapter",
       "base_version": "1.3.1",
-      "build_number": 8,
-      "content_sha256": "2a5ad7d451226c9dbe53a6af4d5bbbd40de0b12bd0887bd267cdd9e9905d1849"
+      "build_number": 9,
+      "content_sha256": "12971abdc1bf724f6bdd324ef51b9928ffd4b78bece2a85f41308aa18172cce6"
     },
     {
       "package_id": "ExcelModifyTest",
       "base_version": "1.2.0",
-      "build_number": 9,
-      "content_sha256": "8b06dcd10eed7e8bd783d042fbaef054bd6323cd659956b085f5ad3307f6d085"
+      "build_number": 10,
+      "content_sha256": "f89614cb05b85f504c0b326e13a81ed9eab7e3f3c85ac3a1a9f6f1358f8e5049"
     },
     {
       "package_id": "vcardas_bootloader_adapter",
       "base_version": "1.3.1",
-      "build_number": 7,
-      "content_sha256": "d7b5f5abec1b418c1304a2e8528e1dad339cbdb1c2ba6c27b1af90169211b023"
+      "build_number": 8,
+      "content_sha256": "e230e7a5b5588dedf8d414096156d11507e961201c4ab3f22441cbb2daa303b2"
     },
     {
       "package_id": "canoe_test_adapter",
       "base_version": "1.4.1",
-      "build_number": 2,
-      "content_sha256": "c1b79c6a0436a311b698ab17db282547668ea351ef600019b60154b987b3966c"
+      "build_number": 3,
+      "content_sha256": "a9afdae02c98d5b369348bdd515344b30ca5d673e09e71a97319fa1e8a6dfa46"
     }
   ]
 }

@@ -95,14 +95,7 @@ export function readSelection(entries) {
 
 export function configurationArchive(configuration, selection) {
     const fields = normalizeConfiguration(configuration);
-    if (selection) {
-        for (const [key, value] of Object.entries(selection.fields)) {
-            if (key === "force" || key === "verbose"
-                    || (fields.mode === selection.fields.mode && !Object.hasOwn(fields, key))) {
-                fields[key] = value;
-            }
-        }
-    }
+    // 所有参数都已可编辑，不能再从历史配置恢复用户清空或关闭的字段。
     configurationValues(fields);
     return taskArchive(configurationYaml(fields), selection?.member);
 }

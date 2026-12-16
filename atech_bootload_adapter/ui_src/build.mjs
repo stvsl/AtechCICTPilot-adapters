@@ -7,6 +7,7 @@ const assets = [
     "index.html", "lib/auto-ui.js", "lib/panel.css", "lib/panel.mjs", "src/page.css",
     "lib/select.css", "lib/select.mjs",
     "lib/components.css", "lib/components.mjs", "lib/spin.mjs",
+    "src/projects.mjs",
     "src/page.mjs", "src/host-api.mjs", "src/protocol-transport.mjs", "src/configuration.mjs", "src/task-archive.mjs",
 ];
 const shared = ["scripts/bootload/fields.js", "scripts/vendor/js-yaml.js", "scripts/vendor/js-yaml.LICENSE"];

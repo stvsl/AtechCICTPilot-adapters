@@ -1,7 +1,8 @@
 import * as task from "@atech/task";
 import * as cli from "@atech/cli";
 import * as fs from "@atech/fs";
-import {prepareConfiguration, commandArguments} from "./bootload/config.js";
+import {prepareConfiguration, publishConfiguration} from "./bootload/config.js";
+import {commandArguments, resolveProject} from "./bootload/arguments.js";
 import {executeCommand, cleanupProcess} from "./bootload/runner.js";
 
 export async function run() {
@@ -11,9 +12,8 @@ export async function run() {
         const config = prepareConfiguration();
         const executable = cli.resolveExecutable("bootload");
         const projects = await executeCommand(executable, ["list-projects"], "projects", 30000);
-        if (!projects.split(/[\r\n]+/).map((line) => line.trim()).includes(config.project)) {
-            throw new Error(`CLI 未注册刷写项目：${config.project}，请核对配置与工具版本`);
-        }
+        config.project = resolveProject(projects, config.project);
+        publishConfiguration(config);
         task.info(`开始 ${config.mode} 刷写：${config.project}`);
         await executeCommand(executable, commandArguments(config), "flash",
             (config.timeout + 120) * 1000, true);

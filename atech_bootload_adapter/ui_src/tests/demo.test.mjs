@@ -12,6 +12,47 @@ import {createEditor, createHostApi} from "../src/host-api.mjs";
 import {configurationArchive, readSelection, taskArchive} from "../src/task-archive.mjs";
 import {createProtocolTransport, validateEnvelope} from "../src/protocol-transport.mjs";
 
+import {commandArguments, resolveProject} from "../../scripts/bootload/arguments.js";
+import {searchProjects} from "../src/projects.mjs";
+
+test("搜索项目忽略大小写，支持多关键词并保留其他工位原值", () => {
+    assert.equal(searchProjects("").length, 7);
+    assert.deepEqual(searchProjects("v03 chery"), ["FLZCU_Chery_E03_V03(RSA4096)", "FRZCU_Chery_E03_V03(RSA4096)"]);
+    assert.deepEqual(searchProjects("geely-zcud"), ["Geely_ZCUD_SS21_V01"]);
+    assert.deepEqual(searchProjects("missing"), []);
+    assert.deepEqual(searchProjects("custom", "Custom_1"), ["Custom_1"]);
+    assert.equal(searchProjects("", "AVATR_BDM_E15_V04").length, 7);
+});
+import {configurationValues} from "../../scripts/bootload/fields.js";
+
+test("项目精确优先，唯一简称展开，歧义和空列表停止", () => {
+    const list = "\uFEFFBDM\r\nBDM_V02(RSA4096)\r\n";
+    assert.equal(resolveProject(list, "BDM"), "BDM");
+    assert.equal(resolveProject(list, "V02"), "BDM_V02(RSA4096)");
+    assert.throws(() => resolveProject(list, "BD"), /BDM、BDM_V02/);
+    assert.throws(() => resolveProject(list, "missing"), /未注册/);
+    assert.throws(() => resolveProject("  ", "BDM"), /未返回/);
+});
+
+test("DoIP 省略项目地址时不覆盖，显式地址保留前导零", () => {
+    const raw = {mode: "doip-download", project: "P", entity: "192.0.2.1"};
+    const args = commandArguments(configurationValues(raw));
+    assert.ok(!args.includes("--source") && !args.includes("--target"));
+    const explicit = commandArguments(configurationValues({...raw, source: "0E80", target: "0002"}));
+    assert.deepEqual(explicit.slice(explicit.indexOf("--source"), explicit.indexOf("--target") + 2),
+        ["--source", "0E80", "--target", "0002"]);
+});
+
+test("CAN FD 使用独立参数，保留零通道、空格和固件顺序", () => {
+    const config = configurationValues({mode: "can-download", project: "A B",
+        driver: "PEAK PCAN", fd: true, "fd-baud": 2000000});
+    config.application = ["input://a.hex", "input://b.hex"];
+    assert.deepEqual(commandArguments(config), ["can-download", "--project", "A B",
+        "--timeout", "1800", "--stall-timeout", "60", "--driver", "PEAK PCAN",
+        "--channel", "0", "--baud", "500000", "--fd-baud", "2000000", "--fd",
+        "--application", {uri: "input://a.hex"}, {uri: "input://b.hex"}]);
+});
+
 const selected = (yaml, path = "参数/客户.YmL") => [{path, bytes: new TextEncoder().encode(yaml).buffer}];
 function savedEntry(bytes) {
     const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -21,10 +62,10 @@ function savedEntry(bytes) {
         bytes: bytes.slice(30 + length, 30 + length + header.getUint32(18, true)).buffer};
 }
 
-test("编辑时保留原成员名、隐藏参数和缺省语义", () => {
+test("编辑时保留原成员名、可编辑参数和缺省语义", () => {
     const source = readSelection(selected("mode: can-download\nproject: A\ndriver: D\nfd-baud: 2000000\nforce: true\n"));
     assert.equal(source.form.baud, 500000);
-    assert.equal(source.form.force, undefined);
+    assert.equal(source.form.force, true);
     const edited = readSelection([savedEntry(configurationArchive({...source.form, project:"B"}, source))]);
     assert.equal(edited.member, source.member);
     assert.equal(edited.fields["fd-baud"], 2000000);
@@ -35,11 +76,42 @@ test("编辑时保留原成员名、隐藏参数和缺省语义", () => {
     const same = readSelection([savedEntry(configurationArchive(other.form, other))]);
     assert.equal(same.fields.source, "0001");
     assert.equal(same.fields.version, "02");
+    const cleared = readSelection([savedEntry(configurationArchive({...other.form, source: "", verbose: false}, other))]);
+    assert.equal(cleared.fields.source, undefined);
+    assert.equal(cleared.fields.verbose, undefined);
     for (const [original, replacement] of [[source, other], [other, source]]) {
-        const changed = readSelection([savedEntry(configurationArchive(replacement.form, original))]);
+        const draft = {...replacement.form, force: original.form.force, verbose: original.form.verbose};
+        const changed = readSelection([savedEntry(configurationArchive(draft, original))]);
         assert.equal(changed.fields.force, original.fields.force);
         assert.equal(changed.fields.verbose, original.fields.verbose);
-        for (const key of ["fd-baud","source","version"]) assert.equal(changed.fields[key], undefined);
+        for (const key of ["fd-baud","source","version"]) assert.equal(changed.fields[key], replacement.fields[key]);
+    }
+});
+
+test("高级参数按类型归档，清空或关闭后不回填旧值", () => {
+    const config = {...doip, multicast: "239.1.2.3", source: "0E80", target: "0002",
+        "target-functional": "0xE400", version: "02", force: true, verbose: true};
+    const saved = readSelection([savedEntry(configurationArchive(config))]);
+    assert.deepEqual(saved.form, config);
+    const changed = readSelection([savedEntry(configurationArchive({...config, force: false,
+        verbose: false, target: "", "target-functional": "", version: ""}, saved))]);
+    for (const key of ["force", "verbose", "target", "target-functional", "version"]) {
+        assert.equal(changed.fields[key], undefined);
+    }
+    assert.equal(changed.fields.source, "0E80");
+    const custom = {...can, baud: 333333, fd: true, "fd-baud": 1750000};
+    const previous = readSelection([savedEntry(configurationArchive(custom))]);
+    assert.deepEqual(previous.form, custom);
+    assert.deepEqual(readSelection([savedEntry(configurationArchive(can, previous))]).form, can);
+});
+
+test("拒绝地址越界、类型错误与非法自定义速率", () => {
+    for (const value of [{source: 12}, {target: "00000"}, {version: "0x123"},
+        {"target-functional": "xx"}, {multicast: "239.0.0.256"}, {force: "false"}]) {
+        assert.throws(() => normalizeConfiguration({...doip, ...value}));
+    }
+    for (const value of [0, -1, 1.5, 2147483648]) {
+        assert.throws(() => normalizeConfiguration({...can, "fd-baud": value}));
     }
 });
 

@@ -3,6 +3,14 @@
 插件 ID：`atech_bootload_adapter`。本次实现覆盖离线刷写和客户端进度，GUI 与 TUI
 共用执行后端。工具接口按 ATECH BootLoad Tools / CLI **v1.0.0.1** 验证。
 
+## 配置页选择项目
+
+点击刷写项目展开工位快照中的 7 个项目，输入 `chery v03` 可组合筛选。用方向键和回车选择全名，Esc 恢复选择。已有配置中的其他工位项目仍可保留；执行前会重新查询目标工位。CAN / DoIP 单选切换时保留本次输入，只提交当前模式的参数。
+
+驱动支持搜索工位目录快照或直接填写其他目录名。仲裁域和数据域波特率可选预设或输入整数（bit/s）。开启强制 CAN FD 后可填写数据域速率，留空使用项目值；已有独立数据域速率的配置也会显示该项。关闭强制 CAN FD 不会禁止项目自身启用 FD。
+
+DoIP 的实体和广播/组播地址可分段输入，也可在一段中粘贴完整 IPv4。逻辑地址、功能地址与协议版本按十六进制填写，清空恢复项目默认。强制会话和详细日志默认关闭，按需开启。
+
 ## 使用步骤
 
 1. 在适配器管理中导入构建生成的 `atech_bootload_adapter-*.cictplugin` 并启用。
@@ -54,7 +62,7 @@ Application 和 Calibration 每项最多 4096 个文件，不能重复选择同�
 | 字段 | 类型 / 取值 | 默认值 |
 | --- | --- | --- |
 | `mode` | `can-download` / `doip-download`，必须是第一个字段 | 必填 |
-| `project` | CLI `list-projects` 返回的完整项目名称 | 必填 |
+| `project` | CLI `list-projects` 返回的完整项目名称或唯一子串（区分大小写） | 必填 |
 | `force`、`verbose` | YAML 布尔值 `true` / `false` | `false` |
 | `timeout` | 整数秒，1～2700 | 1800 |
 | `stall-timeout` | 整数秒，1～`timeout` | 60 |
@@ -64,7 +72,7 @@ Application 和 Calibration 每项最多 4096 个文件，不能重复选择同�
 | CAN `fd-baud` | 正 32 位整数，bit/s | 不传，使用 CLI 默认值 |
 | CAN `fd` | YAML 布尔值 | `false` |
 | DoIP `entity` | IPv4 地址 | 必填 |
-| DoIP `source` / `target` | **带引号**的 1～4 位十六进制字符串，可带 `0x` | `"0E80"` / `"0002"` |
+| DoIP `source` / `target` | **带引号**的 1～4 位十六进制字符串，可带 `0x` | 省略时使用项目配置 |
 | DoIP `target-functional` | 同上 | 不传，使用 CLI 默认值 |
 | DoIP `version` | **带引号**的 1～2 位十六进制字符串 | 不传，使用 CLI 默认值 |
 | DoIP `multicast` | IPv4 地址 | `"255.255.255.255"` |
@@ -75,6 +83,8 @@ Application 和 Calibration 每项最多 4096 个文件，不能重复选择同�
 DoIP 地址必须使用字符串，例如 `target: "0002"`，避免 YAML 将其转换为数字并丢失前导零。
 
 插件先以 30 秒期限执行 `list-projects`，校验项目名称后才启动刷写。
+优先匹配完整名称，否则只接受唯一子串；多个候选时停止并列出名称。实际参数和归档均使用全名。
+建议固定使用完整名称。升级前如依赖原示例地址，请显式设置 `source: "0E80"`、`target: "0002"`。
 刷写阶段预算为 3000 秒；CLI 总超时最大 2700 秒，另加 120 秒作为宿主进程期限，
 给准备、连接、归档和退出清理留出余量。CLI 的超时计时从其内部刷写循环开始。
 进度停滞由 CLI 自身的 `stall-timeout` 判断，不根据 stdout 静默时间推断。

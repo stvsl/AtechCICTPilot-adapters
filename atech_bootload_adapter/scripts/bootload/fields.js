@@ -49,7 +49,7 @@ export function configurationValues(parsed) {
     const config = {mode: parsed.mode, project: text(parsed.project, "project"),
         force: false, verbose: false, timeout: 1800, "stall-timeout": 60,
         ...(can ? {channel: 0, baud: 500000, fd: false}
-            : {source: "0E80", target: "0002", multicast: "255.255.255.255",
+            : {multicast: "255.255.255.255",
                 "route-timeout": 2000}), ...parsed};
     for (const key of ["force", "verbose", ...(can ? ["fd"] : [])]) {
         if (typeof config[key] !== "boolean") {
