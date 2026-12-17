@@ -7418,7 +7418,12 @@ function zipSync(data, opts) {
       err(11);
     var d = compression ? deflateSync(file, p) : file, l = d.length;
     var c = crc();
-    c.p(file);
+    // 本地适配：大工程分块累积同一 CRC，避免逐字节循环超过脚本单帧预算。
+    for (var offset = 0; offset < file.length; offset += 1048576) {
+      var chunk = file.subarray(offset, offset + 1048576);
+      c.p(chunk);
+      if (opts.onZipChunk) opts.onZipChunk(chunk.length);
+    }
     files.push(mrg(p, {
       size: file.length,
       crc: c.d(),

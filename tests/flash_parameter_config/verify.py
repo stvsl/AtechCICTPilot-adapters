@@ -36,25 +36,49 @@ def check(source, media, config, artifacts):
         path = "05_Parameter/03_Excel/BootloaderTest.xlsx"
         assert report["workbook"].endswith(path)
         prefix = report["workbook"][:-len(path)]
+        assert (artifacts / "BootloaderTest.xlsx").read_bytes() == result.read(prefix + path)
+        assert report["workbookAction"] == ("覆盖" if (source / path).exists() else "新增")
+        replaced = {"09_FlashFiles/" + item["name"] for item in report["replacements"]}
         for entry in source.rglob("*"):
             name = entry.relative_to(source).as_posix()
             if entry.is_dir():
                 assert prefix + name + "/" in result.namelist(), name
-            elif name != path and not name.startswith("09_FlashFiles/"):
+            elif name != path and name not in replaced:
                 assert entry.read_bytes() == result.read(prefix + name), name
         with ZipFile(io.BytesIO(template)) as old, ZipFile(io.BytesIO(result.read(prefix + path))) as new:
             assert new.testzip() is None and set(new.namelist()) == set(old.namelist())
             before, after = fields(old), fields(new)
+            # 模型允许额外的任务自定义项，但这些项不映射到模板。
+            if report["oem"] == "吉利":
+                assert len(params.keys() & before.keys()) >= 20, "样例需覆盖 8 个参数与 12 个 DID"
             for key, value in params.items():
+                if key not in before:
+                    assert key not in after, key
+                    continue
                 assert after[key] == (value if value.strip() else before[key]), key
             for part in old.namelist():
                 if part not in {f"xl/worksheets/sheet{i}.xml" for i in (2, 3, 5, 8)}:
                     assert old.read(part) == new.read(part), part
         assert len(report["replacements"]) == 5
+        generated = {item["slot"] for item in report["replacements"] if "slot" in item}
+        assert generated == ({"TAMPER_HW", "TAMPER_SW"} if report["oem"] == "吉利" else set())
         for item in report["replacements"]:
             name = item["name"]
-            original, = media.rglob(name)
-            assert original.read_bytes() == result.read(prefix + "09_FlashFiles/" + name)
+            data = result.read(prefix + "09_FlashFiles/" + name)
+            assert len(data) == item["bytes"]
+            if "slot" in item:
+                assert (artifacts / name).read_bytes() == data
+                app, = media.rglob(item["generatedFrom"])
+                kind = item["slot"].split("_")[-1]
+                assert name == f"{app.stem}_Tamper{kind}.s19"
+                original = app.read_bytes().splitlines(keepends=True)
+                changed = data.splitlines(keepends=True)
+                assert len(original) == len(changed)
+                line, = [b for a, b in zip(original, changed) if a != b]
+                assert sum(bytes.fromhex(line[2:].decode("ascii"))) % 256 == 255
+            else:
+                original, = media.rglob(name)
+                assert original.read_bytes() == data
             separator = chr(92) * (1 if report["oem"] == "奇瑞" else 2)
             assert after[item["key"]] == separator.join(["..", "09_FlashFiles", name])
         print(report["oem"], "校验通过：工程其余文件、归档完整性、参数、5 项路径与素材字节、非目标工作簿部件。")

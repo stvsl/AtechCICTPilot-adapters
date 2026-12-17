@@ -4,9 +4,9 @@
   "DefaultFailAction": "stop",
   "PackageNameCN": "刷写参数表配置工具",
   "PackageNameEN": "Flash Parameter Configuration",
-  "PackageVersion": "1.2.0",
-  "DescriptionCN": "按厂商、平台和车型导入 Excel 参数表，结合刷写素材输出配置后的工程副本。",
-  "DescriptionEN": "Generate a test project using a manufacturer, platform, vehicle and Excel parameter template.",
+  "PackageVersion": "1.2.1",
+  "DescriptionCN": "发布新版参数表、吉利兼容性测试软件和写入同一批文件的工程副本。",
+  "DescriptionEN": "Publish the configured workbook, Geely compatibility test files and the updated project copy.",
   "CapabilityNameCN": "刷写参数表配置",
   "CapabilityNameEN": "Flash Parameter Configuration",
   "Runtime": {
@@ -32,9 +32,14 @@
   },
   "PlatformEngineeringInfo": [
     {
-      "EngineeringPackageId": "CANOE_FLASH_PACKAGE",
-      "EngineeringPackageNameCN": "CANoe 刷写工程",
-      "EngineeringPackageNameEN": "CANoe Flash Project"
+      "EngineeringPackageId": "CANOE_TEST_PACKAGE_TEST_MODEL",
+      "EngineeringPackageNameCN": "CANoE Test Model 工程",
+      "EngineeringPackageNameEN": "CANoE Test Model Package"
+    },
+    {
+      "EngineeringPackageId": "CANOE_TEST_PACKAGE_TEST_UNIT",
+      "EngineeringPackageNameCN": "CANoE Test Unit 工程",
+      "EngineeringPackageNameEN": "CANoE Test Unit Package"
     },
     {
       "EngineeringPackageId": "FLASH_PARAMETER_CONFIG",
@@ -52,7 +57,8 @@
       "platform": {
         "type": "EngineeringPackage",
         "tags": [
-          "CANOE_FLASH_PACKAGE"
+          "CANOE_TEST_PACKAGE_TEST_MODEL",
+          "CANOE_TEST_PACKAGE_TEST_UNIT"
         ]
       },
       "fileExtension": ".zip"
@@ -91,6 +97,33 @@
         ],
         "cardinality": "one",
         "required": true
+      },
+      {
+        "id": "WORKBOOK",
+        "nameCN": "刷写参数表",
+        "mediaTypes": [
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ],
+        "cardinality": "one",
+        "required": true
+      },
+      {
+        "id": "TAMPER_HW",
+        "nameCN": "硬件兼容性测试软件",
+        "mediaTypes": [
+          "application/octet-stream"
+        ],
+        "cardinality": "one",
+        "required": false
+      },
+      {
+        "id": "TAMPER_SW",
+        "nameCN": "软件兼容性测试软件",
+        "mediaTypes": [
+          "application/octet-stream"
+        ],
+        "cardinality": "one",
+        "required": false
       },
       {
         "id": "REPORT",

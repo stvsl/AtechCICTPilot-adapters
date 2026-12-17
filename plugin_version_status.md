@@ -54,9 +54,9 @@
     },
     {
       "package_id": "flash_parameter_config",
-      "base_version": "1.2.0",
+      "base_version": "1.2.1",
       "build_number": 5,
-      "content_sha256": "a6dccb092fa73e7471d97441e5237fb154bd3a528f002f47ded8baa7c39f90da"
+      "content_sha256": "ad7a75aaa148ac76790b0490ebf9febeeb152f8edc7ec21bdf7ee0d46fa18964"
     }
   ]
 }

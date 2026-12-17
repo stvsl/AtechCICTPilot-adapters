@@ -3,6 +3,8 @@ import * as task from "@atech/task";
 import {validate} from "../ui/model.mjs";
 import {writeWorkbook} from "../ui/workbook.mjs";
 import {pack} from "./pack.js";
+import {maxProjectBytes, projectTargets} from "./project.mjs";
+import {geelyVariants} from "./geely.mjs";
 
 function unique(items, label) {
     if (items.length !== 1) throw new Error(`${label} 需要唯一匹配，实际找到 ${items.length} 项`);
@@ -85,10 +87,13 @@ function mediaFiles(root, isChery, values) {
             if (!file) throw new Error(folder + " 缺少 S19");
             files[key] = file;
         }
-        for (const kind of ["HW", "SW"]) {
-            const name = files.CfgAppFile1.name.slice(0, -4) + "_Tamper" + kind + ".s19";
-            files["CfgTamper" + kind + "CompatibilityAppFile"] = unique(all.filter(f => f.type === "file" &&
-                f.uri.toLowerCase() === (root + "/" + name).toLowerCase()), name);
+        const app = files.CfgAppFile1;
+        if (app.size * 3 > maxProjectBytes) throw new Error("APP 和两份测试软件已超过工程打包上限");
+        task.info(`正在从 ${app.name} 独立生成 TamperHW 和 TamperSW`);
+        const variants = geelyVariants(fs.readBytes(app.uri), () => task.checkCancelled());
+        for (const [kind, bytes] of Object.entries(variants)) {
+            const name = app.name.slice(0, -4) + "_Tamper" + kind + ".s19";
+            files["CfgTamper" + kind + "CompatibilityAppFile"] = {name, size:bytes.length, bytes, slot:"TAMPER_" + kind};
         }
     }
     const names = new Set();
@@ -128,35 +133,53 @@ export function run() {
     const files = mediaFiles(mediaRoot(task.input("media"), prefix + "media"), isChery, values);
     task.info(`${oem} / ${platform} / ${model}：已读取配置模板，正在创建工程副本`);
     const root = stageProject(task.input("project"), prefix + "project");
-    const entries = fs.list(root, true);
-    const book = unique(entries.filter(e => e.type === "file" && e.name.toLowerCase() === "bootloadertest.xlsx"), "工程中的 BootloaderTest.xlsx");
-    const suffix = "/05_parameter/03_excel/bootloadertest.xlsx";
-    const base = book.uri.slice(0, book.uri.toLowerCase().endsWith(suffix) ? -suffix.length : -book.name.length - 1);
-    const dir = base + "/09_FlashFiles";
+    const {book, created, flash: dir} = projectTargets(root, fs.list(root, true));
+    const workbook = book.slice(root.length + 1);
+    const flashName = dir.slice(dir.lastIndexOf("/") + 1);
     if (!fs.exists(dir)) fs.mkdir(dir);
     const old = fs.list(dir, false);
     const replacements = [];
     for (const [key, file] of Object.entries(files)) {
+        task.checkCancelled();
         const matches = old.filter(f => f.name.toLowerCase() === file.name.toLowerCase());
         if (matches.length && (matches.length !== 1 || matches[0].type !== "file")) throw new Error("目标名称冲突：" + file.name);
         const name = matches.length ? matches[0].name : file.name;
-        fs.copy(file.uri, dir + "/" + name, true);
+        const target = dir + "/" + name;
+        if (file.slot) fs.writeBytes(target, file.bytes, !!matches.length);
+        else fs.copy(file.uri, target, !!matches.length);
         const sep = isChery ? "\\" : "\\\\";
-        values[key] = ["..", "09_FlashFiles", name].join(sep);
-        replacements.push({key, name, bytes:file.size, action:matches.length ? "覆盖" : "新增"});
+        values[key] = ["..", flashName, name].join(sep);
+        const item = {key, name, bytes:file.size, action:matches.length ? "覆盖" : "新增"};
+        if (file.slot) {
+            item.slot = file.slot;
+            item.generatedFrom = files.CfgAppFile1.name;
+        }
+        replacements.push(item);
     }
-    task.info("正在更新参数表：" + book.uri);
+    task.info((created ? "正在从配置模板新建参数表：" : "正在更新参数表：") + workbook);
     const warnings = [];
-    const bytes = writeWorkbook(template, oem, platform, model, values, message => {
+    function warn(message) {
         warnings.push(message);
         task.warning(message);
-    });
-    fs.writeBytes(book.uri, bytes, true);
+    }
+    const bytes = writeWorkbook(template, oem, platform, model, values, warn);
+    fs.writeBytes(book, bytes, !created);
+    if (created) warn(`原工程没有参数表，已在副本中新建 ${workbook}。请确认工程会读取该表。`);
     task.checkCancelled();
-    task.info("正在打包完整工程");
     pack(root, "artifact://Flash-Configured.zip");
-    const report = {oem, platform, model, warnings, workbook:book.uri.slice(root.length+1), fields:Object.keys(values).filter(key => values[key] !== ""), replacements};
+    // 只从已完成的工程副本取发布件，保证独立下载和工程引用的是同一版本。
+    fs.copy(book, "artifact://BootloaderTest.xlsx", true);
+    const generated = replacements.filter(item => item.slot);
+    for (const {name} of generated) fs.copy(dir + "/" + name, "artifact://" + name, true);
+    const report = {oem, platform, model, warnings, workbook, workbookAction:created ? "新增" : "覆盖",
+        fields:Object.keys(values).filter(key => values[key] !== ""), replacements};
     fs.writeText("artifact://changes.json", JSON.stringify(report, null, 2), true);
+    task.checkCancelled();
+    task.publish("WORKBOOK", "artifact://BootloaderTest.xlsx", "BootloaderTest.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "");
+    for (const {slot, name} of generated) {
+        task.publish(slot, "artifact://" + name, name, "application/octet-stream", "");
+    }
     task.publish("ENGINEERING", "artifact://Flash-Configured.zip", "Flash-Configured.zip", "application/zip", "");
     task.publish("REPORT", "artifact://changes.json", "changes.json", "application/json", "");
     task.info("工程生成完成，原始输入未修改");

@@ -4,7 +4,7 @@
 
 先在「工程包管理」准备刷写工程和参数配置两个版本。在任务模块打开该节点的任务设置，填写以下三项。
 
-- `project` 选择「CANoe 刷写工程」`CANOE_FLASH_PACKAGE`，工程 ZIP 必须含唯一的 `BootloaderTest.xlsx`。
+- `project` 选择「CANoE Test Model 工程」（`CANOE_TEST_PACKAGE_TEST_MODEL`）或「CANoE Test Unit 工程」（`CANOE_TEST_PACKAGE_TEST_UNIT`）。允许不带参数表的单工程包，定位规则见下文。
 - `media` 在「刷写测试文件夹」点击「选择文件夹」，选中下文所示目录。浏览器按目录结构打包并上传为本次任务文件。更换素材时在任务中重新选择文件夹并保存。
 - `config` 选择「刷写参数表配置」`FLASH_PARAMETER_CONFIG`，通过配置页导入 Excel 并保存参数 ZIP。只有这一项启用配置界面。
 
@@ -24,14 +24,30 @@
 
 ## 本次任务
 
-1. 选择刷写工程目录或 ZIP，允许带顶层目录。工程内须有唯一 `BootloaderTest.xlsx`，通常位于 `05_Parameter/03_Excel/`。
+1. 选择刷写工程目录或 ZIP，允许带顶层目录。只替换工程副本 `05_Parameter/03_Excel/BootloaderTest.xlsx`，其他位置的同名备份保持不变。存在多个标准参数表时请先选择单个工程。
 2. 在「项目选择」中依次选择厂商、平台和车型（奇瑞为 CAN / ETH）。同平台切换车型会载入新车型的基础参数，保留 DID 和原表；覆盖已有值前可取消。更换厂商或平台后，请重新选择下级项目。不支持的平台不能保存。
 3. 导入不超过 2 MiB 的 `.xlsx` 或 `.xlsm` 参数表。两平台导入或更换文件时只回填匹配的非空 DID，不改基础参数。空白或缺失的 DID 保留当前值，更换文件后请核对。若要按原表恢复基础参数和 DID，点击「从原表恢复」。覆盖已填值前均可取消。
 4. 应用或确定后，`config` 存储 ZIP，根目录包含 `config.json` 和原始 `template.xlsx`。重开可恢复，执行时无需原 Excel 路径。旧版仅 JSON 的配置包不能直接使用，请重选车型并导入工作簿。
-5. 选择刷写素材根目录，按下列规则整理。运行后检查 `Flash-Configured.zip` 及 `changes.json`。上传表格是新参数表的底稿，留空参数不覆盖底稿。配置保留原始字节，工程仅输出无宏 XLSX，不支持数字签名或宏工作表。工程中原表不参与合并，源工程及导入的文件均不被原地修改。
+5. 选择刷写素材根目录，按下列规则整理。运行后检查下列发布产物。上传表格是新参数表的底稿，留空参数不覆盖底稿。配置保留原始字节，工程仅输出无宏 XLSX，不支持数字签名或宏工作表。工程中原表不参与合并，源工程及导入的文件均不被原地修改。
+
+## 发布产物
+
+- `WORKBOOK`：新版 `BootloaderTest.xlsx`，与工程内的参数表逐字节一致。
+- `TAMPER_HW` / `TAMPER_SW`：仅吉利 1.0，每份独立下载。两份都是兼容性负向测试文件，不是生产软件。
+- `ENGINEERING`：`Flash-Configured.zip` 保留输入工程的层级与其他文件；下游工程输入仍绑定这个槽位。
+- `REPORT`：`changes.json` 记录参数表位置、各软件文件的新增或覆盖、生成来源和发布槽位。
+
+## 工程缺少参数表时
+
+插件根据 `.cfg` 文件定位工程根。若配置放在 `01_ProjectCfg`、`project`、`cfg`、`proj` 或 `pkg` 子目录，以其上一级为根；否则以配置所在目录为根。多个配置可以共用一个根。没有配置、出现多个根或目标路径冲突时，插件停止并提示检查工程。
+
+例如 `EXXX_NM/project/E22H_Test.cfg` 对应的副本会新增 `EXXX_NM/05_Parameter/03_Excel/BootloaderTest.xlsx`，素材放在 `EXXX_NM/09_FlashFiles/`，原配置和用例路径不变。`changes.json` 的 `workbookAction` 标明「新增」或「覆盖」。新增表格不会改写 CANoe 测试逻辑，也不表示该工程会读取此表或支持刷写。
+
+打包前按解压并写入素材后的文件总大小检查，插件上限为 256 MiB、65,534 个文件及目录，运行阶段限时 10 分钟。压缩包大小不等于展开大小，超限时请检查是否打包了不需要的历史日志或报告。
 
 ## 素材目录
 
-- 吉利：`01_DriverOrSBL`、`03_TestVersion_APP`、`05_TestVersion_CAL` 各取一份 S19，优先取各目录的 `FlashFile` 子目录。同时在根目录提供与 APP 同主名、带 `_TamperHW.s19`、`_TamperSW.s19` 后缀的已有文件。
+- 吉利：`01_DriverOrSBL`、`03_TestVersion_APP`、`05_TestVersion_CAL` 各取一份 S19，优先取各目录的 `FlashFile` 子目录。以本次 APP 为共同原件，分别生成 `<APP主名>_TamperHW.s19` 和 `<APP主名>_TamperSW.s19`，不读取根目录中已有的同名文件。找不到 BCM 或计数器记录、目标长度或校验错误时停止，不复用旧件。
+- 吉利工作簿的 `FlashPath` 页 C4、C5、C6、C34、C35 依次指向同一工程 `09_FlashFiles` 中的 Driver、APP、CAL、TamperHW、TamperSW。
 - 奇瑞：`01_DriverOrSBL`、`03_TestVersion_APP`、`10_OldVersion_APP`、`07_Tamper_Integrity_APP`、`06_Tamper_Compatibility_APP` 下面分别取 `FlashFile/*.hex` 和 `RSA/*.rsa`。十六进制签名写为连续大写字符；缺少签名时沿用原值，请核对。至少提供一个 HEX。
-- 同一位置多个候选会报错，避免误用。文件复制到工程的 `09_FlashFiles`，重名文件只在工程副本中覆盖。不生成或修改固件，不执行刷写。
+- 同一位置多个候选会报错，避免误用。文件写入工程的 `09_FlashFiles`，重名文件只在工程副本中覆盖。奇瑞按原版使用已提供的 HEX，不生成新的 HEX。插件不执行刷写。
