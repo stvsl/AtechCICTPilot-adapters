@@ -152,6 +152,47 @@ function fixture(mode) {
     return { configuration, root, module, other, chosen, sibling, cousin, group, nested };
 }
 
+function xmlTarget(name, title) {
+    return { name, title, module: "module", groups: [{name: "group"}, {name: "nested"}],
+        casePath: ["cfg", "module", "group", "nested", name], executionNodeId: "id_" + name };
+}
+
+test("XML 同组标题与另一用例同名时，单选、反选和全选都按 Name 绑定", async () => {
+    const state = fixture("communication");
+    const a = xmlTarget("case_02", "case_05");
+    const b = xmlTarget("case_05", "case_05");
+    Object.assign(state.chosen.properties, {Name: a.name, Title: a.title});
+    Object.assign(state.sibling.properties, {Name: b.name, Title: b.title});
+    for (const targets of [[a], [b], [a, b], [b, a]]) {
+        const names = targets.map(item => item.name);
+        assert.deepEqual(await configureFixture(state.configuration, names, targets),
+            [a, b].filter(item => targets.includes(item)).map(item => item.name));
+        assert.equal(state.chosen.get("Enabled"), targets.includes(a));
+        assert.equal(state.sibling.get("Enabled"), targets.includes(b));
+    }
+});
+
+test("XML 缺少目标 Name 时，错误标题不能把另一个具名用例勾上", async () => {
+    const state = fixture("communication");
+    state.root.set("Enabled", true);
+    state.sibling.properties.Title = "sibling";
+    const target = xmlTarget("missing", "sibling");
+    await assert.rejects(configureFixture(state.configuration, [target.name], [target]),
+        /唯一定位.*group.*nested.*missing.*预期 1.*匹配 0/);
+    assert.match(messages.at(-1), /选择未完成.*missing/);
+    assert.deepEqual(await configureFixture(state.configuration, ["chosen"]), ["chosen"]);
+});
+
+test("XML 没有可读 Name 时只允许唯一的标题匹配，歧义时停止当前批次", async () => {
+    const state = fixture("communication");
+    const target = xmlTarget("case", "标题");
+    Object.assign(state.chosen.properties, {Name: "", Title: target.title});
+    assert.deepEqual(await configureFixture(state.configuration, [target.name], [target]), ["标题"]);
+    Object.assign(state.sibling.properties, {Name: "", Title: target.title});
+    await assert.rejects(configureFixture(state.configuration, [target.name], [target]),
+        /唯一定位.*case.*预期 1.*匹配 2/);
+});
+
 for (const mode of ["communication", "vtest"]) {
     test(`${mode} 单选在启用模块及多级父组后保持只有一个用例勾选`, async () => {
         const state = fixture(mode);

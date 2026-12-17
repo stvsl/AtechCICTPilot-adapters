@@ -203,20 +203,25 @@ function locate(rows, schema, key, selector, writing) {
         return row;
     }
     if (schema === chery) return rows.find(row => row.key === key || row.label === selector);
-    return rows.find(row => row.key === key) || (!writing && rows.find(row => row.label === selector));
+    if (writing) return rows.find(row => row.key === key);
+    // 吉利原版按 B 列建索引，同名取末行；找不到变量时才按 A 列中文名取首行。
+    for (let i = rows.length - 1; i >= 0; i--) {
+        if (rows[i].key === key) return rows[i];
+    }
+    return rows.find(row => row.label === selector);
 }
 
 function sheetPath(book, schema, sheet) {
     return book.paths[sheet] || (sheet === "DIDData" && schema === geely && book.paths.DIDDatasheet);
 }
 
-// 两个平台均直接读取工作簿实际值，不将未填写的字段替换为车型预设。
-export function readWorkbook(bytes, oem, platform, model) {
+// 选择文件时仅回填 DID；只有显式恢复原表才读取基础参数。
+export function readWorkbook(bytes, oem, platform, {didOnly = false} = {}) {
     const schema = layout(oem, platform);
     const book = openWorkbook(bytes);
     if (!book.paths.FlashPath) throw new Error("参数表缺少 FlashPath 工作表");
     const result = {};
-    const sheets = ["General", "Special", "DIDData"];
+    const sheets = didOnly ? ["DIDData"] : ["General", "Special", "DIDData"];
     for (const sheet of sheets) {
         const path = sheetPath(book, schema, sheet);
         if (!path) continue;

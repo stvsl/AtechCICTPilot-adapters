@@ -4,7 +4,7 @@
   "DefaultFailAction": "stop",
   "PackageNameCN": "刷写参数表配置工具",
   "PackageNameEN": "Flash Parameter Configuration",
-  "PackageVersion": "1.1.3",
+  "PackageVersion": "1.2.0",
   "DescriptionCN": "按厂商、平台和车型导入 Excel 参数表，结合刷写素材输出配置后的工程副本。",
   "DescriptionEN": "Generate a test project using a manufacturer, platform, vehicle and Excel parameter template.",
   "CapabilityNameCN": "刷写参数表配置",
@@ -32,6 +32,11 @@
   },
   "PlatformEngineeringInfo": [
     {
+      "EngineeringPackageId": "CANOE_FLASH_PACKAGE",
+      "EngineeringPackageNameCN": "CANoe 刷写工程",
+      "EngineeringPackageNameEN": "CANoe Flash Project"
+    },
+    {
       "EngineeringPackageId": "FLASH_PARAMETER_CONFIG",
       "EngineeringPackageNameCN": "刷写参数表配置",
       "EngineeringPackageNameEN": "Flash Parameter Configuration",
@@ -45,21 +50,35 @@
       "required": true,
       "nameCN": "刷写工程（ZIP 或目录）",
       "platform": {
-        "type": "EngineeringPackage"
-      }
+        "type": "EngineeringPackage",
+        "tags": [
+          "CANOE_FLASH_PACKAGE"
+        ]
+      },
+      "fileExtension": ".zip"
     },
     {
       "id": "media",
       "type": "directory",
       "nameCN": "刷写测试文件夹",
-      "required": true
+      "required": true,
+      "platform": {
+        "type": "Original",
+        "transfer": "zip"
+      }
     },
     {
       "id": "config",
       "nameCN": "刷写参数（含 Excel 参数表）",
       "type": "config_view",
       "required": true,
-      "fileExtension": ".zip"
+      "fileExtension": ".zip",
+      "platform": {
+        "type": "EngineeringPackage",
+        "tags": [
+          "FLASH_PARAMETER_CONFIG"
+        ]
+      }
     }
   ],
   "Outputs": {

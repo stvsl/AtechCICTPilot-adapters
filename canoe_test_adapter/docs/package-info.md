@@ -3,7 +3,7 @@
 本文说明 [PackageInfo.json](../PackageInfo.json) 的字段、任务输入、设备配置和
 运行时权限，供插件维护者、平台对接人员和测试设备配置人员使用。说明对应当前
 源码清单：`ManifestVersion = 2`、`PackageId = canoe_test_adapter`、基础版本
-`PackageVersion = 1.2.0`。
+`PackageVersion = 1.4.2`。
 
 清单描述插件“提供什么能力、需要什么输入、允许调用什么工具”；执行阶段由
 [StepConfig.groovy](../StepConfig.groovy) 定义，具体行为由
@@ -22,6 +22,7 @@
 | `SelfExaminationAbility` | 声明是否具备设备自检能力 |
 | `PackageIcon` / `DefaultTimeOut` / `DefaultFailAction` | 图标与 CT 工作流节点默认超时、默认失败行为 |
 | `RequirementProperty` | 定义每次任务提供的输入 |
+| `Outputs.Publications` | 声明可多次发布的 `CANOE_REPORT`（含 BLF）和执行摘要 |
 | `OnDeviceProperty` | 定义测试设备侧配置 |
 
 JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能直接加入注释、尾随
@@ -35,7 +36,7 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 | `PackageId` | 字符串 | `canoe_test_adapter` | 插件唯一标识；构建目标为 `plugin_canoe_test_adapter` |
 | `PackageNameCN` | 字符串 | `CANoe 测试适配器` | 中文显示名称 |
 | `PackageNameEN` | 字符串 | `CANoe Test Adapter` | 英文显示名称 |
-| `PackageVersion` | 字符串 | `1.2.0` | 源清单中的基础版本 |
+| `PackageVersion` | 字符串 | `1.4.2` | 源清单中的基础版本 |
 | `DescriptionCN` | 字符串 | `按工程清单顺序执行 CANoe 测试并逐工程发布报告` | 中文功能简介 |
 | `DescriptionEN` | 字符串 | `Execute CANoe projects in project plan order and publish each project report` | 英文功能简介 |
 | `Author` | 字符串 | `DOTRUST` | 作者或维护组织 |
@@ -49,7 +50,7 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 `PackageVersion`、`Runtime.ApiVersion`、`CANOE_VERSION` 是三个独立概念：分别是
 插件基础版本、宿主脚本 API 版本、设备安装的 CANoe 主版本。
 
-完整版本由基础版本加四位构建轮次组成，例如 `1.0.0_0001`；源码清单里只写基础版本 `1.2.0`，
+完整版本由基础版本加四位构建轮次组成，例如 `1.4.2_0001`。源码清单里只写基础版本 `1.4.2`，
 不要手工附加轮次。轮次由打包器按内容摘要推进：内容变化才加一轮，未变化保持原版本。
 内容摘要与变更标记记录在插件仓库的 `plugin_version_status.md`，对外变更记录在各插件的
 `CHANGELOG.md`。
@@ -146,7 +147,8 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 | --- | --- | --- | --- | --- | --- | --- |
 | `CANOE_PROJECT` | CANoe 工程文件 | `project` | 是 | `.zip` | `EngineeringPackage` | 两个工程包 ID，见第 3 节 |
 | `TEST_CASE_PATHS` | 平台测试用例子树 | `case_selection` | 否 | — | `CaseSelection` | 空数组 |
-| `CANOE_REPORT_TYPE` | CANoe 测试报告类型 | `enum_multi` | 是 | `vtestreport`、`XML`、`HTML`、`PDF` | `Original` | 空数组 |
+| `CANOE_REPORT_TYPE` | CANoe 测试报告类型 | `enum_multi` | 是 | `vtestreport`、`XML`、`HTML`、`PDF`、`BLF` | `Original` | 空数组 |
+| `CANOE_ENABLE_RECORDING` | 主动启用 BLF 录制按钮 | `boolean` | 否 | `true`、`false` | `Original` | 空数组 |
 
 ### 6.1 CANOE_PROJECT
 
@@ -172,13 +174,20 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 | `XML` | CANoe XML 报告 | XML 报告 |
 | `HTML` | CANoe HTML 报告 | HTML 报告 |
 | `PDF` | CANoe Report Viewer PDF 报告 | PDF 报告 |
+| `BLF` | BLF 测量日志 | 发布本批工程日志和插件补录分卷，可单选 |
 
-`vtestreport` 为小写，其余三个 ID 为大写，不要用显示名称代替。清单未声明默认
+`vtestreport` 为小写，其余 ID 为大写，不要用显示名称代替。清单未声明默认
 选项；不能因 `required = true` 就假定自动选择全部格式。报告转换还需要相应工具
 可用，声明权限并不代表机器已安装这些工具。
 
 每个工程结束后分别收集和发布所选报告；最终结果及报告目录见
 [报告和结果](project-package.md#报告和结果)。
+
+### 6.4 CANOE_ENABLE_RECORDING
+
+此开关默认关闭。开启时按配置检查已有录制，仅在工程未录制 BLF 时尝试补录。
+仅当 `CANOE_REPORT_TYPE` 包含 `BLF` 时才发布和回传 BLF，关闭补录时也能回传工程本批生成的日志。
+开关不修改工程已有的日志路径、触发条件和过滤器。详见 [BLF 测量日志](execution.md#blf-测量日志)。
 
 ## 7. 设备配置 OnDeviceProperty
 
@@ -249,10 +258,11 @@ ZIP 解压到宿主工作区的 `workspace://canoe-test/project`，具体工程�
 | --- | --- |
 | `CANOE_PROJECT` | `canoe-project.zip` 文件 |
 | `TEST_CASE_PATHS` | 可选平台用例 V2 选择子树 |
-| `CANOE_REPORT_TYPE` | 同时选择 `vtestreport` 和 `HTML` |
+| `CANOE_REPORT_TYPE` | 同时选择 `vtestreport`、`HTML` 和 `BLF` |
+| `CANOE_ENABLE_RECORDING` | `true`，允许插件按需补录 BLF |
 
 这组配置表示：在 CANoe 19 环境中新建实例，依工程计划执行任务，并逐工程发布
-原生报告与 HTML 报告。若 COM 注册需切换，运行期间还需要批准 Windows UAC。
+原生报告、HTML 报告和本批产生的 BLF。若 COM 注册需切换，运行期间还需要批准 Windows UAC。
 
 ## 10. 修改与校验
 

@@ -1,4 +1,4 @@
-import {geely, chery} from "./workbook.mjs";
+import {geely, chery, readWorkbook} from "./workbook.mjs";
 import {zipSync, strToU8, strFromU8} from "./vendor/portable-xlsx.mjs";
 
 const projects = {
@@ -123,6 +123,11 @@ function defaults() {
 export const platforms = {吉利: "1.0平台", 奇瑞: "EEA5.0"};
 const storageKey = "flash.presets.v1";
 
+export function isBuiltinParameter(oem, key) {
+    const layout = schema({oem, platform: platforms[oem]});
+    return Object.hasOwn(layout.General, key) || Object.hasOwn(layout.Special, key);
+}
+
 export function projectTree(library) {
     const tree = JSON.parse(JSON.stringify(catalog));
     for (const [brand, version] of Object.entries(platforms)) {
@@ -131,34 +136,40 @@ export function projectTree(library) {
     return tree;
 }
 
-export function createConfig(oem = "吉利", platform = platforms[oem], model, library = defaults()) {
-    const names = Object.keys(library[oem].models);
-    model ??= names.includes("SX11-A7") ? "SX11-A7" : names[0];
+export function createConfig(oem = "", platform = "", model = "", library) {
     const config = {};
     selectModel(config, oem, platform, model, library);
-    return validate(config);
+    return config;
 }
 
 export function selectModel(config, oem, platform, model, library) {
     const previous = config.oem === oem && config.platform === platform ? config.values : null;
     Object.assign(config, {oem, platform, model, values: {}, labels: {}});
     const layout = schema(config);
-    if (!layout) return;
-    const {labels, models} = library[oem];
+    if (!layout || !model) return;
+    const {labels, models} = (library ?? defaults())[oem];
     if (!Object.hasOwn(models, model)) throw new Error("未找到车型预设");
     config.labels = {...labels};
-    // 切换车型只建立字段，载入预设必须由用户主动触发。
-    for (const key of Object.keys(labels)) config.values[key] = "";
+    // 基础参数取选中车型的独立副本，同平台已填写的 DID 不随车型切换。
+    config.values = {...models[model]};
     for (const key of Object.keys(layout.DIDData)) config.values[key] = previous?.[key] ?? "";
 }
 
-export function applyPreset(config, library) {
-    const preset = library[config.oem].models[config.model];
-    if (!preset) throw new Error("当前车型已从全局预设中移除。");
-    // 旧任务可能有不同的字段定义，仅更新共有字段，不改 DID。
-    for (const key of Object.keys(config.labels)) {
-        if (Object.hasOwn(preset, key)) config.values[key] = preset[key];
+// 先生成候选值，取消覆盖时不改动当前参数和工作簿。
+export function workbookValues(config, bytes, {restore = false} = {}) {
+    const {oem, platform} = config;
+    const data = readWorkbook(bytes, oem, platform, {didOnly: !restore});
+    if (!restore) return {values: {...config.values, ...data}, count: Object.keys(data).length};
+
+    const values = {...config.values};
+    const layout = schema(config);
+    let count = 0;
+    for (const key of Object.keys(values)) {
+        if (!(key in layout.General || key in layout.Special || key in layout.DIDData)) continue;
+        values[key] = data[key] ?? "";
+        if (values[key] !== "") count++;
     }
+    return {values, count};
 }
 
 export function checkName(name) {
@@ -230,6 +241,14 @@ export function readLibrary(storage) {
 export function saveLibrary(storage, submitted) {
     if (!storage) throw new Error("宿主未提供插件设置存储，无法保存。");
     const library = validateLibrary(JSON.parse(submitted));
+    // 只保护已有的内置项，避免旧设置缺项时阻断其他编辑。
+    for (const [oem, {labels}] of Object.entries(readLibrary(storage))) {
+        for (const key of Object.keys(labels)) {
+            if (isBuiltinParameter(oem, key) && !Object.hasOwn(library[oem].labels, key)) {
+                throw new Error(`${oem} · ${platforms[oem]}：内置参数 ${key} 不能删除或改名。`);
+            }
+        }
+    }
     storage.setItem(storageKey, JSON.stringify(library));
 }
 
@@ -254,6 +273,8 @@ function taskOnly(config) {
 }
 
 export function buildArchive(config, template) {
+    if (!config.oem || !config.platform || !config.model) throw new Error("请先选齐厂商、平台和车型。");
+    if (!schema(config)) throw new Error("请选择支持刷写配置的平台。");
     if (!(template instanceof Uint8Array) || !template.length) throw new Error("请先导入 Excel 参数表。");
     const json = strToU8(JSON.stringify(taskOnly(config)));
     if (Math.max(json.length, template.length) > 2 * 1024 * 1024) throw new Error("配置或模板超过宿主单文件上限 2 MiB。");
@@ -275,7 +296,7 @@ export function loadConfig({selection, config, storage}) {
         config = JSON.parse(strFromU8(new Uint8Array(get("config.json"))));
         template = new Uint8Array(get("template.xlsx"));
     } else if (config == null || (typeof config === "object" && !Array.isArray(config) && !Object.keys(config).length)) {
-        config = createConfig("吉利", platforms.吉利, undefined, library);
+        return {config: createConfig(), template, library, warning};
     }
     return {config: taskOnly(config), template, library, warning};
 }

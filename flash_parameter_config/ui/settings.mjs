@@ -1,5 +1,5 @@
 import {connectConfigView} from "./config-view.mjs";
-import {platforms, readLibrary, saveLibrary} from "./model.mjs";
+import {isBuiltinParameter, platforms, readLibrary, saveLibrary} from "./model.mjs";
 import {editModel, addParameter, removeParameter, parameterRows, parameterLibrary} from "./presets.mjs";
 
 const $ = id => document.getElementById(id);
@@ -139,7 +139,7 @@ function askDelete(tr, row, index, used, trigger) {
     bar.addEventListener("confirm", () => {
         if (confirmation !== target || target.brand !== oem || definitions[oem][index] !== row) return;
         dismiss();
-        removeParameter(definitions[oem], models(), row);
+        removeParameter(oem, definitions[oem], models(), row);
         renderDefinitions();
         const next = $("rows").rows[Math.min(index, definitions[oem].length - 1)];
         (next?.querySelector("ate-input") ?? $("addParam")).focus();
@@ -161,15 +161,24 @@ function renderDefinitions() {
     rows.forEach((row, index) => {
         const tr = body.insertRow();
         const prefix = `第 ${index + 1} 行`;
+        const builtin = isBuiltinParameter(oem, row.id);
         const key = field(`${prefix}参数名`, row.key, value => { row.key = value; });
+        if (builtin) key.setAttribute("readonly", "");
         key.setAttribute("placeholder", "请输入参数名");
         tr.insertCell().append(key);
         tr.insertCell().append(field(`${prefix}注释`, row.label, value => { row.label = value; }));
         const used = all.filter(values => values[row.id].trim()).length;
         tr.insertCell().textContent = `${used} / ${all.length}`;
+        const action = tr.insertCell();
+        if (builtin) {
+            const hint = document.createElement("small");
+            hint.textContent = "内置参数";
+            action.append(hint);
+            return;
+        }
         const remove = button("删除", "danger", () => askDelete(tr, row, index, used, remove));
         remove.setAttribute("aria-label", `删除${prefix}参数`);
-        tr.insertCell().append(remove);
+        action.append(remove);
     });
 }
 

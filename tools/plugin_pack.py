@@ -488,7 +488,11 @@ def validate_local_project(manifest: dict) -> None:
     if projects or "LocalScanDirProperty" in manifest:
         engineering = [d for d in fields if isinstance(d.get("platform"), dict)
                        and d["platform"].get("type") == "EngineeringPackage"]
-        if (len(projects) != 1 or projects != engineering or not is_identifier(projects[0].get("id"))
+        # 用例和扫描根绑定唯一工程。普通任务可同时带配置等附属工程包。
+        bound = "LocalScanDirProperty" in manifest or any(
+            isinstance(d.get("platform"), dict) and d["platform"].get("type") == "CaseSelection" for d in fields)
+        if (len(projects) != 1 or projects[0] not in engineering or (bound and projects != engineering)
+                or not is_identifier(projects[0].get("id"))
                 or sum(d.get("id") == projects[0]["id"] for d in fields) != 1):
             raise contract("project / LocalScanDirProperty requires one EngineeringPackage input of type project")
     if "LocalScanDirProperty" not in manifest:

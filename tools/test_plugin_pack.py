@@ -80,6 +80,14 @@ class LocalProjectTest(unittest.TestCase):
     def test_project_without_scan_root(self):
         field = {"type": "project", "id": "P", "platform": {"type": "EngineeringPackage"}}
         pack.validate_local_project({"RequirementProperty": [field]})
+        extra = [{"id": "media", "type": "directory", "platform": {"type": "Original", "transfer": "zip"}},
+                 {"id": "config", "type": "config_view", "platform": {"type": "EngineeringPackage"}}]
+        pack.validate_local_project({"RequirementProperty": [field, *extra]})
+        with self.assertRaises(pack.PackError):
+            pack.validate_local_project({"RequirementProperty": [field, *extra, dict(field, id="P2")]})
+        with self.assertRaises(pack.PackError):
+            pack.validate_local_project({"RequirementProperty": [field, *extra, {
+                "id": "cases", "type": "case_selection", "platform": {"type": "CaseSelection"}}]})
         with self.assertRaises(pack.PackError):
             pack.validate_local_project({"OnDeviceProperty": [field]})
         with self.assertRaises(pack.PackError):

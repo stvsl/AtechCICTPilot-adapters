@@ -1,5 +1,7 @@
 import { deadline } from "@atech/utils/time.js";
 import { selectedCases, selectionItems } from "./canoe_test/automation_selection.js";
+import { blfSnapshot, collectBlfLogs } from "./canoe_test/blf_logs.js";
+import { BlfRecorder, recordingEnabled } from "./canoe_test/blf_recorder.js";
 import { openFaultDiagnostic } from "./sdk/canoe/open_diagnostics.js";
 import { CaseResults } from "@atech/utils/results.js";
 import { progressInRange } from "@atech/utils/progress.js";
@@ -58,12 +60,14 @@ const REPORT_TYPE_VTESTREPORT = "vtestreport";
 const REPORT_TYPE_XML = "XML";
 const REPORT_TYPE_HTML = "HTML";
 const REPORT_TYPE_PDF = "PDF";
+const REPORT_TYPE_BLF = "BLF";
 // 必须与 PackageInfo.json 中 CANOE_REPORT_TYPE.values 的 ID 及顺序一致。
 const SUPPORTED_REPORT_TYPES = [
     REPORT_TYPE_VTESTREPORT,
     REPORT_TYPE_XML,
     REPORT_TYPE_HTML,
-    REPORT_TYPE_PDF
+    REPORT_TYPE_PDF,
+    REPORT_TYPE_BLF
 ];
 
 function createRunState() {
@@ -96,6 +100,9 @@ function createBatchState() {
         generatedReports: [],
         reportErrors: [],
         reportFileTracker: new ReportFileTracker(),
+        blfBaseline: null,
+        recorder: null,
+        measurementStarted: false,
         testStarted: false,
         expectedResultCount: 0,
         selectedTestCases: [],
@@ -211,7 +218,11 @@ function reportsDirectoryUri() {
 }
 
 function nativeReportRequested() {
-    return run.reportTypes.length > 0;
+    return run.reportTypes.some(type => type !== REPORT_TYPE_BLF);
+}
+
+function blfRequested() {
+    return run.reportTypes.includes(REPORT_TYPE_BLF);
 }
 
 function reportFileSnapshot(uris = null, baseline = false) {
@@ -221,6 +232,9 @@ function reportFileSnapshot(uris = null, baseline = false) {
                 .filter((uri) => fs.exists(uri))
                 .map((uri) => fs.stat(uri))
             : fs.list(run.projectRootUri, true);
+        // 报告与 BLF 共用测量开始前的同一次工程枚举，日志归属按批次独立判断。
+        if (baseline && blfRequested()) batch.blfBaseline = blfSnapshot(entries);
+        if (!nativeReportRequested()) return [];
         return entries
             .filter((entry) => entry.type === "file"
                 && isNativeReportUri(entry.uri))
@@ -231,7 +245,12 @@ function reportFileSnapshot(uris = null, baseline = false) {
             }));
     } catch (error) {
         // 缺失基线会把历史报告误识别为新报告，原地执行必须先完整记录原有文件。
-        if (baseline && run.projectRootUri.startsWith("input://")) throw error;
+        if (baseline && blfRequested()) {
+            const warning = `无法建立 BLF 基线，本批跳过工程目录日志，${errorMessage(error)}`;
+            batch.activeProject.LogWarnings.push(warning);
+            task.warning(warning);
+        }
+        if (baseline && nativeReportRequested() && run.projectRootUri.startsWith("input://")) throw error;
         debug(`查找报告时无法检查工程文件，${errorMessage(error)}`);
         return [];
     }
@@ -775,7 +794,7 @@ async function generateSelectedReports({ignoreCancellation = false,
     });
     registerNativeReports(nativeReportUris);
 
-    if (nativeReportUris.length === 0 && run.reportTypes.length > 0) {
+    if (nativeReportUris.length === 0 && nativeReportRequested()) {
         addReportError("CANoe 未生成原生测试报告");
     }
     if (run.reportTypes.includes(REPORT_TYPE_VTESTREPORT)
@@ -881,7 +900,9 @@ async function configureVtest(configurations) {
     if (target && target.profile && batch.testConfiguration.call("GetCurrentVariantProfile") !== target.profile) {
         throw new Error("CANoe Variant Profile 在勾选后已改变");
     }
-    batch.testConfigurationReport = optionalProperty(batch.testConfiguration, "Report");
+    if (nativeReportRequested()) {
+        batch.testConfigurationReport = optionalProperty(batch.testConfiguration, "Report");
+    }
 }
 
 function configureCommunication(environments) {
@@ -1125,6 +1146,8 @@ function prepareProjectExecution(index) {
         ExecutionError: "",
         ReportErrors: [],
         Reports: [],
+        Logs: [],
+        LogWarnings: [],
         Artifacts: [],
         ReportsCollected: false
     };
@@ -1174,11 +1197,38 @@ function updateProjectOutcome() {
     batch.activeProject.Reports = batch.generatedReports.map((report) => ({
         Type: report.type,
         Uri: report.uri
-    }));
+    })).concat(batch.activeProject.Logs.map(log => ({Type: REPORT_TYPE_BLF, Uri: log.Uri})));
     batch.activeProject.Status = batch.activeProject.Completed
             && batch.activeProject.ExecutionError === ""
             && batch.activeProject.ReportErrors.length === 0
         ? "passed" : "failed";
+}
+
+async function closeMeasurementAndLogs() {
+    let stopped = false;
+    const started = batch.measurementStarted;
+    try {
+        await canoe.closeConfiguration({timeoutMs: CANOE_MEASUREMENT_STOP_TIMEOUT_MS});
+        stopped = true;
+    } finally {
+        // 测量未能启动或未确认已停止时也应释放本批录制块。
+        batch.measurementStarted = false;
+        batch.recorder?.close(stopped);
+    }
+    // 录制和发布独立。所有收尾路径都在确认停测后统一判断两种来源是否允许发布。
+    if (!started || !blfRequested()) return;
+    if (batch.recorder?.root) {
+        collectBlfLogs(batch.recorder.root, new Map(), batch.activeProject, true);
+    }
+    if (batch.blfBaseline !== null) {
+        collectBlfLogs(run.projectRootUri, batch.blfBaseline, batch.activeProject);
+    }
+    const project = batch.activeProject;
+    if (!project.Logs.length && !project.LogWarnings.length) {
+        const warning = "本批未取得所选的 BLF，请检查工程录制状态和日志输出目录";
+        project.LogWarnings.push(warning);
+        task.warning(warning);
+    }
 }
 
 async function closeProjectResources() {
@@ -1221,14 +1271,15 @@ async function closeProjectResources() {
         const activeConfigurationUri = String(canoe.configurationUri || "");
         if (activeConfigurationUri.toLowerCase() === batch.configurationUri.toLowerCase()) {
             try {
-                await canoe.closeConfiguration({
-                    timeoutMs: CANOE_MEASUREMENT_STOP_TIMEOUT_MS
-                });
+                await closeMeasurementAndLogs();
             } catch (error) {
                 if (cleanupError === null || isFatalProjectError(error)) {
                     cleanupError = error;
                 }
             }
+        } else {
+            batch.recorder?.close(false);
+            batch.measurementStarted = false;
         }
     } finally {
         release(batch.testConfigurationReport);
@@ -1334,6 +1385,8 @@ async function startMeasurement() {
         readyTimeoutMs: CANOE_AUTOMATION_READY_TIMEOUT_MS,
         startTimeoutMs: CANOE_MEASUREMENT_START_TIMEOUT_MS
     });
+    batch.measurementStarted = true;
+    batch.recorder?.start();
     if (running) {
         debug("测量已在运行");
     }
@@ -1354,6 +1407,10 @@ async function configure() {
     const reportFileBaseline = reportFileSnapshot(null, true);
     batch.reportFileTracker = new ReportFileTracker(
         reportFileBaseline, CANOE_REPORT_STABLE_OBSERVATIONS);
+    if (recordingEnabled()) {
+        batch.recorder = new BlfRecorder(batch.activeProject);
+        batch.recorder.prepare(canoe.configuration);
+    }
     debug(`测试配置完成（${batch.testMode === "communication" ? "通信测试" : "vTESTstudio"}）`);
 }
 
@@ -1373,6 +1430,7 @@ async function execute() {
             batch.pendingCases.set(item.nodeId, item);
         }
         await wait.until(() => {
+            batch.recorder?.checkProjectRecording();
             pollTestCases();
             task.progress(progressInRange(10, 95, batch.results.length, batch.expectedResultCount,
                 batch.activeProject.Index - 1, run.configurationPlans.length));
@@ -1544,7 +1602,7 @@ async function collectCurrentProjectArtifacts() {
             clearInterruptedCase();
         }
     }
-    if (batch.testStarted) {
+    if (batch.testStarted && nativeReportRequested()) {
         try {
             await generateSelectedReports({
                 ignoreCancellation: task.isCancelled(),
@@ -1558,18 +1616,13 @@ async function collectCurrentProjectArtifacts() {
             }
             addReportError(`生成 CANoe 报告失败，${errorMessage(error)}`);
         }
-    } else {
+    } else if (!batch.testStarted) {
         debug("测试未启动，跳过报告收集");
     }
     publishSelectedReports();
     batch.activeProject.ReportsCollected = true;
-    batch.activeProject.ReportErrors = batch.reportErrors.slice();
-    batch.activeProject.Reports = batch.generatedReports.map((report) => ({
-        Type: report.type,
-        Uri: report.uri
-    }));
     updateProjectOutcome();
-    debug(`当前工程产物收集完成，共 ${batch.generatedReports.length} 份报告`);
+    debug(`当前工程原生及转换报告收集完成，共 ${batch.generatedReports.length} 份`);
 }
 
 export async function collectArtifacts() {
@@ -1582,6 +1635,14 @@ export async function collectArtifacts() {
             addReportError(errorMessage(error));
             updateProjectOutcome();
             task.warning(`无法收集 CANoe 最终报告，${errorMessage(error)}`);
+        }
+    }
+    // 宿主中断工程阶段后仍会执行补收，此时正常收尾可能尚未运行。
+    if (batch.measurementStarted || batch.recorder?.collection) {
+        try {
+            await closeMeasurementAndLogs();
+        } catch (error) {
+            appendProjectExecutionError(`结束测量并补收日志失败，${errorMessage(error)}`);
         }
     }
     updateProjectOutcome();
@@ -1619,6 +1680,13 @@ export async function cleanup() {
         }
     } catch (error) {
         task.warning(`无法停止 CANoe 测试，${errorMessage(error)}`);
+    }
+    if (batch.measurementStarted || batch.recorder?.collection) {
+        try {
+            await closeMeasurementAndLogs();
+        } catch (error) {
+            task.warning(`清理 BLF 录制失败，${errorMessage(error)}`);
+        }
     }
     try {
         await canoe.close({

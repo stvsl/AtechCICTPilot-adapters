@@ -9,8 +9,7 @@ function unique(items, label) {
     return items[0];
 }
 
-function readConfig() {
-    const dir = "temp://config";
+function readConfig(dir) {
     fs.extractZip(task.input("config"), dir);
     const entries = fs.list(dir, true);
     const required = ["config.json", "template.xlsx"];
@@ -36,6 +35,20 @@ function signature(entry) {
     const text = fs.readText(entry.uri).trim().split(/[\s,]+/).map(v => v.replace(/^0x/i, "")).join("").toUpperCase();
     if (!/^(?:[0-9A-F]{2})+$/.test(text) || text.length > 32767) throw new Error("无效的十六进制签名：" + entry.name);
     return text;
+}
+
+// 离线选择目录，平台上传文件夹时自动打包。兼容多带一层根目录的归档。
+function mediaRoot(source, root) {
+    if (fs.stat(source).type === "directory") return source;
+    fs.extractZip(source, root);
+    const entries = fs.list(root, false).filter(item => item.name !== "__MACOSX" && item.name !== ".DS_Store");
+    if (entries.length === 1 && entries[0].type === "directory") {
+        const name = entries[0].name.toLowerCase();
+        if (!versions.some(([part]) => name.includes(part.toLowerCase())) && !name.includes("05_testversion_cal")) {
+            return entries[0].uri;
+        }
+    }
+    return root;
 }
 
 function mediaFiles(root, isChery, values) {
@@ -88,8 +101,7 @@ function mediaFiles(root, isChery, values) {
 }
 
 // 目录输入也只对副本写入。保留工程包外层目录及非目标资源。
-function stageProject(source) {
-    const root = "temp://project";
+function stageProject(source, root) {
     if (fs.stat(source).type === "file") {
         fs.extractZip(source, root);
     } else {
@@ -106,14 +118,16 @@ function stageProject(source) {
 }
 
 export function run() {
-    const {config, template} = readConfig();
+    // 同一任务的多个节点共用临时根，重跑也不能复用上次解压的文件。
+    const prefix = `temp://flash-${Date.now()}-${Math.random().toString(36).slice(2)}-`;
+    const {config, template} = readConfig(prefix + "config");
     const {oem, platform, model} = config;
     const values = {...config.values};
     const isChery = oem === "奇瑞" && platform === "EEA5.0";
     if (!isChery && !(oem === "吉利" && platform === "1.0平台")) throw new Error("未实现的平台：" + oem + platform);
-    const files = mediaFiles(task.input("media"), isChery, values);
+    const files = mediaFiles(mediaRoot(task.input("media"), prefix + "media"), isChery, values);
     task.info(`${oem} / ${platform} / ${model}：已读取配置模板，正在创建工程副本`);
-    const root = stageProject(task.input("project"));
+    const root = stageProject(task.input("project"), prefix + "project");
     const entries = fs.list(root, true);
     const book = unique(entries.filter(e => e.type === "file" && e.name.toLowerCase() === "bootloadertest.xlsx"), "工程中的 BootloaderTest.xlsx");
     const suffix = "/05_parameter/03_excel/bootloadertest.xlsx";

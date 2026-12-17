@@ -6,7 +6,7 @@
     "PackageId": "canoe_test_adapter",
     "PackageNameCN": "CANoe 测试适配器",
     "PackageNameEN": "CANoe Test Adapter",
-    "PackageVersion": "1.4.1",
+    "PackageVersion": "1.4.2",
     "DescriptionCN": "按工程清单顺序执行 CANoe 测试并逐工程发布报告",
     "DescriptionEN": "Execute CANoe projects in project plan order and publish each project report",
     "Author": "DOTRUST",
@@ -188,9 +188,25 @@
                     "id": "PDF",
                     "nameCN": "CANoe Report Viewer PDF 报告",
                     "nameEN": "CANoe Report Viewer PDF Report"
+                },
+                {
+                    "id": "BLF",
+                    "nameCN": "BLF 测量日志",
+                    "nameEN": "BLF Measurement Log"
                 }
             ],
             "required": true,
+            "platform": {
+                "type": "Original",
+                "tags": []
+            }
+        },
+        {
+            "id": "CANOE_ENABLE_RECORDING",
+            "nameCN": "主动启用 BLF 录制按钮",
+            "nameEN": "Actively Enable BLF Recording",
+            "type": "boolean",
+            "required": false,
             "platform": {
                 "type": "Original",
                 "tags": []

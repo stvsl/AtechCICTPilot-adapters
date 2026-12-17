@@ -30,11 +30,16 @@ cmake --build --preset=dev-fast --target plugin_canoe_test_adapter
 中至少选择一种报告格式。需要筛选用例时，在 `TEST_CASE_PATHS` 中选择平台用例树中的项目。用例树由离线提供器
 从 CANoe 工程包解析，并在 Automation 执行阶段再次核对实际用例。
 选择值使用 V2 名称子树，CANoe 的 `tcid` 不参与选择。子树保留重复叶子，执行时匹配全部用例。
+XML 用例按分组和 `Name` 定位。即使标题重复或误填成其他用例的名称，仍按用例树中的名称执行。
 “测试详情”会在启动 CANoe 前按 CFG 列出已选用例，收到用例判定后更新通过或失败状态。
 
 本机扫描可选配 `LOCAL_PROJECT_ROOT`。离线任务也可直接选择其他工程目录。
 目录模式下 CANoe 直接打开原配置，可能修改工程文件。插件仅读取本次新增或更新的
 原生报告，转换和清理都在任务工作区进行。
+
+需要回传 BLF 时，请在“CANoe 测试报告类型”中勾选“BLF 测量日志”。可以单选或与其他格式一起选。
+“主动启用 BLF 录制按钮”（`CANOE_ENABLE_RECORDING`）默认关闭。开启后，插件仅在工程没有录制 BLF 时尝试补录。
+未选 BLF 时，即使已开启补录也不会发布或回传 BLF。选中后可在「报告/BLF」查看分卷。详情见[执行说明](docs/execution.md)。
 
 清单字段、任务输入、设备配置与运行时权限见
 [PackageInfo.json 说明](docs/package-info.md)。

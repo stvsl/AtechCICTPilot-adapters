@@ -20,10 +20,9 @@
     #required.ready, #status { color: var(--atech-success); }
     #importError, #warning, #error, #review { margin-bottom: 10px; }
 
-    #tools { margin-bottom: 14px; }
-    #tools > div { flex: 1 1 190px; }
-    #tools small { display: block; }
-    #fields { max-height: max(270px, calc(100vh - 180px)); overflow: auto; padding: 2px 5px 4px 2px; }
+    #prompt { color: var(--atech-muted); text-align: center; padding: 32px 16px; }
+    #business { margin-top: 0; }
+    #fields { max-height: max(270px, calc(100vh - 156px)); overflow: auto; padding: 2px 5px 4px 2px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,245px),1fr)); align-items: end; gap: 12px 18px; }
     .grid > [name=CfgReportTitle] { grid-column: 1 / -1; }
     section + section:not([hidden]) { margin-top: 16px; }
@@ -44,7 +43,7 @@
     <div id="editor" hidden>
       <aside id="inputs">
         <ate-panel title="项目选择"><div id="levels"></div></ate-panel>
-        <ate-panel id="importer">
+        <ate-panel id="importer" hidden>
           <div class="line spread"><strong>Excel 参数表</strong><small id="required">必选</small></div>
           <div id="source"></div>
           <div class="line">
@@ -61,13 +60,10 @@
         <ate-alert id="warning" type="warning" hidden></ate-alert>
         <ate-alert id="error" type="error" hidden></ate-alert>
         <ate-confirm id="review" hidden></ate-confirm>
-        <ate-panel id="business">
+        <ate-panel id="prompt" hidden>请依次选择厂商、平台和车型，选定车型后自动加载参数。</ate-panel>
+        <ate-panel id="business" hidden>
           <ate-tabs id="tabs" aria-label="本次任务参数">
             <div data-tab="base" data-label="基础参数">
-              <div class="line spread" id="tools">
-                <div><strong id="vehicle"></strong><small>仅替换同名基础参数，不改 DID</small></div>
-                <ate-button id="load">载入车型预设</ate-button>
-              </div>
               <div id="fields">
                 <section><strong>常规参数</strong><div class="grid" id="general"></div></section>
                 <section><strong>专项参数</strong><div class="grid" id="special"></div></section>

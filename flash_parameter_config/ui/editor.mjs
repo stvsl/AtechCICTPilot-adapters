@@ -1,6 +1,5 @@
 import {connectConfigView} from "./config-view.mjs";
-import {schema, applyPreset, projectTree, selectModel, loadConfig, buildArchive} from "./model.mjs";
-import {readWorkbook} from "./workbook.mjs";
+import {schema, projectTree, selectModel, loadConfig, buildArchive, workbookValues} from "./model.mjs";
 
 const $ = id => document.getElementById(id);
 const lifecycle = new AbortController();
@@ -27,7 +26,7 @@ function showFile() {
     $("required").textContent = ready ? "已导入" : "必选";
     $("required").classList.toggle("ready", ready);
     $("source").classList.toggle("ready", ready);
-    $("source").textContent = source || "导入后自动填写基础参数和 DID。";
+    $("source").textContent = source || "导入时仅回填 DID，保留基础参数。";
     $("fileHint").textContent = ready ? `${Math.ceil(template.length / 1024)} KB · ${/\.xlsm$/i.test(source) ? "输出为无宏 XLSX" : "恢复基础参数和 DID"}` : ".xlsx / .xlsm，最大 2 MiB";
     $("importExcel").hidden = ready;
     $("replaceExcel").hidden = $("refill").hidden = !ready;
@@ -56,69 +55,76 @@ function resolve(accept) {
     bridge?.changed();
 }
 
-function replaced(values) {
-    return Object.entries(config.values).filter(([key, value]) => value !== "" && values[key] !== value).length;
+function replaced(values, previous = config.values) {
+    return Object.entries(previous).filter(([key, value]) => value !== "" && values[key] !== value).length;
 }
 
 function selection(id, label, names, value, change) {
     const field = document.createElement("ate-select");
     field.id = id;
     field.setAttribute("label", label);
-    field.append(...names.map(name => new Option(name, name)));
-    if (!names.length) field.append(new Option("暂无选项", ""));
+    const placeholder = new Option(`请选择${label}`, "");
+    placeholder.disabled = placeholder.hidden = true;
+    field.append(placeholder, ...names.map(name => new Option(name, name)));
     field.disabled = !names.length;
     field.value = value;
     field.addEventListener("change", () => change(field.value));
     return field;
 }
 
-function choose(oem, platform, model) {
-    const platforms = tree[oem];
-    platform ??= Object.keys(platforms)[0] ?? "";
-    const switching = oem !== config.oem || platform !== config.platform;
-    const draft = switching && drafts.get(schema({oem, platform}));
-    const names = platforms[platform] ?? [];
-    model ??= draft ? draft.config.model : names.includes("SX11-A7") ? "SX11-A7" : names[0] ?? "";
-    if (switching) {
-        if (schema(config)) drafts.set(schema(config), {config: {...config}, template, source});
-        template = draft?.template ?? null;
-        source = draft?.source ?? "";
-    }
-    const next = draft ? draft.config : {...config};
-    if (!draft) selectModel(next, oem, platform, model, library);
-    const count = switching ? 0 : replaced(next.values);
+function choose(oem, platform = "", model = "") {
+    // 上级变更只清空下级。用户明确选定车型后，才恢复同平台草稿或加载预设。
+    const current = schema(config);
+    const layout = schema({oem, platform});
+    const draft = model && layout ? drafts.get(layout) : null;
+    const previous = draft?.config ?? config;
+    const restore = draft && previous.model === model;
+    const next = {...previous};
+    if (!restore) selectModel(next, oem, platform, model, library);
+    const count = model && layout ? replaced(next.values, previous.values) : 0;
     if (count) $("model").value = config.model;
-    review(count ? `切换到 ${model} 会清空 ${count} 项基础参数，保留 DID 和原表。` : "", "确认切换", "model", () => {
+    review(count ? `切换到 ${model} 会按车型预设替换 ${count} 项已填基础参数，保留 DID 和原表。` : "", "确认切换", "model", () => {
+        if (current !== layout) {
+            if (current && config.model) drafts.set(current, {config, template, source});
+            template = null;
+            source = "";
+        }
+        if (draft) {
+            template = draft.template;
+            source = draft.source;
+            drafts.delete(layout);
+        }
         config = next;
         $("tabs").value = "base";
         render();
+        if (restore) message("status", "已恢复本次编辑的车型参数");
     });
 }
 
 function render() {
     const {oem, platform, model, values, labels} = config;
-    const names = tree[oem][platform] ?? [];
-    const missing = !names.includes(model);
+    const platforms = tree[oem] ?? {};
+    const names = platforms[platform] ?? [];
+    const missing = model && !names.includes(model);
     const layout = schema(config);
     $("levels").replaceChildren(
         selection("oem", "厂商", Object.keys(tree), oem, name => choose(name)),
-        selection("platform", "平台", Object.keys(tree[oem]), platform, name => choose(oem, name)),
-        selection("model", "车型", missing && model ? [model, ...names] : names, model, name => choose(oem, platform, name)),
+        selection("platform", "平台", Object.keys(platforms), platform, name => choose(oem, name)),
+        selection("model", "车型", missing ? [model, ...names] : names, model, name => choose(oem, platform, name)),
     );
     message("error");
     message("importError");
     message("status");
-    $("business").hidden = $("importer").hidden = !layout;
-    if (!layout) return message("warning", "此平台尚不支持刷写配置。请选择吉利 1.0平台或奇瑞 EEA5.0。");
-    message("warning", warning || (missing ? "此车型已从预设移除，仍可编辑任务中的参数。" : ""));
-    showFile();
-    const keys = Object.keys(labels);
-    $("empty").hidden = keys.length > 0;
-    $("load").hidden = missing || !keys.length;
-    $("vehicle").textContent = `${model} · 可选预设`;
-    $("tools").hidden = $("load").hidden;
     const groups = ["general", "special", "extra", "did"];
     for (const group of groups) $(group).replaceChildren();
+    const unsupported = (oem && !Object.keys(platforms).length) || (platform && !layout);
+    $("business").hidden = $("importer").hidden = !layout || !model;
+    $("prompt").hidden = Boolean(unsupported || model);
+    if (unsupported) return message("warning", "当前项目尚不支持刷写配置。请选择吉利 1.0平台或奇瑞 EEA5.0。");
+    message("warning", warning || (missing ? "此车型已从预设移除，仍可编辑任务中的参数。" : ""));
+    if (!model) return;
+    showFile();
+    $("empty").hidden = Object.keys(labels).length > 0;
     for (const [key, label] of Object.entries({...labels, ...layout.DIDData})) {
         const group = key in layout.General ? "general" : key in layout.Special ? "special" : key in layout.DIDData ? "did" : "extra";
         const field = document.createElement("ate-input");
@@ -140,32 +146,14 @@ function render() {
     }
 }
 
-function loadPreset() {
-    const next = {...config, values: {...config.values}};
-    applyPreset(next, library);
-    const count = replaced(next.values);
-    review(count ? `载入 ${config.model} 预设会替换 ${count} 项已填写的基础参数，DID 不变。` : "", "确认载入", "load", () => {
-        config = next;
-        render();
-        message("status", "已载入车型预设");
-    });
-}
-
 function refill(bytes, name) {
-    const {oem, platform, model} = config;
-    const data = readWorkbook(bytes, oem, platform, model);
-    const values = {...config.values};
-    const layout = schema(config);
-    let count = 0;
-    for (const key of Object.keys(values)) {
-        if (!(key in layout.General || key in layout.Special || key in layout.DIDData)) continue;
-        values[key] = data[key] ?? "";
-        if (values[key] !== "") count++;
-    }
+    const {values, count} = workbookValues(config, bytes, {restore: !name});
     const affected = replaced(values);
-    const operation = name ? `导入 ${name}` : "从原表恢复";
+    const question = name
+        ? `导入 ${name} 会替换 ${affected} 项已填 DID，保留基础参数和未匹配的 DID。`
+        : `从原表恢复会替换 ${affected} 项已填参数，原表中的空白项也会回填为空。`;
     const trigger = name ? (template ? "replaceExcel" : "importExcel") : "refill";
-    review(affected ? `${operation} 会替换 ${affected} 项已填参数，原表中的空白项也会回填为空。` : "", name ? "确认导入" : "确认恢复", trigger, () => {
+    review(affected ? question : "", name ? "确认导入" : "确认恢复", trigger, () => {
         config.values = values;
         if (name) {
             template = bytes;
@@ -173,8 +161,8 @@ function refill(bytes, name) {
             revision++;
         }
         render();
-        if (count) message("status", `已从原表回填 ${count} 项`);
-        else message("warning", "已导入文件，但未匹配到非空参数。请检查参数表和平台。");
+        if (count) message("status", `已从原表回填 ${count} 项${name ? " DID" : "参数"}`);
+        else message("warning", name ? "已导入文件，未匹配到非空 DID，现有参数保持不变。" : "原表中未匹配到非空参数。请检查参数表和平台。");
     });
 }
 
@@ -217,7 +205,6 @@ function initialize(context) {
         try { refill(template); }
         catch (error) { message("importError", error.message); }
     }, options);
-    $("load").addEventListener("click", loadPreset, options);
     $("tabs").addEventListener("tabchange", () => message("status"), options);
     $("review").addEventListener("confirm", () => resolve(true), options);
     $("review").addEventListener("cancel", () => resolve(false), options);
@@ -228,12 +215,11 @@ function archive(submitted) {
         const state = JSON.parse(submitted);
         if (state.reviewing) throw new Error("请先确认或取消参数替换。");
         if (state.reading || revision !== state.revision) throw new Error("参数表正在更新，请稍后保存。");
-        if (!schema(state.config)) throw new Error("请选择支持刷写配置的平台。");
         return buildArchive(state.config, template);
     } catch (error) {
-        if (!pending && schema(config)) {
+        if (!pending) {
             if (template) $("tabs").value = "base";
-            message(template ? "error" : "importError", error.message);
+            message(!template && !$("importer").hidden ? "importError" : "error", error.message);
         }
         throw error;
     }

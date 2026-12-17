@@ -42,8 +42,6 @@ function matchesGroup(group, labels) {
 
 function matchesLocation(target, candidate) {
     if (target.unit && !target.module && target.unit !== candidate.testUnit) return false;
-    if (![target.name, target.title].some(label => label
-            && (label === candidate.name || label === candidate.title))) return false;
     const groups = target.groups || [];
     if (!groups.length) return true;
     return groups.length === candidate.parents.length && groups.every((group, i) =>
@@ -52,13 +50,15 @@ function matchesLocation(target, candidate) {
 
 // 分组位置只用于扫描标识。运行时不能凭顺序猜测两个同名对象的身份。
 function bindTargets(targets, cases) {
-    const byLabel = new Map();
+    const byName = new Map();
+    const byTitle = new Map();
     for (const item of cases) {
-        for (const label of new Set([item.name, item.title])) {
-            if (!label) continue;
-            if (!byLabel.has(label)) byLabel.set(label, []);
-            byLabel.get(label).push(item);
-        }
+        // 有 Name 的用例只按名称定位，避免写错的标题指向另一条具名用例。
+        const index = item.name ? byName : byTitle;
+        const label = item.name || item.title;
+        if (!label) continue;
+        if (!index.has(label)) index.set(label, []);
+        index.get(label).push(item);
     }
     const groups = new Map();
     for (const target of targets) {
@@ -68,11 +68,17 @@ function bindTargets(targets, cases) {
     }
     for (const group of groups.values()) {
         const target = group[0];
-        const possible = new Set([target.name, target.title]
-            .flatMap(label => byLabel.get(label) || []));
-        const found = Array.from(possible).filter(item => matchesLocation(target, item));
-        if (found.length !== group.length || found.some(item => item.nodeId)) {
-            throw new Error("CANoe 用例名称路径无法唯一定位到全部预期执行项 " + target.name);
+        const inScope = item => matchesLocation(target, item);
+        let found = (byName.get(target.name) || []).filter(inScope);
+        if (!found.length) {
+            const labels = new Set([target.name, target.title]);
+            found = Array.from(labels).flatMap(label => byTitle.get(label) || []).filter(inScope);
+        }
+        const reused = found.some(item => item.nodeId);
+        if (found.length !== group.length || reused) {
+            throw new Error("CANoe 用例无法唯一定位：" + target.casePath.join(" / ")
+                + `（预期 ${group.length} 项，匹配 ${found.length} 项`
+                + (reused ? "，存在已绑定到其他路径的用例" : "") + "）");
         }
         found.forEach((item, index) => {
             item.nodeId = group[index].executionNodeId;
@@ -102,17 +108,15 @@ function writeState(object, enabled) {
     }
 }
 
-function caseInfo(object, xml, needTitle) {
-    const name = String(propertyOr(object, xml ? ["Name"] : ["Caption", "Name"], "")
-        || (xml && needTitle && optionalProperty(object, "Title")) || "");
-    const title = xml && needTitle ? String(optionalProperty(object, "Title") || name) : name;
+function caseInfo(object, xml, explicit) {
+    const name = String(propertyOr(object, xml ? ["Name"] : ["Caption", "Name"], "") || "");
+    const title = xml && explicit && !name ? String(optionalProperty(object, "Title") || "") : "";
     return { name, title };
 }
 
 function readTree(units, xml, targets, verify, tick) {
     const explicit = targets.length > 0;
     const cases = [];
-    const needTitle = xml && explicit && targets.some(item => item.title && item.title !== item.name);
     // 仅 VXT 提供了完整的 XML 分组路径。无路径的目标保留全树匹配。
     const prune = xml && explicit && targets.every(item => item.groups?.length);
     function walk(collection, owner, testUnit, parents, enabled, paths) {
@@ -122,7 +126,7 @@ function readTree(units, xml, targets, verify, tick) {
             const checked = stateOf(object, explicit);
             const node = { object, checked, selected: false };
             if (leaf) {
-                const objectName = caseInfo(object, xml, needTitle);
+                const objectName = caseInfo(object, xml, explicit);
                 const item = { ...objectName, object, owner, testUnit,
                     parents, enabled: enabled && checked,
                     location: JSON.stringify([testUnit, cases.length, objectName.name]) };
@@ -151,7 +155,10 @@ function readTree(units, xml, targets, verify, tick) {
         return { object: unit, checked, children, start, end: cases.length };
     });
     bindTargets(targets, cases);
-    for (const item of cases) delete item.parents;
+    for (const item of cases) {
+        if (!item.name) item.name = item.title;
+        delete item.parents;
+    }
     for (const root of roots) {
         root.selected = cases.slice(root.start, root.end).some(item => item.nodeId);
     }

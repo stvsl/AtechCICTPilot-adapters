@@ -86,8 +86,10 @@ cfg 并按 cfg 分别计算停滞超时；上报失败不影响解析结果。�
 `TestEnvironment`，执行其中启用的测试用例。
 ## 报告和结果
 
-`CANOE_REPORT_TYPE` 是必填多选项，至少选择 `vtestreport`、`XML`、`HTML`、`PDF` 中的一种。
-每个工程结束后，适配器生成并发布该工程所选的报告。产物位于
+`CANOE_REPORT_TYPE` 是必填多选项，至少选择 `vtestreport`、`XML`、`HTML`、`PDF`、`BLF` 中的一种。
+勾选 `BLF` 后才发布并回传本次得到的 BLF，文件位于 `artifact://canoe-test/reports/blf/`。
+`CANOE_ENABLE_RECORDING` 只控制插件是否主动补录。单选 `BLF` 时无需等待原生测试报告。
+每个工程结束后，适配器生成并发布该工程所选的其他报告。其他报告位于
 `artifact://canoe-test/reports/<cfg 文件名（不含扩展名）>/`，例如 `project/flash1.cfg`
 对应 `reports/flash1/`。文件夹保留配置原名中的中文、空格和标点；同名配置（不区分大小写）
 按执行顺序追加 `-2`、`-3` 等编号，并跳过其他配置原本使用的名称，避免报告互相覆盖。

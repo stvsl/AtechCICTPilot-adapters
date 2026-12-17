@@ -1,4 +1,4 @@
-import {checkName, platforms, schema} from "./model.mjs";
+import {checkName, isBuiltinParameter, platforms, schema} from "./model.mjs";
 
 export function editModel(library, oem, model, mode, name) {
     const {models} = library[oem];
@@ -28,9 +28,10 @@ export function addParameter(rows, models) {
     rows.push({id, key: "", label: ""});
 }
 
-export function removeParameter(rows, models, row) {
+export function removeParameter(oem, rows, models, row) {
     const index = rows.indexOf(row);
     if (index < 0) return;
+    if (isBuiltinParameter(oem, row.id)) throw new Error(`内置参数 ${row.id} 不能删除。`);
     rows.splice(index, 1);
     for (const values of Object.values(models)) delete values[row.id];
 }
@@ -59,4 +60,3 @@ export function parameterLibrary(library, definitions) {
     }
     return result;
 }
-
