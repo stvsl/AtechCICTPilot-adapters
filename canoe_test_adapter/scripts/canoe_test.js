@@ -53,7 +53,6 @@ const CANOE_REPORT_GENERATION_TIMEOUT_MS = 120000;
 const CANOE_REPORT_SETTLE_TIMEOUT_MS = 15000;
 // 长时间没有新判定时重取用例元素句柄，避免 CANoe 重建测试对象后一直读到旧值。
 const CANOE_TEST_CASE_REFRESH_STALL_MS = 60000;
-const CANOE_REPORT_CONVERSION_TIMEOUT_MS = 120000;
 const CANOE_REPORT_CONVERSION_RETRY_INTERVAL_MS = 1000;
 const CANOE_REPORT_STABLE_OBSERVATIONS = 3;
 const REPORT_TYPE_VTESTREPORT = "vtestreport";
@@ -484,21 +483,13 @@ async function runReportViewer(nativeReportUri, option, outputUri, type,
     if (!fs.exists(nativeReportUri)) {
         throw new Error(`找不到 CANoe 报告查看器需要的源报告 ${nativeReportPath}`);
     }
-    const timeoutMs = CANOE_REPORT_CONVERSION_TIMEOUT_MS;
-    const budget = deadline(timeoutMs, task.monotonicMs);
-    let attempt = 0;
-    let lastFailure = "";
-    while (true) {
+    // 转换不另设时限。宿主等待进程时仍检查任务取消，重试前也要检查。
+    for (let attempt = 1; ; ++attempt) {
         task.checkCancelled();
-        if (attempt > 0 && budget.remainingMs() === 0) {
-            throw new Error(lastFailure);
-        }
         if (fs.exists(outputUri)) {
             // 每次尝试都清理目标，避免把失败尝试留下的文件误判为成功结果。
             fs.remove(outputUri);
         }
-        ++attempt;
-        const remaining = Math.max(1, budget.remainingMs());
         const result = cli.run({
             executable,
             arguments: [
@@ -506,7 +497,7 @@ async function runReportViewer(nativeReportUri, option, outputUri, type,
                 `${option}=${fs.nativePath(outputUri)}`
             ],
             workingDirectoryUri: reportWorkRootUri(),
-            timeoutMs: remaining
+            timeoutMs: 0
         });
         if (!result.crashed && result.exitCode === 0) {
             if (!fs.exists(outputUri)) {
@@ -520,19 +511,16 @@ async function runReportViewer(nativeReportUri, option, outputUri, type,
         }
 
         const failure = reportViewerFailure(result, type, nativeReportPath);
-        lastFailure = failure;
         if (fs.exists(outputUri)) {
             // 失败尝试可能留下不完整文件，立即清理，避免污染后续产物收集。
             fs.remove(outputUri);
         }
-        const retryRemaining = budget.remainingMs();
-        if (!isTransientReportViewerFailure(result) || retryRemaining <= 1) {
+        if (!isTransientReportViewerFailure(result)) {
             throw new Error(failure);
         }
         debug(`报告查看器第 ${attempt} 次尝试未就绪，正在重试生成 ${type}，`
             + failure);
-        await wait.delay(Math.min(CANOE_REPORT_CONVERSION_RETRY_INTERVAL_MS,
-                                  retryRemaining - 1));
+        await wait.delay(CANOE_REPORT_CONVERSION_RETRY_INTERVAL_MS);
     }
 }
 
@@ -648,7 +636,7 @@ function runHtmlTransform(xmlUri, outputUri, executable, stylesheet) {
             nativeFileUri(fs.nativePath(outputUri))
         ],
         workingDirectoryUri: reportWorkRootUri(),
-        timeoutMs: CANOE_REPORT_CONVERSION_TIMEOUT_MS
+        timeoutMs: 0
     });
     if (result.crashed || result.exitCode !== 0) {
         throw new Error(sabCommandFailure(result, xmlPath));
@@ -685,7 +673,7 @@ function htmlInput(xmlUri, originals, dir) {
                 script,
                 "-Viewer", reportToolPath(reportViewerExecutable())],
             workingDirectoryUri: dir,
-            timeoutMs: CANOE_REPORT_CONVERSION_TIMEOUT_MS
+            timeoutMs: 0
         });
         if (result.crashed || result.exitCode !== 0) {
             throw new Error(cliResultText(result) || `退出码 ${result.exitCode}`);

@@ -11,6 +11,7 @@
 
 需要 Windows、CANoe 和相应测试工程 / 授权。当前支持主版本 **15、16、17、18、19、20**；
 报告转换还需要清单声明的 `sabcmd` 或 CANoe Test Report Viewer。
+报告转换不单独限时，仍可取消任务。原生报告落盘等待与重试规则见[报告处理说明](docs/execution.md#原生和转换报告落盘)。
 
 启动新实例时，适配器会先检查 `CANoe.Application` 当前注册的 `LocalServer32`。
 若它没有指向 `CANOE_VERSION` 对应的 `CANoe64.exe`，适配器将通过该安装目录下的

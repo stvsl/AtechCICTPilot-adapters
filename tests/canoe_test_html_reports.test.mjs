@@ -1,5 +1,5 @@
 import { resolveSync } from "./support/atech_hooks.mjs";
-/* 使用真实脚本的 HTML 转换入口，覆盖宿主返回 Win32 扩展路径时的命令参数。 */
+/* 使用真实报告转换入口，覆盖命令参数、长耗时转换与取消。 */
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
@@ -9,11 +9,16 @@ const runtimeStub = "data:text/javascript," + encodeURIComponent(`
     export const fixture = {};
     export function device() { return "19"; }
     export function activeTimeMs() { return 0; }
-    export const monotonicMs = activeTimeMs;
+    export function monotonicMs() { return fixture.now; }
     export function setPauseHandlers() {}
     export function info() {}
-    export function checkCancelled() {}
-    export function isCancelled() { return false; }
+    export function checkCancelled() { if (isCancelled()) throw new Error("任务已取消"); }
+    export function isCancelled() { return fixture.cancelled; }
+    export function sleep(ms) {
+        fixture.delays.push(ms);
+        fixture.now += ms;
+        if (fixture.cancelOnDelay) fixture.cancelled = true;
+    }
     export function warning(message) { fixture.warnings.push(message); }
     export function exists(uri) { return fixture.files.has(uri); }
     export function mkdir(uri) { fixture.created = uri; fixture.files.add(uri); }
@@ -33,6 +38,7 @@ const runtimeStub = "data:text/javascript," + encodeURIComponent(`
     }
     export function run(request) {
         fixture.requests.push(request);
+        fixture.onRun?.(request);
         if (request.executable === "powershell") {
             if (fixture.steps) fixture.files.add(request.workingDirectoryUri + "/steps.xml");
             return fixture.helperResult;
@@ -59,7 +65,7 @@ registerHooks({
         }
         // 仅测试装载暴露内部入口，生产脚本的导出契约保持原状。
         return { ...loaded, source: loaded.source + `
-            export { nativeFileUri, nativeReportFormat, convertNativeReports };
+            export { nativeFileUri, nativeReportFormat, convertNativeReports, runReportViewer };
             export function convertHtmlFixture(root, prefix, inputs, sources) {
                 run.projectRootUri = root;
                 batch.currentReportPrefix = prefix;
@@ -74,7 +80,7 @@ registerHooks({
 });
 
 const { fixture } = await import(runtimeStub);
-const { nativeFileUri, nativeReportFormat, convertHtmlFixture, convertNativeReports } = await import(entryUrl);
+const { nativeFileUri, nativeReportFormat, convertHtmlFixture, convertNativeReports, runReportViewer } = await import(entryUrl);
 
 for (const [name, input, expected] of [
     ["普通盘符路径", String.raw`C:\Program Files\Vector CANoe 19\Report\onepage.xslt`,
@@ -115,6 +121,11 @@ function resetFixture() {
         ]),
         files: new Set([xmlUri]),
         outputUri,
+        now: 0,
+        delays: [],
+        cancelled: false,
+        cancelOnDelay: false,
+        onRun: undefined,
         requests: [],
         copies: [],
         steps: true,
@@ -138,7 +149,7 @@ test("HTML 转换清除样式表和输入输出路径的扩展前缀后登记报
             "file:///C:/工作区/报告 (15.0)#100%-report.html"
         ],
         workingDirectoryUri: root,
-        timeoutMs: 120000
+        timeoutMs: 0
     }]);
     assert.deepEqual(fixture.removed, [outputUri]);
     assert.deepEqual(result, { reports: [{ type: "HTML", uri: outputUri }], errors: [] });
@@ -212,13 +223,52 @@ test("查看器只迁移临时副本，XML 来源仍指向原始报告", async (
     assert.deepEqual(result, [xmlUri]);
     assert.deepEqual(map.get(xmlUri), [original]);
     assert.equal(fixture.copies[0][0], original);
+    assert.equal(fixture.requests[0].timeoutMs, 0);
     assert.match(fixture.requests[0].arguments[0], /^-r=C:\/temp\/.+\/source.vtestreport$/);
+});
+
+function exportPdf() {
+    fixture.outputUri = `${root}/reports/result.pdf`;
+    return runReportViewer(xmlUri, "-p", fixture.outputUri, "PDF", fixture.executables.CANOE_REPORT_VIEWER);
+}
+
+test("PDF 转换超过原 120 秒仍可在查看器就绪后重试成功", async () => {
+    resetFixture();
+    fixture.onRun = () => {
+        fixture.now += 180000;
+        fixture.result = { exitCode: fixture.requests.length === 1 ? 104 : 0 };
+    };
+    await exportPdf();
+    assert.deepEqual(fixture.requests.map(request => request.timeoutMs), [0, 0]);
+    assert.deepEqual(fixture.delays, [1000]);
+    assert.deepEqual(fixture.removed, [fixture.outputUri]);
+    assert.ok(fixture.files.has(fixture.outputUri));
+});
+
+test("查看器重试间收到取消后不再启动转换", async () => {
+    resetFixture();
+    fixture.cancelOnDelay = true;
+    fixture.result = { exitCode: 104 };
+    await assert.rejects(exportPdf(), /任务已取消/);
+    assert.equal(fixture.requests.length, 1);
+    assert.ok(!fixture.files.has(fixture.outputUri));
+});
+
+test("查看器明确失败时立即返回诊断并清除残留 PDF", async () => {
+    resetFixture();
+    fixture.result = { exitCode: 5, standardErrorLocalText: "permission denied" };
+    await assert.rejects(exportPdf(), /退出码 5.*permission denied/);
+    assert.equal(fixture.requests.length, 1);
+    assert.deepEqual(fixture.delays, []);
+    assert.ok(!fixture.files.has(fixture.outputUri));
 });
 
 test("只用临时步骤 XML 生成 HTML，保留原始 XML 和原生文件", () => {
     resetFixture();
     const result = convertHtmlFixture(root, prefix, [xmlUri], sources);
     const [helper, transform] = fixture.requests;
+    assert.equal(helper.timeoutMs, 0);
+    assert.equal(transform.timeoutMs, 0);
     const dir = helper.workingDirectoryUri;
     assert.equal(fixture.resource, "plugin://scripts/canoe_test/report_steps.ps1");
     assert.deepEqual(fixture.script, [dir + "/report_steps.ps1", "\uFEFF# 测试步骤"]);

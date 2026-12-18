@@ -129,6 +129,11 @@ CANoe 在测试运行期间只写暂存报告，测试或 Measurement 结束后�
 识别（`report`、`reports` 或以它们结尾的编号目录），CANoe 的 `rpt<十六进制>.vtestreport`
 暂存文件与配置/数据库目录里的 XML 不会被当成最终报告。
 
+上述 120 秒仅用于等待原生报告落盘。查看器导出 XML、PDF，PowerShell 补充用例步骤以及
+`sabcmd` 转换 HTML 均不另设调用时限，仍受宿主任务取消及阶段控制。
+查看器返回 104 或 `IncompatibleReportException` 时每隔 1 秒重试，不限制累计转换时间；
+进程崩溃或其他错误不重试。
+
 VTEST 选择 HTML 时生成原生 vtestreport；只选 XML 时仍直接生成 XML。通信测试由工程决定原生格式。
 宿主包内资源没有直接的本机路径。插件先把提取脚本以带 BOM 的 UTF-8 写入本次临时目录，
 再交给 PowerShell 执行。XML 中的 skipped 不参与已执行用例的顺序匹配。成功时日志记录补充数量。
