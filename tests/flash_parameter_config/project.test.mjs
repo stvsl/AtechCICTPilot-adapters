@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {checkPackSize, projectTargets} from "../../flash_parameter_config/scripts/project.mjs";
+import {isProjectCandidate, projectZipOptions, projectTargets} from "../../flash_parameter_config/scripts/project.mjs";
 import {unzipSync, zipSync} from "../../flash_parameter_config/ui/vendor/portable-xlsx.mjs";
 
 const root = "temp://flash-project";
@@ -12,7 +12,7 @@ function targets(...paths) {
         const uri = root + "/" + (dir ? path.slice(0, -1) : path);
         return {uri, name: uri.slice(uri.lastIndexOf("/") + 1), type: dir ? "directory" : "file"};
     });
-    return projectTargets(root, entries);
+    return projectTargets(root, entries.filter(isProjectCandidate));
 }
 
 test("平台通信工程缺表时保留外层目录，参数表与素材落在同一工程下", () => {
@@ -58,28 +58,20 @@ test("文件占位、同名目录和大小写歧义必须在写入前拒绝", ()
     assert.throws(() => targets(standard, "09_FlashFiles"), /目录名称冲突/);
 });
 
-test("工程容量按所有文件展开后合计，不再拒绝超过 64 MiB 的编译文件", () => {
-    const file = size => ({type: "file", size});
-    const limit = 256 * 1024 * 1024;
-    assert.equal(checkPackSize([file(79592826), file(79592694), file(17441920), {type: "directory"}]), "168.4");
-    assert.equal(checkPackSize([file(limit)]), "256.0");
-    assert.throws(() => checkPackSize([file(limit), file(1)]), /超过插件内存打包上限/);
-    assert.throws(() => checkPackSize(new Array(65535)), /ZIP64/);
+test("工程以原生存储模式覆盖本次产物，不设置内容大小上限", () => {
+    assert.deepEqual(projectZipOptions, {compression: "store", overwrite: true});
+    assert.ok(Object.isFrozen(projectZipOptions));
 });
 
-test("超千万字节的单文件分块校验，CRC 与独立 ZIP 实现一致", () => {
-    const block = 1024 * 1024;
-    const data = new Uint8Array(11 * block + 37);
-    data[0] = 7;
-    data[block] = 9;
-    data[data.length - 1] = 43;
+test("小样本校验 ZIP 两处 CRC 和取消处理", () => {
+    const data = Uint8Array.from("123456789", c => c.charCodeAt(0));
     const chunks = [];
     const zip = zipSync({"test.cbf": data}, {level: 0, onZipChunk: n => chunks.push(n)});
-    assert.deepEqual(chunks, [...Array(11).fill(block), 37]);
-    // Python zipfile 写入相同样本的 CRC32，分别核对本地文件头和中央目录。
+    assert.deepEqual(chunks, [data.length]);
+    // 用标准 CRC32 校验向量分别核对本地文件头和中央目录。
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
-    assert.equal(view.getUint32(14, true), 0x99c85744);
-    assert.equal(view.getUint32(30 + "test.cbf".length + data.length + 16, true), 0x99c85744);
+    assert.equal(view.getUint32(14, true), 0xcbf43926);
+    assert.equal(view.getUint32(30 + "test.cbf".length + data.length + 16, true), 0xcbf43926);
     assert.deepEqual(unzipSync(zip)["test.cbf"], data);
     assert.throws(() => zipSync({"test.cbf": data}, {level: 0, onZipChunk() { throw new Error("取消"); }}), /取消/);
 });

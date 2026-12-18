@@ -1,5 +1,11 @@
 const workbookName = "BootloaderTest.xlsx";
 
+export function isProjectCandidate(entry) {
+    const name = entry.name.toLowerCase();
+    return name === workbookName.toLowerCase() || name.endsWith(".cfg") ||
+        name === "05_parameter" || name === "03_excel" || name === "09_flashfiles";
+}
+
 function directory(entries, parent, name) {
     const key = name.toLowerCase();
     const matches = entries.filter(e => e.name.toLowerCase() === key && e.uri === parent + "/" + e.name);
@@ -41,13 +47,4 @@ export function projectTargets(root, entries) {
     return {book, created: !books.length, flash: directory(entries, base, "09_FlashFiles")};
 }
 
-export const maxProjectBytes = 256 * 1024 * 1024;
-
-// 当前打包器会同时持有工程内容和完整 ZIP。读入文件前检查插件内存预算及 ZIP 条目数。
-export function checkPackSize(entries) {
-    if (entries.length >= 65535) throw new Error("工程条目过多，打包不支持 ZIP64");
-    const bytes = entries.reduce((total, item) => total + (item.type === "file" ? item.size : 0), 0);
-    const mib = bytes / (1024 * 1024);
-    if (bytes > maxProjectBytes) throw new Error(`工程内容 ${mib.toFixed(1)} MiB，超过插件内存打包上限 256 MiB`);
-    return mib.toFixed(1);
-}
+export const projectZipOptions = Object.freeze({compression: "store", overwrite: true});

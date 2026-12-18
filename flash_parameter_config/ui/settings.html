@@ -27,14 +27,24 @@
     .toolbar > div { flex: 1 1 240px; }
     strong { font-size: 14px; }
     small { display: block; line-height: 1.6; color: var(--atech-muted); }
-    ate-table { max-height: max(180px, calc(100vh - 219px)); border-radius: 6px; scroll-padding-top: 32px; }
+    ate-table { max-height: max(180px, calc(100vh - 278px)); border-radius: 6px; scroll-padding-top: 32px; }
+    #definitionTabs { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; align-items: center; }
+    #definitionTabs > [role=tablist] { margin: 0; }
+    #definitionTabs > [data-tab] { grid-column: 1 / -1; min-width: 0; }
+    #addParam { grid-area: 1 / 2; }
+    #parameters { max-height: max(180px, calc(100vh - 246px)); }
+    #definitionBody > small { margin-top: 6px; }
     table { table-layout: fixed; min-width: 480px; }
     th { position: sticky; top: 0; z-index: 1; }
     th, td { padding: 5px 9px; }
     tr:focus-within { background: var(--atech-disabled-fill); }
+    td.editable { height: 40px; cursor: text; white-space: pre-wrap; }
+    td.editable:hover { background: var(--atech-disabled-fill); }
+    td.editable:focus-visible { outline: 1px solid var(--atech-accent); outline-offset: -1px; }
+    td.editable:empty::after { content: "—"; color: var(--atech-muted); }
     #values th:first-child { width: 32%; }
     #values th:last-child { width: 38%; }
-    #parameters th:nth-child(3) { width: 126px; }
+    #usage { width: 126px; }
     #parameters th:last-child { width: 84px; }
     #parameters td:nth-child(n+3), #parameters th:nth-child(n+3) { text-align: center; }
     #deleteReview { margin-top: 8px; }
@@ -87,30 +97,42 @@
             </aside>
             <section>
               <ate-alert id="filtered" hidden>当前车型不在搜索结果中。请选择匹配的车型，或清空搜索。</ate-alert>
-              <div id="valueHeading" class="bar spread toolbar">
-                <div><strong id="current"></strong><small>仅修改此车型的预设。留空时不覆盖 Excel 原值。</small></div>
-                <small id="filled"></small>
-              </div>
-              <ate-table id="values">
-                <table aria-label="车型默认参数">
-                  <thead><tr><th>参数名</th><th>注释</th><th>默认值</th></tr></thead>
-                  <tbody id="valueRows"></tbody>
-                </table>
-              </ate-table>
+              <ate-tabs id="valueTabs" aria-label="默认值分组">
+                <div data-tab="General" data-label="常规参数">
+                  <div id="valueBody">
+                    <div id="valueHeading" class="bar spread toolbar">
+                      <div><strong id="current"></strong><small>双击默认值编辑当前车型。留空时不覆盖 Excel 原值。</small></div>
+                      <small id="filled"></small>
+                    </div>
+                    <ate-table id="values">
+                      <table aria-label="车型默认参数">
+                        <thead><tr><th>参数名</th><th>注释</th><th>默认值</th></tr></thead>
+                        <tbody id="valueRows"></tbody>
+                      </table>
+                    </ate-table>
+                  </div>
+                </div>
+                <div data-tab="Special" data-label="专项参数" hidden></div>
+              </ate-tabs>
             </section>
           </div>
           <div data-tab="definitions" data-label="平台参数定义" hidden>
-            <div class="bar spread toolbar">
-              <div><strong id="scope"></strong><small>仅自定义参数可改名或删除。要修改默认值，请切换到「车型默认参数」。</small></div>
+            <ate-tabs id="definitionTabs" aria-label="平台定义分组">
               <ate-button id="addParam" variant="primary">新增参数</ate-button>
-            </div>
-            <ate-table id="parameters">
-              <table aria-label="平台参数定义">
-                <thead><tr><th>参数名</th><th>注释（可选）</th><th>已填值的车型</th><th>操作</th></tr></thead>
-                <tbody id="rows"></tbody>
-              </table>
-            </ate-table>
-            <small>新增参数对所有车型默认为空。只有原表已映射的变量才会写入 Excel。</small>
+              <div data-tab="General" data-label="常规参数">
+                <div id="definitionBody">
+                  <ate-table id="parameters">
+                    <table aria-label="平台参数定义">
+                      <thead><tr><th>参数名</th><th>注释（可选）</th><th id="usage">已填值的车型</th><th>操作</th></tr></thead>
+                      <tbody id="rows"></tbody>
+                    </table>
+                  </ate-table>
+                  <small>双击参数名或注释可编辑。参数名对应工作表 B 列，删除定义不会删除 Excel 原行。</small>
+                </div>
+              </div>
+              <div data-tab="Special" data-label="专项参数" hidden></div>
+              <div data-tab="DIDData" data-label="DID 数据" hidden></div>
+            </ate-tabs>
           </div>
         </ate-tabs>
       </ate-panel>

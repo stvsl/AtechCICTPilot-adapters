@@ -9,9 +9,19 @@ from zipfile import ZipFile
 
 def fields(book):
     strings = ["".join(si.itertext()) for si in ET.fromstring(book.read("xl/sharedStrings.xml"))] if "xl/sharedStrings.xml" in book.namelist() else []
-    values = {}
-    for index in (2, 3, 5, 8):
-        sheet = ET.fromstring(book.read(f"xl/worksheets/sheet{index}.xml"))
+    values, paths = {}, set()
+    links = {rel.get("Id"): rel.get("Target") for rel in ET.fromstring(book.read("xl/_rels/workbook.xml.rels"))}
+    for tab in ET.fromstring(book.read("xl/workbook.xml")).findall(".//{*}sheet"):
+        name = tab.get("name")
+        if name == "DIDDatasheet":
+            name = "DIDData"
+        if name not in ("General", "Special", "DIDData", "FlashPath"):
+            continue
+        target = links[tab.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")]
+        path = target.lstrip("/") if target.startswith("/") else "xl/" + target
+        paths.add(path)
+        values[name] = {}
+        sheet = ET.fromstring(book.read(path))
         for row in sheet.findall(".//{*}row"):
             cells = {}
             for cell in row.findall("{*}c"):
@@ -22,8 +32,8 @@ def fields(book):
                     value = "".join(cell.find("{*}is").itertext())
                 cells[cell.get("r")[0]] = value
             if cells.get("B"):
-                values[cells["B"]] = cells.get("C")
-    return values
+                values[name][cells["B"]] = cells.get("C")
+    return values, paths
 
 
 def check(source, media, config, artifacts):
@@ -47,17 +57,20 @@ def check(source, media, config, artifacts):
                 assert entry.read_bytes() == result.read(prefix + name), name
         with ZipFile(io.BytesIO(template)) as old, ZipFile(io.BytesIO(result.read(prefix + path))) as new:
             assert new.testzip() is None and set(new.namelist()) == set(old.namelist())
-            before, after = fields(old), fields(new)
-            # 模型允许额外的任务自定义项，但这些项不映射到模板。
-            if report["oem"] == "吉利":
-                assert len(params.keys() & before.keys()) >= 20, "样例需覆盖 8 个参数与 12 个 DID"
-            for key, value in params.items():
-                if key not in before:
-                    assert key not in after, key
-                    continue
-                assert after[key] == (value if value.strip() else before[key]), key
+            before, paths = fields(old)
+            after, updated_paths = fields(new)
+            assert paths == updated_paths
+            assert set(params) == {"General", "Special", "DIDData"}
+            for sheet, group in params.items():
+                for key, value in group.items():
+                    if key not in before.get(sheet, {}):
+                        assert key not in after.get(sheet, {}), (sheet, key)
+                        continue
+                    assert after[sheet][key] == (value if value.strip() else before[sheet][key]), (sheet, key)
+                for key in before.get(sheet, {}).keys() - group.keys():
+                    assert before[sheet][key] == after[sheet][key], (sheet, key)
             for part in old.namelist():
-                if part not in {f"xl/worksheets/sheet{i}.xml" for i in (2, 3, 5, 8)}:
+                if part not in paths:
                     assert old.read(part) == new.read(part), part
         assert len(report["replacements"]) == 5
         generated = {item["slot"] for item in report["replacements"] if "slot" in item}
@@ -80,7 +93,7 @@ def check(source, media, config, artifacts):
                 original, = media.rglob(name)
                 assert original.read_bytes() == data
             separator = chr(92) * (1 if report["oem"] == "奇瑞" else 2)
-            assert after[item["key"]] == separator.join(["..", "09_FlashFiles", name])
+            assert after["FlashPath"][item["key"]] == separator.join(["..", "09_FlashFiles", name])
         print(report["oem"], "校验通过：工程其余文件、归档完整性、参数、5 项路径与素材字节、非目标工作簿部件。")
 
 

@@ -22,18 +22,15 @@
 
     #prompt { color: var(--atech-muted); text-align: center; padding: 32px 16px; }
     #business { margin-top: 0; }
-    #fields { max-height: max(270px, calc(100vh - 156px)); overflow: auto; padding: 2px 5px 4px 2px; }
+    .grid { max-height: max(270px, calc(100vh - 156px)); overflow: auto; padding: 2px 5px 4px 2px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,245px),1fr)); align-items: end; gap: 12px 18px; }
     .grid > [name=CfgReportTitle] { grid-column: 1 / -1; }
-    section + section:not([hidden]) { margin-top: 16px; }
-    section > strong { display: block; margin-bottom: 10px; font-size: 13px; }
     #business > small { display: flex; border-top: 1px solid var(--atech-separator); margin-top: 12px; padding-top: 8px; }
-    #did { max-height: max(245px, calc(100vh - 156px)); overflow: auto; padding: 2px 5px 4px 2px; }
     @media(max-width: 730px) {
       #editor { grid-template-columns: minmax(0,1fr); }
       aside { position: static; }
       #levels { grid-template-columns: repeat(auto-fit,minmax(min(100%,135px),1fr)); }
-      #fields, #did { max-height: none; }
+      .grid { max-height: none; }
     }
   </style>
 </head>
@@ -63,17 +60,9 @@
         <ate-panel id="prompt" hidden>请依次选择厂商、平台和车型，选定车型后自动加载参数。</ate-panel>
         <ate-panel id="business" hidden>
           <ate-tabs id="tabs" aria-label="本次任务参数">
-            <div data-tab="base" data-label="基础参数">
-              <div id="fields">
-                <section><strong>常规参数</strong><div class="grid" id="general"></div></section>
-                <section><strong>专项参数</strong><div class="grid" id="special"></div></section>
-                <section><strong>自定义参数</strong><div class="grid" id="extra"></div></section>
-                <small id="empty" hidden>此车型没有基础参数。请在插件设置中维护平台参数定义。</small>
-              </div>
-            </div>
-            <div data-tab="did" data-label="DID 参数" hidden>
-              <div class="grid" id="did"></div>
-            </div>
+            <div data-tab="General" data-label="通用参数" class="grid" id="General"></div>
+            <div data-tab="Special" data-label="专项参数" class="grid" id="Special" hidden></div>
+            <div data-tab="DIDData" data-label="DID 数据" class="grid" id="DIDData" hidden></div>
           </ate-tabs>
           <small class="line spread"><span>参数留空时保留 Excel 原值</span><span id="status" role="status"></span></small>
         </ate-panel>

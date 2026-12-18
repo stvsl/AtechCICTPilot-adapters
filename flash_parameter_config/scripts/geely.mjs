@@ -12,10 +12,10 @@ function matches(bytes, pos, text) {
 }
 
 // 仅解码候选行；不拆分或重新拼接整份 S19，保留换行、空行和非目标记录。
-function findRecord(bytes, address, checkCancelled) {
+function findInBlock(bytes, address, first, endAt, checkCancelled) {
     const target = address === undefined ? null : hex(address, 8);
     let visited = 0;
-    for (let start = bytes.indexOf(83); start >= 0; start = bytes.indexOf(83, start + 1)) {
+    for (let start = bytes.indexOf(83, first); start >= 0 && start < endAt; start = bytes.indexOf(83, start + 1)) {
         if (++visited % 4096 === 0) checkCancelled();
         if (start && bytes[start - 1] !== 10 && bytes[start - 1] !== 13) continue;
         const type = bytes[start + 1] - 48;
@@ -41,10 +41,26 @@ function findRecord(bytes, address, checkCancelled) {
         if ((sum & 255) !== 255) throw new Error("APP S19 目标记录校验和错误");
         return {start, line, header, address: parseInt(line.slice(4, header), 16)};
     }
+    return null;
+}
+
+// 向前读一个字节判定行首，向后多读一条最长记录和行尾。跨块的行只检查一次。
+function findRecord(size, read, address, checkCancelled) {
+    const block = 256 * 1024;
+    for (let pos = 0; pos < size; pos += block) {
+        checkCancelled();
+        const start = Math.max(0, pos - 1);
+        const length = Math.min(size, pos + block + 515) - start;
+        const bytes = read(start, length);
+        if (bytes.length !== length) throw new Error("读取 APP S19 期间文件大小发生变化");
+        const record = findInBlock(bytes, address, pos - start, pos - start + block, checkCancelled);
+        if (record) return {...record, start: start + record.start};
+    }
+    const target = address === undefined ? null : hex(address, 8);
     throw new Error(target === null ? "APP S19 未找到 BCM 标识符" : `APP S19 未找到计数器记录 0x${target}`);
 }
 
-function variant(bytes, record, index, change) {
+function variant(record, index, change) {
     const {start, line, header} = record;
     const offset = header + index * 2;
     if (offset + 2 > line.length - 2) throw new Error("APP S19 目标记录数据过短");
@@ -54,16 +70,16 @@ function variant(bytes, record, index, change) {
     // 原记录校验已通过，按唯一修改字节的差值更新反码校验和。
     const checksum = (parseInt(line.slice(-2), 16) + before - after) & 255;
     const replacement = data.toUpperCase() + hex(checksum);
-    const result = bytes.slice();
-    for (let i = 0; i < replacement.length; i++) result[start + header + i] = replacement.charCodeAt(i);
-    return result;
+    const bytes = new Uint8Array(replacement.length);
+    for (let i = 0; i < replacement.length; i++) bytes[i] = replacement.charCodeAt(i);
+    return {offset: start + header, bytes};
 }
 
-export function geelyVariants(bytes, checkCancelled = () => {}) {
-    const bcm = findRecord(bytes, undefined, checkCancelled);
-    const counter = findRecord(bytes, bcm.address + 0x40, checkCancelled);
+export function geelyPatches(size, read, checkCancelled = () => {}) {
+    const bcm = findRecord(size, read, undefined, checkCancelled);
+    const counter = findRecord(size, read, bcm.address + 0x40, checkCancelled);
     return {
-        HW: variant(bytes, counter, 15, value => (value + 1) & 255),
-        SW: variant(bytes, bcm, 2, () => 0x4C),
+        HW: variant(counter, 15, value => (value + 1) & 255),
+        SW: variant(bcm, 2, () => 0x4C),
     };
 }

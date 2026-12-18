@@ -196,10 +196,18 @@ function indexRows(xml, shared) {
 }
 
 function locate(rows, schema, key, selector, writing) {
+    // 新增或改名后的变量只认本表 B 列，注释不参与定位。
+    if (selector === undefined) {
+        const matches = rows.filter(row => row.key === key);
+        if (matches.length > 1) throw new Error(`参数表变量 ${key} 存在多个匹配行，请检查 B 列。`);
+        return matches[0];
+    }
     if (typeof selector === "number") {
+        const named = rows.find(item => item.key === key);
+        if (named) return named;
         const row = rows.find(item => item.number === selector);
         // 不覆盖错版模板上同一行的其他变量。
-        if (row && /^Cfg/.test(row.key) && row.key !== key) return undefined;
+        if (row?.key) return undefined;
         return row;
     }
     if (schema === chery) return rows.find(row => row.key === key || row.label === selector);
@@ -215,22 +223,22 @@ function sheetPath(book, schema, sheet) {
     return book.paths[sheet] || (sheet === "DIDData" && schema === geely && book.paths.DIDDatasheet);
 }
 
-// 选择文件时仅回填 DID；只有显式恢复原表才读取基础参数。
-export function readWorkbook(bytes, oem, platform, {didOnly = false} = {}) {
+// 按任务快照中的变量名读取，只在对应工作表查找。
+export function readWorkbook(bytes, oem, platform, {didOnly = false, fields} = {}) {
     const schema = layout(oem, platform);
     const book = openWorkbook(bytes);
     if (!book.paths.FlashPath) throw new Error("参数表缺少 FlashPath 工作表");
     const result = {};
-    const sheets = didOnly ? ["DIDData"] : ["General", "Special", "DIDData"];
-    for (const sheet of sheets) {
+    for (const sheet of didOnly ? ["DIDData"] : ["General", "Special", "DIDData"]) {
+        const values = result[sheet] = {};
         const path = sheetPath(book, schema, sheet);
         if (!path) continue;
         const rows = indexRows(book.read(path), book.shared);
-        for (const [key, selector] of Object.entries(schema[sheet])) {
-            const row = locate(rows, schema, key, selector, false);
+        for (const key of Object.keys((fields ?? schema)[sheet])) {
+            const row = locate(rows, schema, key, schema[sheet][key], false);
             if (!row) continue;
             const value = cellValue(row.cells.C, book.shared);
-            if (value.trim()) result[key] = schema === geely ? value.trim() : value;
+            if (value.trim()) values[key] = schema === geely ? value.trim() : value;
         }
     }
     return result;
@@ -255,12 +263,15 @@ function patchRow(row, key, value) {
     return row.xml.replace(/^<row\b[^>]*>/, opening => opening + cell);
 }
 
-export function writeWorkbook(bytes, oem, platform, model, values, warn = () => {}) {
+export function writeWorkbook(bytes, oem, platform, parameters, flashPaths, warn = () => {}) {
     const schema = layout(oem, platform);
     const book = openWorkbook(bytes);
     if (!book.paths.FlashPath) throw new Error("参数表缺少 FlashPath 工作表");
     let count = 0;
-    for (const [sheet, fields] of Object.entries(schema)) {
+    for (const [sheet, selectors] of Object.entries(schema)) {
+        const values = sheet === "FlashPath" ? flashPaths : parameters[sheet];
+        const keys = Object.keys(sheet === "FlashPath" ? selectors : values);
+        if (!keys.length) continue;
         const path = sheetPath(book, schema, sheet);
         if (!path) {
             warn("参数表缺少工作表，已跳过：" + sheet);
@@ -269,14 +280,14 @@ export function writeWorkbook(bytes, oem, platform, model, values, warn = () => 
         const xml = book.read(path);
         const rows = indexRows(xml, book.shared);
         const changes = new Map();
-        for (const [key, selector] of Object.entries(fields)) {
+        for (const key of keys) {
             const signature = key.endsWith("SecuritySignature");
             const file = sheet === "FlashPath" && !signature;
             // 未选固件清空路径；其余空白值均不覆盖原表。
             if (!file && !Object.hasOwn(values, key)) continue;
             const value = values[key] ?? "";
             if (!file && !value.trim()) continue;
-            const row = locate(rows, schema, key, selector, true);
+            const row = locate(rows, schema, key, selectors[key], true);
             if (!row) {
                 const message = `${sheet} 未匹配参数：${key}`;
                 if (sheet === "FlashPath" && value !== "") throw new Error(message);

@@ -1,5 +1,5 @@
 import {connectConfigView} from "./config-view.mjs";
-import {isBuiltinParameter, platforms, readLibrary, saveLibrary} from "./model.mjs";
+import {platforms, presetSheets, readLibrary, saveLibrary, sheets, sheetNames} from "./model.mjs";
 import {editModel, addParameter, removeParameter, parameterRows, parameterLibrary} from "./presets.mjs";
 
 const $ = id => document.getElementById(id);
@@ -8,6 +8,8 @@ const options = {signal: lifecycle.signal};
 let storage, library, definitions, bridge, modelAction, confirmation, focusAfterSave;
 const selected = new Map();
 let oem;
+let sheet = "General";
+const activeRows = () => definitions[oem][sheet];
 const models = () => library[oem].models;
 const current = () => selected.get(oem);
 const changed = () => bridge?.changed();
@@ -21,8 +23,20 @@ function listen(id, event, handler) {
 
 function paintSummary() {
     const count = Object.keys(models()).length;
-    $("summary").textContent = `${count} 个车型 · ${definitions[oem].length} 个参数`;
-    $("scope").textContent = `${oem} · ${platforms[oem]}　以下定义适用于全部 ${count} 个车型`;
+    const groups = $("tabs").value === "definitions" ? sheets : presetSheets;
+    const counts = groups.map(key => `${sheetNames[key]} ${definitions[oem][key].length}`);
+    $("summary").textContent = [`${count} 个车型`, ...counts].join(" · ");
+}
+
+// 常规和专项分组同步切换。DID 只在平台定义中出现。
+function showSheet(view) {
+    finishEdit?.();
+    const tabs = $(`${view}Tabs`);
+    if (view === "value" && !presetSheets.includes(sheet)) sheet = tabs.value;
+    tabs.value = sheet;
+    const panel = tabs.querySelector(`[data-tab="${sheet}"]`);
+    const body = $(`${view}Body`);
+    if (body.parentElement !== panel) panel.append(body);
 }
 
 function directory() {
@@ -40,20 +54,65 @@ function updateDirectory({detail: {selectionVisible, matchCount, value}}) {
     $("copyModel").disabled = $("renameModel").disabled = hidden;
     $("deleteModel").disabled = hidden || Object.keys(models()).length === 1;
     $("filtered").hidden = !hidden;
-    $("values").hidden = $("valueHeading").hidden = hidden;
+    $("valueTabs").hidden = hidden;
 }
 
-function field(title, value, update) {
+// 只挂载当前单元格的输入框。编辑即时进入草稿，确保宿主直接点应用也能取到最新值。
+const fields = new WeakMap();
+let finishEdit;
+
+function editableCell(tr, title, value, update) {
+    const cell = tr.insertCell();
+    cell.className = "editable";
+    cell.tabIndex = 0;
+    cell.title = `${title}（双击编辑）`;
+    cell.textContent = value;
+    fields.set(cell, {title, update});
+    cell.addEventListener("dblclick", event => {
+        if (event.target === cell) editCell(cell);
+    });
+    cell.addEventListener("keydown", event => {
+        if (event.target !== cell || event.isComposing || !["Enter", "F2"].includes(event.key)) return;
+        event.preventDefault();
+        editCell(cell);
+    });
+}
+
+function editCell(cell, invalid = false) {
+    finishEdit?.();
+    dismiss();
+    const {title, update} = fields.get(cell);
+    const original = cell.textContent;
     const input = document.createElement("ate-input");
     input.setAttribute("aria-label", title);
-    input.value = value;
+    if (invalid) input.setAttribute("aria-invalid", "true");
+    input.value = original;
+    function finish(cancel = false) {
+        if (finishEdit !== finish) return;
+        finishEdit = undefined;
+        const value = cancel ? original : input.value;
+        cell.textContent = value;
+        if (cancel) { update(original); changed(); }
+    }
+    finishEdit = finish;
     input.addEventListener("input", () => {
-        dismiss();
         input.removeAttribute("aria-invalid");
         update(input.value);
         changed();
     });
-    return input;
+    input.addEventListener("focusout", event => {
+        if (!input.contains(event.relatedTarget)) finish();
+    });
+    input.addEventListener("keydown", event => {
+        if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        finish(event.key === "Escape");
+        cell.focus();
+    });
+    cell.replaceChildren(input);
+    cell.scrollIntoView({block: "nearest"});
+    input.focus();
 }
 
 function empty(body, count, message) {
@@ -63,8 +122,9 @@ function empty(body, count, message) {
 }
 
 function renderValues() {
-    const rows = definitions[oem];
-    const values = models()[current()];
+    showSheet("value");
+    const rows = activeRows();
+    const values = models()[current()][sheet];
     $("current").textContent = current();
     const body = $("valueRows");
     body.replaceChildren();
@@ -79,10 +139,10 @@ function renderValues() {
         const name = key || `第 ${index + 1} 行（未命名）`;
         tr.insertCell().textContent = name;
         tr.insertCell().textContent = label || "—";
-        tr.insertCell().append(field(`${name} 默认值`, values[id], value => {
+        editableCell(tr, `${name} 默认值`, values[id], value => {
             values[id] = value;
             count();
-        }));
+        });
     });
     $("values").scrollTop = 0;
 }
@@ -128,54 +188,49 @@ function askDelete(tr, row, index, used, trigger) {
     dismiss();
     const detail = $("rows").insertRow(tr.sectionRowIndex + 1);
     const bar = document.createElement("ate-confirm");
-    const target = {detail, tr, brand:oem, bar};
+    const target = {detail, tr, brand:oem, sheet, bar};
     confirmation = target;
     tr.setAttribute("aria-selected", "true");
     const cell = detail.insertCell();
-    cell.colSpan = 4;
+    cell.colSpan = tr.cells.length;
     bar.setAttribute("variant", "danger");
     bar.setAttribute("confirm-label", "确认删除");
     bar.addEventListener("cancel", dismiss);
     bar.addEventListener("confirm", () => {
-        if (confirmation !== target || target.brand !== oem || definitions[oem][index] !== row) return;
+        if (confirmation !== target || target.brand !== oem || target.sheet !== sheet || activeRows()[index] !== row) return;
         dismiss();
-        removeParameter(oem, definitions[oem], models(), row);
+        removeParameter(definitions[oem], models(), sheet, row);
         renderDefinitions();
-        const next = $("rows").rows[Math.min(index, definitions[oem].length - 1)];
-        (next?.querySelector("ate-input") ?? $("addParam")).focus();
+        const next = $("rows").rows[Math.min(index, activeRows().length - 1)];
+        (next?.cells[0] ?? $("addParam")).focus();
         changed();
     });
     cell.append(bar);
     const name = row.key || `第 ${index + 1} 行`;
-    bar.show(`从 ${oem} · ${platforms[oem]} 的全部 ${Object.keys(models()).length} 个车型删除「${name}」？将清除 ${used} 个车型的默认值。`, trigger);
+    const platform = `${oem} · ${platforms[oem]}`;
+    bar.show(used == null
+        ? `从 ${platform} 的 DID 数据中删除「${name}」定义？已保存的工程和 Excel 原表不变。`
+        : `从 ${platform} 全部 ${Object.keys(models()).length} 个车型的${sheetNames[sheet]}中删除「${name}」？将清除 ${used} 个车型的默认值。`, trigger);
 }
 
 function renderDefinitions() {
     dismiss();
+    showSheet("definition");
     paintSummary();
-    const rows = definitions[oem];
-    const all = Object.values(models());
+    const rows = activeRows();
+    const all = presetSheets.includes(sheet) ? Object.values(models()) : null;
+    $("usage").hidden = !all;
     const body = $("rows");
     body.replaceChildren();
-    if (!rows.length) empty(body, 4, "暂无参数，请点击新增参数。");
+    if (!rows.length) empty(body, all ? 4 : 3, "暂无参数，请点击新增参数。");
     rows.forEach((row, index) => {
         const tr = body.insertRow();
         const prefix = `第 ${index + 1} 行`;
-        const builtin = isBuiltinParameter(oem, row.id);
-        const key = field(`${prefix}参数名`, row.key, value => { row.key = value; });
-        if (builtin) key.setAttribute("readonly", "");
-        key.setAttribute("placeholder", "请输入参数名");
-        tr.insertCell().append(key);
-        tr.insertCell().append(field(`${prefix}注释`, row.label, value => { row.label = value; }));
-        const used = all.filter(values => values[row.id].trim()).length;
-        tr.insertCell().textContent = `${used} / ${all.length}`;
+        editableCell(tr, `${prefix}参数名`, row.key, value => { row.key = value; });
+        editableCell(tr, `${prefix}注释`, row.label, value => { row.label = value; });
+        const used = all?.filter(values => values[sheet][row.id].trim()).length;
+        if (all) tr.insertCell().textContent = `${used} / ${all.length}`;
         const action = tr.insertCell();
-        if (builtin) {
-            const hint = document.createElement("small");
-            hint.textContent = "内置参数";
-            action.append(hint);
-            return;
-        }
         const remove = button("删除", "danger", () => askDelete(tr, row, index, used, remove));
         remove.setAttribute("aria-label", `删除${prefix}参数`);
         action.append(remove);
@@ -268,7 +323,16 @@ function initialize(context) {
         $("modelError").hidden = false;
         $("modelName").focus();
     });
-    listen("tabs", "tabchange", renderTab);
+    listen("tabs", "tabchange", event => {
+        if (event.target === $("tabs")) return renderTab();
+        dismiss();
+        sheet = event.detail.to;
+        if (event.target === $("valueTabs")) renderValues();
+        else {
+            renderDefinitions();
+            $("parameters").scrollTop = 0;
+        }
+    });
     listen("search", "input", () => $("models").filter($("search").value));
     listen("models", "change", () => {
         selected.set(oem, $("models").value);
@@ -301,11 +365,9 @@ function initialize(context) {
         }
     });
     listen("addParam", "click", () => {
-        addParameter(definitions[oem], models());
+        addParameter(definitions[oem], models(), sheet);
         renderDefinitions();
-        const input = $("rows").lastElementChild.querySelector("ate-input");
-        input.scrollIntoView({block:"nearest"});
-        input.focus();
+        editCell($("rows").lastElementChild.cells[0]);
         changed();
     });
 }
@@ -314,26 +376,29 @@ function saveSettings(submitted) {
     if (modelAction || confirmation) throw new Error("请先确认或取消当前操作。");
     const draft = JSON.parse(submitted);
     try {
-        saveLibrary(storage, JSON.stringify(parameterLibrary(draft.library, draft.definitions)));
+        saveLibrary(storage, parameterLibrary(draft.library, draft.definitions));
     } catch (error) {
+        if (error.sheet) sheet = error.sheet;
         if (error.model) {
             $("tabs").value = "defaults";
             selected.set(error.brand, error.model);
             selectPlatform(error.brand);
+            const index = activeRows().findIndex(row => row.key === error.key);
+            focusAfterSave = $("valueRows").rows[index]?.cells[2];
         } else if (error.brand) {
             $("tabs").value = "definitions";
             selectPlatform(error.brand);
-            focusAfterSave = $("rows").rows[error.index].querySelector("ate-input");
-            focusAfterSave.setAttribute("aria-invalid", "true");
+            focusAfterSave = $("rows").rows[error.index].cells[error.fieldIndex ?? 0];
         }
         throw error;
     }
 }
 
 function setSaving(value) {
+    if (value) finishEdit?.();
     $("workspace").inert = value || lifecycle.signal.aborted;
     if (!value && focusAfterSave) {
-        focusAfterSave.focus();
+        editCell(focusAfterSave, true);
         focusAfterSave = null;
     }
 }

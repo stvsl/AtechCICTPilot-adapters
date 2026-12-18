@@ -1,12 +1,12 @@
 import {connectConfigView} from "./config-view.mjs";
-import {schema, projectTree, selectModel, loadConfig, buildArchive, workbookValues} from "./model.mjs";
+import {schema, sheets, projectTree, selectModel, loadConfig, buildArchive, workbookValues} from "./model.mjs";
 
 const $ = id => document.getElementById(id);
 const lifecycle = new AbortController();
 const options = {signal: lifecycle.signal};
 // 仅保留当前窗口的切换现场；归档只带选中平台的模板。
 const drafts = new Map();
-let config, template, bridge, library, tree, pending;
+let config, template, bridge, library, tree, pending, focusAfterSave;
 let source = "", warning = "";
 let revision = 0, reading = false, saving = false;
 const snapshot = () => JSON.stringify({config, revision, reading, reviewing: Boolean(pending)});
@@ -26,8 +26,8 @@ function showFile() {
     $("required").textContent = ready ? "已导入" : "必选";
     $("required").classList.toggle("ready", ready);
     $("source").classList.toggle("ready", ready);
-    $("source").textContent = source || "导入时仅回填 DID，保留基础参数。";
-    $("fileHint").textContent = ready ? `${Math.ceil(template.length / 1024)} KB · ${/\.xlsm$/i.test(source) ? "输出为无宏 XLSX" : "恢复基础参数和 DID"}` : ".xlsx / .xlsm，最大 2 MiB";
+    $("source").textContent = source || "仅回填非空 DID，保留通用和专项参数。";
+    $("fileHint").textContent = ready ? `${Math.ceil(template.length / 1024)} KB · ${/\.xlsm$/i.test(source) ? "输出为无宏 XLSX" : "从原表恢复全部三组参数"}` : ".xlsx / .xlsm，最大 2 MiB";
     $("importExcel").hidden = ready;
     $("replaceExcel").hidden = $("refill").hidden = !ready;
 }
@@ -56,7 +56,8 @@ function resolve(accept) {
 }
 
 function replaced(values, previous = config.values) {
-    return Object.entries(previous).filter(([key, value]) => value !== "" && values[key] !== value).length;
+    return sheets.reduce((count, sheet) => count + Object.entries(previous[sheet] ?? {})
+        .filter(([key, value]) => value.trim() && values[sheet]?.[key] !== value).length, 0);
 }
 
 function selection(id, label, names, value, change) {
@@ -83,7 +84,7 @@ function choose(oem, platform = "", model = "") {
     if (!restore) selectModel(next, oem, platform, model, library);
     const count = model && layout ? replaced(next.values, previous.values) : 0;
     if (count) $("model").value = config.model;
-    review(count ? `切换到 ${model} 会按车型预设替换 ${count} 项已填基础参数，保留 DID 和原表。` : "", "确认切换", "model", () => {
+    review(count ? `切换到 ${model} 会按新车型预设替换或移除 ${count} 项已填参数，保留同名 DID 和原表。` : "", "确认切换", "model", () => {
         if (current !== layout) {
             if (current && config.model) drafts.set(current, {config, template, source});
             template = null;
@@ -95,7 +96,7 @@ function choose(oem, platform = "", model = "") {
             drafts.delete(layout);
         }
         config = next;
-        $("tabs").value = "base";
+        $("tabs").value = "General";
         render();
         if (restore) message("status", "已恢复本次编辑的车型参数");
     });
@@ -115,8 +116,7 @@ function render() {
     message("error");
     message("importError");
     message("status");
-    const groups = ["general", "special", "extra", "did"];
-    for (const group of groups) $(group).replaceChildren();
+    for (const sheet of sheets) $(sheet).replaceChildren();
     const unsupported = (oem && !Object.keys(platforms).length) || (platform && !layout);
     $("business").hidden = $("importer").hidden = !layout || !model;
     $("prompt").hidden = Boolean(unsupported || model);
@@ -124,25 +124,29 @@ function render() {
     message("warning", warning || (missing ? "此车型已从预设移除，仍可编辑任务中的参数。" : ""));
     if (!model) return;
     showFile();
-    $("empty").hidden = Object.keys(labels).length > 0;
-    for (const [key, label] of Object.entries({...labels, ...layout.DIDData})) {
-        const group = key in layout.General ? "general" : key in layout.Special ? "special" : key in layout.DIDData ? "did" : "extra";
-        const field = document.createElement("ate-input");
-        field.setAttribute("name", key);
-        field.setAttribute("label", label || key);
-        field.title = key;
-        field.value = values[key];
-        field.addEventListener("input", () => {
-            values[key] = field.value;
-            message("error");
-            message("status");
-            bridge?.changed();
-        });
-        $(group).append(field);
-    }
-    // DID 面板的显隐只由标签页控制。
-    for (const group of ["general", "special", "extra"]) {
-        $(group).parentElement.hidden = !$(group).childElementCount;
+    for (const sheet of sheets) {
+        const panel = $(sheet);
+        const fields = Object.entries(labels[sheet]);
+        if (!fields.length) {
+            const hint = document.createElement("small");
+            hint.textContent = "此分组暂无参数，请在插件设置的「平台参数定义」中添加。";
+            panel.append(hint);
+        }
+        for (const [key, label] of fields) {
+            const field = document.createElement("ate-input");
+            field.setAttribute("name", key);
+            field.setAttribute("label", label || key);
+            field.title = `${sheet} · ${key}`;
+            field.value = values[sheet][key];
+            field.addEventListener("input", () => {
+                values[sheet][key] = field.value;
+                field.removeAttribute("aria-invalid");
+                message("error");
+                message("status");
+                bridge?.changed();
+            });
+            panel.append(field);
+        }
     }
 }
 
@@ -150,8 +154,8 @@ function refill(bytes, name) {
     const {values, count} = workbookValues(config, bytes, {restore: !name});
     const affected = replaced(values);
     const question = name
-        ? `导入 ${name} 会替换 ${affected} 项已填 DID，保留基础参数和未匹配的 DID。`
-        : `从原表恢复会替换 ${affected} 项已填参数，原表中的空白项也会回填为空。`;
+        ? `导入 ${name} 会替换 ${affected} 项已填 DID，保留通用、专项参数和未匹配的 DID。`
+        : `从原表恢复通用、专项参数和 DID 数据会替换 ${affected} 项已填参数，空白或未匹配项将清空。`;
     const trigger = name ? (template ? "replaceExcel" : "importExcel") : "refill";
     review(affected ? question : "", name ? "确认导入" : "确认恢复", trigger, () => {
         config.values = values;
@@ -218,7 +222,11 @@ function archive(submitted) {
         return buildArchive(state.config, template);
     } catch (error) {
         if (!pending) {
-            if (template) $("tabs").value = "base";
+            if (error.sheet) {
+                $("tabs").value = error.sheet;
+                focusAfterSave = [...$(error.sheet).querySelectorAll("ate-input")].find(field => field.getAttribute("name") === error.key);
+                focusAfterSave?.setAttribute("aria-invalid", "true");
+            }
             message(!template && !$("importer").hidden ? "importError" : "error", error.message);
         }
         throw error;
@@ -232,7 +240,16 @@ function destroy() {
     pending = bridge = template = undefined;
 }
 
-connectConfigView({initialize, snapshot, buildArchive: archive, destroy, setSaving(value) { saving = value; lock(); }})
+function setSaving(value) {
+    saving = value;
+    lock();
+    if (!value && focusAfterSave) {
+        focusAfterSave.focus();
+        focusAfterSave = null;
+    }
+}
+
+connectConfigView({initialize, snapshot, buildArchive: archive, destroy, setSaving})
     .then(connection => { bridge = connection; })
     .catch(error => {
         $("failure").textContent = error.message || "配置读取失败";

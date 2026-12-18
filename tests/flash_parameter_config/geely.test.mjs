@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {geelyVariants} from "../../flash_parameter_config/scripts/geely.mjs";
+import {geelyPatches} from "../../flash_parameter_config/scripts/geely.mjs";
+
+// 测试使用微型样本还原完整结果，生产脚本只传递两个等长替换片段。
+function geelyVariants(bytes, checkCancelled) {
+    const patches = geelyPatches(bytes.length, (offset, size) => bytes.subarray(offset, offset + size), checkCancelled);
+    const result = {};
+    for (const [key, patch] of Object.entries(patches)) {
+        result[key] = bytes.slice();
+        result[key].set(patch.bytes, patch.offset);
+    }
+    return result;
+}
 
 const ascii = text => Uint8Array.from(text, c => c.charCodeAt(0));
 const hex = n => n.toString(16).toUpperCase().padStart(2, "0");
@@ -14,6 +25,22 @@ function record(address, data) {
 const marker = [0x42, 0x43, 0x4D];
 const sw = [0x42, 0x43, 0x4C];
 const counter = new Array(15).fill(0x22);
+
+test("S19 跨块保留正确的绝对偏移，单次最多读一块及边界", () => {
+    const block = 256 * 1024;
+    const hw = record([0x10, 0x40], [...counter, 1]);
+    const bcm = record([0x10, 0x00], marker);
+    for (const boundary of [block - 1, block, block + 1]) {
+        const input = ascii(hw.padEnd(boundary, "\n") + bcm + "\n".repeat(block));
+        const patches = geelyPatches(input.length, (pos, n) => {
+            assert.ok(n <= block + 516);
+            return input.subarray(pos, pos + n);
+        });
+        assert.equal(patches.HW.offset, 8);
+        assert.equal(patches.SW.offset, boundary + 8);
+        assert.equal(patches.SW.bytes.length, bcm.length - 8);
+    }
+});
 
 for (const address of [[0x5A, 0x02], [0x10, 0x00, 0x02], [0x10, 0x1E, 0xFF, 0x02]]) {
     test(`S${address.length - 1}：两个测试件独立生成，目标校验正确，保留混合换行和末行`, () => {

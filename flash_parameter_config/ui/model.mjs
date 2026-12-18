@@ -113,20 +113,50 @@ export function schema({oem, platform}) {
     return null;
 }
 
+export const sheetNames = {General: "常规参数", Special: "专项参数", DIDData: "DID 数据"};
+export const sheets = Object.keys(sheetNames);
+export const presetSheets = ["General", "Special"];
+
+export function bySheet(make, groups = sheets) {
+    return Object.fromEntries(groups.map(sheet => [sheet, make(sheet)]));
+}
+
+// 将原有平铺预设和任务按模板归组。没有工作表信息的自定义项归入常规参数。
+function splitFields(layout, fields) {
+    const result = bySheet(() => ({}));
+    for (const [key, value] of Object.entries(fields)) {
+        checkName(key);
+        const sheet = sheets.find(name => Object.hasOwn(layout[name], key)) ?? "General";
+        result[sheet][key] = value;
+    }
+    return result;
+}
+
+function groupPresets(oem, entry) {
+    const grouped = typeof entry.labels.General === "object";
+    const layout = schema({oem, platform: platforms[oem]});
+    const fields = grouped ? entry.labels : splitFields(layout, entry.labels);
+    if (!grouped) fields.DIDData = {...layout.DIDData};
+    const models = {};
+    for (const [name, values] of Object.entries(entry.models)) {
+        checkName(name);
+        const model = grouped ? values : splitFields(layout, values);
+        // 忽略旧车型预设中的 DID，平台定义和已保存的工程值独立保留。
+        delete model.DIDData;
+        models[name] = model;
+    }
+    return {labels: fields, models};
+}
+
 function defaults() {
     return {
-        吉利: {labels: {...labels}, models: Object.fromEntries(Object.keys(projects).map(name => [name, preset(name)]))},
-        奇瑞: {labels: {...chery.General, ...chery.Special}, models: JSON.parse(JSON.stringify(domains))},
+        吉利: groupPresets("吉利", {labels, models: Object.fromEntries(Object.keys(projects).map(name => [name, preset(name)]))}),
+        奇瑞: groupPresets("奇瑞", {labels: {...chery.General, ...chery.Special}, models: domains}),
     };
 }
 
 export const platforms = {吉利: "1.0平台", 奇瑞: "EEA5.0"};
 const storageKey = "flash.presets.v1";
-
-export function isBuiltinParameter(oem, key) {
-    const layout = schema({oem, platform: platforms[oem]});
-    return Object.hasOwn(layout.General, key) || Object.hasOwn(layout.Special, key);
-}
 
 export function projectTree(library) {
     const tree = JSON.parse(JSON.stringify(catalog));
@@ -143,32 +173,25 @@ export function createConfig(oem = "", platform = "", model = "", library) {
 }
 
 export function selectModel(config, oem, platform, model, library) {
-    const previous = config.oem === oem && config.platform === platform ? config.values : null;
+    const previous = config.oem === oem && config.platform === platform ? config.values.DIDData : null;
     Object.assign(config, {oem, platform, model, values: {}, labels: {}});
-    const layout = schema(config);
-    if (!layout || !model) return;
+    if (!schema(config) || !model) return;
     const {labels, models} = (library ?? defaults())[oem];
     if (!Object.hasOwn(models, model)) throw new Error("未找到车型预设");
-    config.labels = {...labels};
-    // 基础参数取选中车型的独立副本，同平台已填写的 DID 不随车型切换。
-    config.values = {...models[model]};
-    for (const key of Object.keys(layout.DIDData)) config.values[key] = previous?.[key] ?? "";
+    config.labels = bySheet(sheet => ({...labels[sheet]}));
+    config.values = bySheet(sheet => ({...models[model][sheet]}), presetSheets);
+    // DID 只属于当前工程，同平台切换车型时保留同名项。
+    config.values.DIDData = Object.fromEntries(Object.keys(labels.DIDData).map(key => [key, previous?.[key] ?? ""]));
 }
 
-// 先生成候选值，取消覆盖时不改动当前参数和工作簿。
+// 导入只合并非空 DID，显式恢复按当前任务的三张表重建全部值。
 export function workbookValues(config, bytes, {restore = false} = {}) {
-    const {oem, platform} = config;
-    const data = readWorkbook(bytes, oem, platform, {didOnly: !restore});
-    if (!restore) return {values: {...config.values, ...data}, count: Object.keys(data).length};
-
-    const values = {...config.values};
-    const layout = schema(config);
-    let count = 0;
-    for (const key of Object.keys(values)) {
-        if (!(key in layout.General || key in layout.Special || key in layout.DIDData)) continue;
-        values[key] = data[key] ?? "";
-        if (values[key] !== "") count++;
-    }
+    const {oem, platform, labels} = config;
+    const data = readWorkbook(bytes, oem, platform, {fields: labels, didOnly: !restore});
+    const count = Object.values(data).reduce((sum, group) => sum + Object.keys(group).length, 0);
+    const values = bySheet(sheet => restore
+        ? Object.fromEntries(Object.keys(labels[sheet]).map(key => [key, data[sheet][key] ?? ""]))
+        : {...config.values[sheet], ...data[sheet]});
     return {values, count};
 }
 
@@ -186,28 +209,44 @@ function strings(record, keys) {
         checkName(key);
         const text = record[key];
         if (typeof text !== "string" || /[\x00-\x1f]/.test(text) || [...text].length > 256)
-            throw new Error(`${key} 须为不含控制字符的字符串，最多 256 个字符。`);
+            throw Object.assign(new Error(`${key} 须为不含控制字符的字符串，最多 256 个字符。`), {key});
     }
 }
 
-function checkFields(layout, fields) {
-    const keys = Object.keys(fields ?? {});
-    strings(fields, keys);
-    if (keys.some(key => key in layout.DIDData || key in layout.FlashPath)) throw new Error("参数与保留字段重名");
-    return keys;
+function checkGroups(groups, expected = sheets) {
+    if (!groups || Object.keys(groups).length !== expected.length || expected.some(sheet => !Object.hasOwn(groups, sheet)))
+        throw new Error(`参数分组应为${expected.map(sheet => sheetNames[sheet]).join("、")}。`);
 }
 
-function checkValues(layout, fields, values) {
-    for (const key of Object.keys(fields)) {
-        const text = values[key];
-        if (!text.trim()) continue;
-        if (key === "CfgReportTitle") {
-            if ([...text].length > 120) throw new Error("报告打印名称需填写 1 至 120 个字符。");
-        } else if (key in layout.General || key in layout.Special) {
-            const hex = ["CfgMaxLength", "CfgByteAlignment", "CfgECUAppMsg"].includes(key);
-            const zero = layout === chery || key === "CfgPlatform" || key === "CfgProject";
-            if ((!/^\d+$/.test(text) && !(hex && /^0x[0-9a-f]+$/i.test(text))) || (!zero && /^(?:0x)?0+$/i.test(text)))
-                throw new Error(`${fields[key] || key} 须为${zero ? "非负" : "正"}整数${hex ? "（支持 0x 十六进制）" : ""}。`);
+function checkFields(layout, labels) {
+    checkGroups(labels);
+    for (const sheet of sheets) {
+        const keys = Object.keys(labels[sheet] ?? {});
+        strings(labels[sheet], keys);
+        if (keys.some(key => Object.hasOwn(layout.FlashPath, key))) throw new Error("参数与刷写路径保留字段重名");
+    }
+}
+
+function checkValues(layout, labels, values, groups = sheets) {
+    checkGroups(values, groups);
+    for (const sheet of groups) {
+        const fields = labels[sheet];
+        try {
+            strings(values[sheet], Object.keys(fields));
+            for (const [key, label] of Object.entries(fields)) {
+                const text = values[sheet][key];
+                if (!text.trim() || sheet === "DIDData" || !Object.hasOwn(layout[sheet], key)) continue;
+                if (key === "CfgReportTitle") {
+                    if ([...text].length > 120) throw Object.assign(new Error("报告打印名称最多 120 个字符。"), {key});
+                    continue;
+                }
+                const hex = ["CfgMaxLength", "CfgByteAlignment", "CfgECUAppMsg"].includes(key);
+                const zero = layout === chery || key === "CfgPlatform" || key === "CfgProject";
+                if ((!/^\d+$/.test(text) && !(hex && /^0x[0-9a-f]+$/i.test(text))) || (!zero && /^(?:0x)?0+$/i.test(text)))
+                    throw Object.assign(new Error(`${label || key} 须为${zero ? "非负" : "正"}整数${hex ? "（支持 0x 十六进制）" : ""}。`), {key});
+            }
+        } catch (error) {
+            throw Object.assign(error, {sheet});
         }
     }
 }
@@ -217,16 +256,16 @@ function validateLibrary(library) {
     for (const [oem, platform] of Object.entries(platforms)) {
         const layout = schema({oem, platform});
         const {labels, models} = library[oem] ?? {};
-        const keys = checkFields(layout, labels);
+        checkFields(layout, labels);
         if (!models || typeof models !== "object" || Array.isArray(models) || !Object.keys(models).length)
             throw new Error(`${oem} 请至少保留一个车型。`);
         for (const [name, values] of Object.entries(models)) {
             try {
                 checkName(name);
-                strings(values, keys);
-                checkValues(layout, labels, values);
+                checkValues(layout, labels, values, presetSheets);
             } catch (error) {
-                throw Object.assign(new Error(`${oem} / ${name}：${error.message}`), {brand: oem, model: name});
+                error.message = `${oem} / ${name} / ${sheetNames[error.sheet] ?? "车型"}：${error.message}`;
+                throw Object.assign(error, {brand: oem, model: name});
             }
         }
     }
@@ -235,48 +274,38 @@ function validateLibrary(library) {
 
 export function readLibrary(storage) {
     const raw = storage?.getItem(storageKey);
-    return raw == null ? defaults() : validateLibrary(JSON.parse(raw));
+    if (raw == null) return defaults();
+    const library = JSON.parse(raw);
+    for (const oem of Object.keys(platforms)) library[oem] = groupPresets(oem, library[oem]);
+    return validateLibrary(library);
 }
 
 export function saveLibrary(storage, submitted) {
     if (!storage) throw new Error("宿主未提供插件设置存储，无法保存。");
-    const library = validateLibrary(JSON.parse(submitted));
-    // 只保护已有的内置项，避免旧设置缺项时阻断其他编辑。
-    for (const [oem, {labels}] of Object.entries(readLibrary(storage))) {
-        for (const key of Object.keys(labels)) {
-            if (isBuiltinParameter(oem, key) && !Object.hasOwn(library[oem].labels, key)) {
-                throw new Error(`${oem} · ${platforms[oem]}：内置参数 ${key} 不能删除或改名。`);
-            }
-        }
-    }
-    storage.setItem(storageKey, JSON.stringify(library));
-}
-
-// 未附带字段定义的任务使用内置映射，不依赖当前全局预设。
-function taskLabels(config) {
-    return config.labels ?? defaults()[config.oem].labels;
+    storage.setItem(storageKey, JSON.stringify(validateLibrary(submitted)));
 }
 
 export function validate(config) {
     const layout = schema(config);
     if (!layout) throw new Error("该平台尚未提供刷写参数工具，请选择吉利 1.0平台或奇瑞 EEA5.0。");
-    checkName(config.model);
-    const fields = taskLabels(config);
-    strings(config.values, [...checkFields(layout, fields), ...Object.keys(layout.DIDData)]);
-    checkValues(layout, fields, config.values);
-    return config;
-}
-
-function taskOnly(config) {
-    const {oem, platform, model, values} = validate(config);
-    return {oem, platform, model, values, labels: {...taskLabels(config)}};
+    const {oem, platform, model} = config;
+    checkName(model);
+    let {labels, values} = config;
+    if (typeof values?.General !== "object") {
+        labels = labels ? splitFields(layout, labels) : defaults()[oem].labels;
+        labels.DIDData = {...layout.DIDData};
+        values = splitFields(layout, values);
+    }
+    checkFields(layout, labels);
+    checkValues(layout, labels, values);
+    return {oem, platform, model, values, labels};
 }
 
 export function buildArchive(config, template) {
     if (!config.oem || !config.platform || !config.model) throw new Error("请先选齐厂商、平台和车型。");
     if (!schema(config)) throw new Error("请选择支持刷写配置的平台。");
     if (!(template instanceof Uint8Array) || !template.length) throw new Error("请先导入 Excel 参数表。");
-    const json = strToU8(JSON.stringify(taskOnly(config)));
+    const json = strToU8(JSON.stringify(validate(config)));
     if (Math.max(json.length, template.length) > 2 * 1024 * 1024) throw new Error("配置或模板超过宿主单文件上限 2 MiB。");
     return zipSync({"config.json": json, "template.xlsx": template}, {level: 0}).buffer;
 }
@@ -298,5 +327,5 @@ export function loadConfig({selection, config, storage}) {
     } else if (config == null || (typeof config === "object" && !Array.isArray(config) && !Object.keys(config).length)) {
         return {config: createConfig(), template, library, warning};
     }
-    return {config: taskOnly(config), template, library, warning};
+    return {config: validate(config), template, library, warning};
 }
