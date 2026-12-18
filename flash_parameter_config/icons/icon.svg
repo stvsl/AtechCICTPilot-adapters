@@ -1,4 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="24" fill="#2B86FF"/>
-  <path d="M36 88 64 36l28 52z" fill="#FFFFFF"/>
+  <defs>
+    <linearGradient id="base" x1="16" y1="0" x2="110" y2="128" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#09C49F"/>
+      <stop offset=".54" stop-color="#008B83"/>
+      <stop offset="1" stop-color="#064360"/>
+    </linearGradient>
+    <radialGradient id="light" cx="28" cy="-4" r="92" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="paper" x1="30" y1="21" x2="68" y2="104" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#D7FBF6"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="85" y1="43" x2="95" y2="108" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF79B"/>
+      <stop offset=".52" stop-color="#FFDB4E"/>
+      <stop offset="1" stop-color="#FFAB21"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="31" fill="url(#base)"/>
+  <rect width="128" height="128" rx="31" fill="url(#light)"/>
+  <rect x="1" y="1" width="126" height="126" rx="30" fill="none" stroke="#092542" stroke-opacity=".14" stroke-width="2"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="none" stroke="#FFFFFF" stroke-opacity=".17" stroke-width="2"/>
+  <path fill="url(#paper)" fill-rule="evenodd" d="
+    M31 20H84Q96 20 96 32V38H90Q84 38 81 42L56 76Q51 83 56 89Q59 92 64 92H70L66 103H31Q19 103 19 91V32Q19 20 31 20Z
+    M33 32H72A4 4 0 0 1 72 40H33A4 4 0 0 1 33 32Z
+    M31 49H42Q44 49 44 51V63Q44 65 42 65H31Q29 65 29 63V51Q29 49 31 49Z
+    M55 49H71L59 65H55Q53 65 53 63V51Q53 49 55 49Z
+    M31 74H42Q44 74 44 76V88Q44 90 42 90H31Q29 90 29 88V76Q29 74 31 74Z"/>
+  <path fill="url(#bolt)" d="M87 48Q88 46 91 46H108Q112 46 110 49L94 72H111Q116 72 113 76L75 112Q71 115 72 110L82 84H65Q61 84 63 80Z"/>
 </svg>
