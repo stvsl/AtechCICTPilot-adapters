@@ -25,6 +25,9 @@ const ACCESS_RETRY_INTERVAL_MS = 1000;
 const PROJECT_CONFIGURATION_RETRY_INTERVAL_MS = 1000;
 const PROBE_REPORT_INTERVAL_MS = 3000;
 const RECEIVE_POLL_INTERVAL_MS = 250;
+const EXECUTOR_PROBE_INTERVAL_MS = 1000;
+const EXECUTOR_EXIT_GRACE_MS = 15000;
+const PLAN_WAIT_LOG_INTERVAL_MS = 30000;
 
 // 实测 VCarEA 1.8.4.0826：宿主同一时刻只处理一个业务接口，并发请求会被立即
 // 拒绝（`Code=1`、消息“其他接口正在工作，请稍后重试！”），且该拒绝应答不复用
@@ -523,12 +526,24 @@ export function reportBusyRetry(state, responseTopic, hostMessage) {
         + `${hostMessage}（稍后自动重发）`);
 }
 
-function waitForResponse(responseTopic, requestId, budget, accept, resend, renewOnCase, onBusy) {
+function waitForResponse(responseTopic, requestId, budget, accept, resend, renewOnCase, onBusy, checkExecutor) {
     requireConnected();
     const busyState = {count: 0, reportedAt: 0};
     let lastBusyMessage = "";
+    let caseStops = 0;
+    let terminal = false;
+    let lastLogAt = task.monotonicMs();
     while (budget.remainingMs() > 0) {
         task.checkCancelled();
+        if (renewOnCase) {
+            // 执行器可能在应答之前启动并退出。已有终止事件时只等请求应答。
+            if (!terminal && checkExecutor) checkExecutor(caseStops);
+            const now = task.monotonicMs();
+            if (now - lastLogAt >= PLAN_WAIT_LOG_INTERVAL_MS) {
+                task.info(`正在等待 VCarEA Plan 执行应答，已收到 ${caseStops} 条 Case/Stop`);
+                lastLogAt = now;
+            }
+        }
         const remaining = budget.remainingMs(RECEIVE_POLL_INTERVAL_MS);
         if (!remaining) break;
         const message = receiveMessage(remaining);
@@ -537,9 +552,14 @@ function waitForResponse(responseTopic, requestId, budget, accept, resend, renew
         }
         const before = reportEvents.length;
         if (routeProtocolMessage(message)) {
-            if (renewOnCase && reportEvents.length > before
-                    && message.topic === REPORT_TOPICS.caseStop) {
-                budget.restart();
+            if (renewOnCase && reportEvents.length > before) {
+                if (message.topic === REPORT_TOPICS.caseStop && !terminal) {
+                    caseStops += 1;
+                    budget.restart();
+                }
+                if (message.topic === REPORT_TOPICS.planStop || message.topic === REPORT_TOPICS.runStop) {
+                    terminal = true;
+                }
             }
             continue;
         }
@@ -579,7 +599,8 @@ export function request(requestTopic,
 }
 
 // 发布、忙重试和接收共用本次请求的截止时间。只有启动 Plan 可按有效进展续期。
-export function requestWithin(requestTopic, responseTopic, data, budget, accept = null, onBusy = null) {
+export function requestWithin(requestTopic, responseTopic, data, budget, accept = null, onBusy = null,
+                              checkExecutor = null) {
     const requestData = createRequest(data);
     const publishLimit = responseTimeout();
     const resend = () => {
@@ -588,7 +609,7 @@ export function requestWithin(requestTopic, responseTopic, data, budget, accept 
     };
     resend();
     const renewOnCase = responseTopic === TOPICS.planExecuteResponse && data?.OperationType === 0;
-    return waitForResponse(responseTopic, requestData.ID, budget, accept, resend, renewOnCase, onBusy);
+    return waitForResponse(responseTopic, requestData.ID, budget, accept, resend, renewOnCase, onBusy, checkExecutor);
 }
 
 /**
@@ -907,6 +928,51 @@ export function reportEventsSince(index) {
     };
 }
 
+// 请求前记录基线。已存在的管理器可能属于上一轮，不能用它的消失判断当前 Plan。
+export function watchPlanExecutor(probe) {
+    let absentBeforeStart = false;
+    let observed = false;
+    let missingSince = null;
+    let lastProbeAt = -Infinity;
+    let warned = false;
+    function check(caseStops) {
+        const now = task.monotonicMs();
+        if (now - lastProbeAt < EXECUTOR_PROBE_INTERVAL_MS) return;
+        lastProbeAt = now;
+        let running;
+        try {
+            running = probe();
+        } catch (error) {
+            task.checkCancelled();
+            if (!warned) {
+                task.warning(`无法查询 VCarEA 执行管理器，继续等待报告事件：${error.message}`);
+                warned = true;
+            }
+            running = null;
+        }
+        if (running !== false) {
+            if (running === true && absentBeforeStart) observed = true;
+            // 查询失败、无法观察或管理器已恢复均不算连续退出。
+            missingSince = null;
+            return;
+        }
+        absentBeforeStart = true;
+        if (!observed) return;
+        if (missingSince === null) {
+            missingSince = now;
+            task.warning("VCarEA 执行管理器已退出，等待最多 15 秒接收迟到的计划结束事件");
+        } else if (now - missingSince >= EXECUTOR_EXIT_GRACE_MS) {
+            const error = new Error(
+                "VCarEA 执行管理器已退出 15 秒，未收到 Plan/Stop 或 Run/Stop，"
+                + `仅收到 ${caseStops} 条 Case/Stop。请检查 VCarEA 执行日志中的无效用例或执行器异常。`);
+            error.name = "ExecutorExitedError";
+            throw error;
+        }
+    }
+    check(0);
+    return check;
+}
+
 /**
  * 等待当前 Plan 执行结束。
  *
@@ -915,18 +981,26 @@ export function reportEventsSince(index) {
  * 收到首个终止事件后保留 ReportEventSettleMs 收尾窗口吸纳迟到事件；超过
  * timeoutMs 仍未收到终止事件才报错。
  */
-export function waitForPlanStop(startIndex, budget) {
+export function waitForPlanStop(startIndex, budget, checkExecutor = null) {
     const settleMs = optionInteger(
         "ReportEventSettleMs", DEFAULT_REPORT_EVENT_SETTLE_MS, 0, 60000);
     let stopObservedAt = null;
     let scanned = startIndex;
+    let caseStops = 0;
+    let lastLogAt = task.monotonicMs();
+    let lastCaseAt = lastLogAt;
     const scanBufferedEvents = (newEvents) => {
         const snapshot = reportEventsSince(scanned);
         scanned += snapshot.Events.length;
         for (const event of snapshot.Events) {
             // 已缓存的 Case/Stop 在等待应答期间已续期，不重复计时。
-            if (newEvents && event.Topic === REPORT_TOPICS.caseStop && stopObservedAt === null) {
-                budget.restart();
+            if (event.Topic === REPORT_TOPICS.caseStop && stopObservedAt === null) {
+                if (newEvents) budget.restart();
+                lastCaseAt = task.monotonicMs();
+                caseStops += 1;
+                if (caseStops === 1) {
+                    task.info("已收到首条 Case/Stop，继续等待整个 Plan 结束");
+                }
             }
             if (stopObservedAt === null
                     && (event.Topic === REPORT_TOPICS.planStop
@@ -938,6 +1012,15 @@ export function waitForPlanStop(startIndex, budget) {
     scanBufferedEvents(false);
     while (budget.remainingMs() > 0) {
         task.checkCancelled();
+        if (stopObservedAt === null) {
+            if (checkExecutor) checkExecutor(caseStops);
+            const now = task.monotonicMs();
+            if (now - lastLogAt >= PLAN_WAIT_LOG_INTERVAL_MS) {
+                task.info(`正在等待 Plan/Stop 或 Run/Stop，已收到 ${caseStops} 条 Case/Stop，`
+                    + `最近 ${Math.floor((now - lastCaseAt) / 1000)} 秒没有新的用例结束事件`);
+                lastLogAt = now;
+            }
+        }
         const limit = stopObservedAt === null ? RECEIVE_POLL_INTERVAL_MS
             : Math.min(RECEIVE_POLL_INTERVAL_MS, settleMs - (task.monotonicMs() - stopObservedAt));
         const remaining = budget.remainingMs(limit);

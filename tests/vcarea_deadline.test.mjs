@@ -4,13 +4,13 @@ import test from "node:test";
 
 // 只替换宿主接口。真实协议脚本负责登记、重发、解析和处理报告。
 const stub = "data:text/javascript," + encodeURIComponent(`
-    export const clock = {now: 0, cost: 0, sent: [], replies: []};
+    export const clock = {now: 0, cost: 0, sent: [], replies: [], logs: []};
     export const monotonicMs = () => clock.now;
     export const activeTimeMs = monotonicMs;
     export const sleep = ms => { clock.now += ms; };
     export const option = (key, value) => key === "BusyRetryIntervalMs" ? 100 : value;
-    export function info() {}
-    export function warning() {}
+    export function info(message) { clock.logs.push(message); }
+    export function warning(message) { clock.logs.push(message); }
     export function checkCancelled() {}
     export function resetTimeout() {}
     export function connect() { return {handle: 1}; }
@@ -50,7 +50,7 @@ const {deadline} = await import("@atech/utils/time.js");
 const {
     TOPICS, REPORT_TOPICS, initializeProtocol, connectEaApi, request,
     requestWithin, waitForPlanStop, waitForProjectConfigurations, waitForProjectPlans,
-    configureProjectConfiguration,
+    configureProjectConfiguration, reportEventCount, watchPlanExecutor,
 } = await import("../vcarea_test_adapter/scripts/vcarea/protocol.js");
 initializeProtocol();
 clock.replies.push({topic: TOPICS.accessResponse, cost: 0});
@@ -60,7 +60,7 @@ const busy = {topic: TOPICS.projectResponse, cost: 10,
 const openProject = ms => request(TOPICS.projectRequest, TOPICS.projectResponse, {}, ms);
 
 test.beforeEach(() => {
-    Object.assign(clock, {now: 0, cost: 20, sent: [], replies: []});
+    Object.assign(clock, {now: 0, cost: 20, sent: [], replies: [], logs: []});
 });
 
 test("首次发送和接收共用预算，零预算不发送", () => {
@@ -100,6 +100,72 @@ test("收尾的停止请求不会被子用例事件无限续期", () => {
     assert.throws(() => request(TOPICS.planExecuteRequest, TOPICS.planExecuteResponse,
         {OperationType: 1}, 100), {name: "ProtocolResponseTimeoutError"});
     assert.equal(clock.now, 100);
+});
+
+const brieflyRunning = () => clock.now >= 1000 && clock.now < 2000;
+
+test("执行应答后只有一条 Case/Stop，管理器连续退出 15 秒时报中断", () => {
+    const start = reportEventCount();
+    const budget = deadline(60000, monotonicMs);
+    const check = watchPlanExecutor(brieflyRunning);
+    clock.replies.push({topic: REPORT_TOPICS.caseStop, cost: 100},
+        {topic: TOPICS.planExecuteResponse, cost: 130});
+    requestWithin(TOPICS.planExecuteRequest, TOPICS.planExecuteResponse,
+        {OperationType: 0}, budget, null, null, check);
+    assert.throws(() => waitForPlanStop(start, budget, check), {
+        name: "ExecutorExitedError", message: /仅收到 1 条 Case\/Stop/,
+    });
+    assert.equal(clock.now, 17000);
+    assert.equal(clock.sent.length, 1);
+});
+
+test("等待执行应答时管理器也可能已经退出，不能等满整个计划超时", () => {
+    const check = watchPlanExecutor(brieflyRunning);
+    assert.throws(() => requestWithin(TOPICS.planExecuteRequest, TOPICS.planExecuteResponse,
+        {OperationType: 0}, deadline(60000, monotonicMs), null, null, check),
+        {name: "ExecutorExitedError"});
+    assert.equal(clock.now, 17020);
+});
+
+test("退出宽限期内收到 Plan/Stop 或 Run/Stop 时正常收尾", () => {
+    for (const topic of [REPORT_TOPICS.planStop, REPORT_TOPICS.runStop]) {
+        clock.now = 0;
+        const check = watchPlanExecutor(brieflyRunning);
+        const budget = deadline(60000, monotonicMs);
+        clock.replies.push({topic: TOPICS.planExecuteResponse, cost: 10});
+        requestWithin(TOPICS.planExecuteRequest, TOPICS.planExecuteResponse,
+            {OperationType: 0}, budget, null, null, check);
+        clock.now = 1000;
+        check(0);
+        clock.now = 2000;
+        check(0);
+        clock.now = 16750;
+        clock.replies.push({topic, cost: 200});
+        waitForPlanStop(reportEventCount(), budget, check);
+        assert.equal(clock.now, 17450);
+    }
+});
+
+test("既有管理器退出或无法观察时保留协议截止时间，每 30 秒报告进度", () => {
+    for (const probe of [() => clock.now < 1000, () => null, () => false]) {
+        clock.now = 0;
+        clock.logs = [];
+        assert.throws(() => waitForPlanStop(reportEventCount(), deadline(61000, monotonicMs),
+            watchPlanExecutor(probe)), /未收到 Plan/);
+        assert.equal(clock.now, 61000);
+        assert.equal(clock.logs.filter(message => message.includes("正在等待 Plan/Stop")).length, 2);
+    }
+});
+
+test("管理器恢复运行或进程查询失败都打断连续退出计时", () => {
+    const check = watchPlanExecutor(() => {
+        if (clock.now === 15000) throw new Error("查询失败");
+        return brieflyRunning() || clock.now === 30000;
+    });
+    assert.throws(() => waitForPlanStop(reportEventCount(), deadline(60000, monotonicMs), check),
+        {name: "ExecutorExitedError"});
+    assert.equal(clock.now, 46000);
+    assert.equal(clock.logs.filter(message => message.includes("查询失败")).length, 1);
 });
 
 const configurations = (name = "Test") => ({

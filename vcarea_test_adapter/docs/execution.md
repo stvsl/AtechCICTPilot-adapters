@@ -41,7 +41,18 @@ Connector 接入使用 `scripts/vcarea/connector_sdk` 中由 DLL 工作台生成
 
 EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结束；收到 `Case/Stop`
 不会停止包含它的 Plan。到达 Plan 边界后才确认暂停，继续后再执行下一项。
-每个 `Case/Stop` 和 Plan 完成会重置宿主节点预算；阶段总上限仍为 24 小时。
+每个 `Case/Stop` 和 Plan 完成会重置宿主节点预算。工作流为执行阶段配置了 7 天的兜底超时。
+
+等待执行应答及计划结束期间，每 30 秒记录当前等待内容和收到的 `Case/Stop` 条数。
+Plan 打开接口返回的条目可能含有分组，不能据此推断计划已完成。
+在支持 `cli.isChildRunning` 的客户端上，适配器每秒检查自己启动的 VCarEA 的直接子进程
+`VCarEAExecutorMgmt.exe`。只有观察到本轮管理器从无到有、随后连续消失 15 秒，
+且仍未收到计划终止事件，才判定执行中断并进入收尾。附加实例、无法观察到管理器、
+查询出错时仍以协议事件和原超时为准。单次查询失败会清零退出等待时间。
+
+若管理器退出但没有终止事件，先在 VCarEA 日志中查找 `the case […] is invalid` 和
+`CaseMappingUpdater`，核对对应 Case 的信号映射、当前测试配置引用的参数文件及
+测试台实际加载的模型。仅生成数据库也不能证明测试计划已结束。
 
 ## 任务输入
 
@@ -143,7 +154,7 @@ EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结�
 | `AccessReadyTimeoutMs` | `120000` | 等待 VCarEA API 接入就绪的总超时 |
 | `AccessResponseTimeoutMs` | `3000` | 单次 API 接入握手的应答超时 |
 | `ResponseTimeoutMs` | `30000` | 普通 MQTT 应答超时 |
-| `ExecutionTimeoutMs` | `1800000` | 执行应答及等待终止事件的无用例完成超时；每个 `Case/Stop` 重新计时 |
+| `ExecutionTimeoutMs` | `86400000` | 执行应答及等待终止事件的无用例完成超时；每个 `Case/Stop` 重新计时 |
 | `ReportTimeoutMs` | `600000` | 单份报告下载超时 |
 | `ReportRenderTimeoutMs` | `30000` | 下载报告前等待 VCarEA 渲染 html/pdf/xlsx 的超时（1000–600000 ms）；超时告警后继续下载 |
 | `CleanupTimeoutMs` | `5000` | 单次清理接口应答超时 |
