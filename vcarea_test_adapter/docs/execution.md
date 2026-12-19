@@ -83,10 +83,12 @@ EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结�
   接口在 1.8.4.0826 完全不产生应答（执行期间同样如此），适配器只做一次
   有界观察并记录结果，不作为失败判据。执行期间宿主会另起“执行器 broker”
   （动态端口与凭据，执行结束即关闭），适配器不连接该 broker。
-- 工程打开应答可能早于 VCarEA 后台恢复 TBF 和工程树构造；适配器按
-  `ProjectReadyProbeIntervalMs` 轮询工程配置列表，探测到测试配置与测试台配置
-  同时可见才继续（不再按固定时长盲等），超过 `ProjectReadyTimeoutMs` 才报错；
-  配置请求仍对“当前项目未找到配置路径”的瞬态应答做有界重试。配置请求
+- VCarEA 1.8.4 在工程树构造期间就可能返回完整的 TCF/TBF 列表。接口未提供工程树
+  初始化完成标志，适配器按 `ProjectReadyProbeIntervalMs` 轮询两类配置，默认要求路径
+  连续稳定 5 秒。列表不全、同类路径或顺序变化、查询失败和接口忙都会重新计时。
+  整个探测受 `ProjectReadyTimeoutMs` 限制。清理阶段关闭工程前只探测列表是否齐全。
+  配置请求仍对“当前项目未找到配置路径”的瞬态应答做有界重试。UI 线程系统错误
+  （`Code=4`）保留原始应答并停止，避免重复提交可能已生效的配置。配置请求
   始终使用任务工程目录中枚举到的真实路径大小写，避免 VCarEA 工程树匹配失败；
   实测配置列表返回的是绝对路径（以打开工程时传入的目录为前缀）。配置完成后
   继续轮询 Plans 接口；本地 `.plan` 只用于路径校验和大小写映射，Plans 接口始终
@@ -130,7 +132,8 @@ EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结�
 | `ConnectionKey` | `VCarEA` | Connector 服务 key；也可使用 `VCarEA.Executor` |
 | `AttachExisting` | `false` | 为 `false` 时始终调用 `VCarEA.exe`，避免把残留的 Connector 服务误判为 API 宿主；为 `true` 时只复用已有实例，Connector 服务不可用则直接失败 |
 | `ConstraintUpdate` | `true` | 打开工程及配置 TCF/TBF 时强制更新工程执行树 |
-| `ProjectReadyTimeoutMs` | `120000` | 等待配置列表出现 TCF/TBF、以及等待 Plans 接口返回可执行 Plan 的单阶段超时 |
+| `ProjectReadyTimeoutMs` | `120000` | 等待 TCF/TBF 列表稳定、以及等待 Plans 接口返回可执行 Plan 的单阶段超时 |
+| `ProjectReadySettleMs` | `5000` | TCF/TBF 列表连续稳定时间（0–1800000 ms）。0 表示列表齐全即继续。应小于工程就绪超时并留出探测时间 |
 | `ProjectReadyProbeIntervalMs` | `500` | 工程就绪探测的轮询间隔（100–10000 ms） |
 | `ConfigureResponseTimeoutMs` | `60000` | “打开工程并配置测试环境”阶段单次请求应答超时（打开工程、TCF/TBF 配置、就绪后首次查询共用） |
 | `BusyRetryIntervalMs` | `1000` | 宿主返回“其他接口正在工作”忙拒绝后的重发间隔（100–60000 ms） |

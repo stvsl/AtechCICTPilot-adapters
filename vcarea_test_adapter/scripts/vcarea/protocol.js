@@ -523,7 +523,7 @@ export function reportBusyRetry(state, responseTopic, hostMessage) {
         + `${hostMessage}（稍后自动重发）`);
 }
 
-function waitForResponse(responseTopic, requestId, budget, accept, resend, renewOnCase) {
+function waitForResponse(responseTopic, requestId, budget, accept, resend, renewOnCase, onBusy) {
     requireConnected();
     const busyState = {count: 0, reportedAt: 0};
     let lastBusyMessage = "";
@@ -545,6 +545,7 @@ function waitForResponse(responseTopic, requestId, budget, accept, resend, renew
         }
         const busyMessage = busyRejectionMessage(message, responseTopic);
         if (busyMessage !== null) {
+            if (onBusy) onBusy();
             lastBusyMessage = busyMessage;
             reportBusyRetry(busyState, responseTopic, busyMessage);
             budget.sleep(busyRetryInterval());
@@ -578,7 +579,7 @@ export function request(requestTopic,
 }
 
 // 发布、忙重试和接收共用本次请求的截止时间。只有启动 Plan 可按有效进展续期。
-export function requestWithin(requestTopic, responseTopic, data, budget, accept = null) {
+export function requestWithin(requestTopic, responseTopic, data, budget, accept = null, onBusy = null) {
     const requestData = createRequest(data);
     const publishLimit = responseTimeout();
     const resend = () => {
@@ -587,7 +588,7 @@ export function requestWithin(requestTopic, responseTopic, data, budget, accept 
     };
     resend();
     const renewOnCase = responseTopic === TOPICS.planExecuteResponse && data?.OperationType === 0;
-    return waitForResponse(responseTopic, requestData.ID, budget, accept, resend, renewOnCase);
+    return waitForResponse(responseTopic, requestData.ID, budget, accept, resend, renewOnCase, onBusy);
 }
 
 /**
@@ -632,6 +633,14 @@ export function configureProjectConfiguration(operationType,
                 budget.remainingMs(configureResponseTimeout()));
         } catch (error) {
             if (!isProjectConfigurationRetryableError(error)) {
+                if (error instanceof VcareaResponseError) {
+                    const kind = operationType === 0 ? "TCF" : "TBF";
+                    const uiFailure = error.responseCode === 4
+                        && error.responseMessage.includes("UI Thread")
+                        && error.responseMessage.includes("SettingConfigurationApiCommand");
+                    const detail = uiFailure ? "，VCarEA 工程树界面处理异常" : "";
+                    error.message = "设置 " + kind + " 失败" + detail + "（" + path + "）：" + error.message;
+                }
                 throw error;
             }
             lastError = error;
@@ -648,27 +657,33 @@ export function configureProjectConfiguration(operationType,
         + (lastError === null ? "未执行配置请求" : lastError.message));
 }
 
-/** 配置列表中出现测试配置与测试台配置即视为工程后台初始化完成。 */
-function hasProjectConfigurations(entries) {
-    const suffixes = [".tcf", ".tbf"];
-    return suffixes.every((suffix) => entries.some((entry) =>
-        String(entry && entry.Path ? entry.Path : "")
-            .toLowerCase().endsWith(suffix)));
-}
-
-/**
- * 轮询配置列表，直到 VCarEA 完成工程后台初始化。
- *
- * 打开工程应答早于 VCarEA 后台恢复 TBF 与工程树构造：探测到测试配置和
- * 测试台配置同时出现在配置列表中即提前返回，替代按固定时长盲等；探测
- * 失败按间隔重试，超时后抛出最近一次失败原因。
- */
-export function waitForProjectConfigurations(timeoutMs, probeIntervalMs) {
+// 1.8.4 打开工程后几毫秒就可能返回完整列表，此时工程树仍在加载。
+// 接口没有独立的就绪标志。连续核对两类路径，保留大小写和同类文件的选择顺序。
+export function waitForProjectConfigurations(timeoutMs, probeIntervalMs,
+        settleMs = optionInteger("ProjectReadySettleMs", 5000, 0, 1800000)) {
+    let signature = null;
+    let stableSince = 0;
+    const reset = () => { signature = null; };
     return waitForProjectList(timeoutMs, probeIntervalMs, {
         title: "工程配置", key: "Configurations",
         requestTopic: TOPICS.configurationsRequest, responseTopic: TOPICS.configurationsResponse,
-        select: entries => hasProjectConfigurations(entries) ? entries : [],
-        pending: "配置列表中尚未出现测试配置或测试台配置"
+        reset,
+        select(entries, elapsed) {
+            const paths = entries.map(entry => String(entry?.Path || "").trim());
+            const groups = [".tcf", ".tbf"].map(suffix =>
+                paths.filter(path => path.toLowerCase().endsWith(suffix)));
+            if (groups.some(group => group.length === 0)) {
+                reset();
+                return [];
+            }
+            const current = JSON.stringify(groups);
+            if (current !== signature) {
+                signature = current;
+                stableSince = elapsed;
+            }
+            return elapsed - stableSince >= settleMs ? entries : [];
+        },
+        pending: "TCF/TBF 配置列表尚未齐全或未连续稳定 " + settleMs + " ms"
     });
 }
 
@@ -706,13 +721,17 @@ function waitForProjectList(timeoutMs, probeIntervalMs, probe) {
     let reason = probe.pending;
     while (probeBudget.remainingMs() > 0) {
         try {
-            const response = request(probe.requestTopic, probe.responseTopic, undefined,
-                probeBudget.remainingMs(responseBudget));
-            const entries = probe.select(Array.isArray(response.Data) ? response.Data : []);
+            task.checkCancelled();
+            const response = requestWithin(probe.requestTopic, probe.responseTopic, undefined,
+                deadline(probeBudget.remainingMs(responseBudget), task.monotonicMs), null, probe.reset);
+            if (!probeBudget.remainingMs()) break;
+            const entries = probe.select(Array.isArray(response.Data) ? response.Data : [],
+                probeBudget.elapsedMs());
             if (entries.length) return { [probe.key]: entries, WaitedMs: probeBudget.elapsedMs() };
             reason = probe.pending;
         } catch (error) {
             task.checkCancelled();
+            if (probe.reset) probe.reset();
             reason = error.message;
         }
         if (probeBudget.elapsedMs() - lastReport >= PROBE_REPORT_INTERVAL_MS) {
