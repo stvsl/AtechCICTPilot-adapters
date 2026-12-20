@@ -8,7 +8,6 @@ import * as task from "@atech/task";
 import {
     cleanupConnector,
     ensureVcareaProcessRunning,
-    executorManagerRunning,
     launchVcarea,
     readConnectorMqttConfiguration,
 } from "./vcarea/connector.js";
@@ -33,7 +32,6 @@ import {
     waitForProjectConfigurations,
     waitForProjectPlans,
     waitForPlanStop,
-    watchPlanExecutor,
 } from "./vcarea/protocol.js";
 import { downloadReport } from "./vcarea/report.js";
 import * as taskCase from "@atech/task/case";
@@ -760,13 +758,14 @@ export function configure() {
             ConstaraintUpdate: optionBoolean("ConstraintUpdate", true),
         },
         stageTimeoutMs);
-    // 首次列出 TCF/TBF 时工程树可能尚在构造，等待配置路径连续稳定再写入。
+    // 打开工程应答早于 VCarEA 后台恢复 TBF 与工程树构造：轮询配置列表，
+    // 探测到两种配置同时可见才继续，替代按固定时长盲等。
     task.info(
-        `等待 VCarEA 工程配置列表稳定（最长 ${readyTimeoutMs} ms）`);
+        `等待 VCarEA 完成工程后台初始化（最长 ${readyTimeoutMs} ms）`);
     const ready = waitForProjectConfigurations(
         readyTimeoutMs, probeIntervalMs);
     projectReady = true;
-    task.info(`VCarEA 工程配置列表已稳定（等待 ${ready.WaitedMs} ms）`);
+    task.info(`VCarEA 工程后台初始化完成（等待 ${ready.WaitedMs} ms）`);
     const openedConfigurations = responseArray(opened, "Configurations");
     const configurations = ready.Configurations.length > 0
         ? ready.Configurations : openedConfigurations;
@@ -868,22 +867,21 @@ export function execute() {
             activeExecutionResult.ContainedCases = responseArray(openedPlan, "");
             task.info(
                 `执行 VCarEA Plan ${index + 1}/${selectedPlans.length}：`
-                + `${selected.Path}（返回 ${activeExecutionResult.ContainedCases.length} 个计划条目，含分组）`);
+                + `${selected.Path}（包含 ${activeExecutionResult.ContainedCases.length} 个 Case）`);
             // Plan/Execute 应答与执行结束事件共享单个 Plan 的执行超时预算。
             const planBudget = deadline(executionTimeout(), task.monotonicMs);
-            const checkExecutor = watchPlanExecutor(executorManagerRunning);
             caseResults.start("vcarea", selected.nodeId);
             activePlanExecuting = true;
             const response = requestWithin(
                 TOPICS.planExecuteRequest,
                 TOPICS.planExecuteResponse,
                 executionRequestData(activePlanPath),
-                planBudget, null, null, checkExecutor);
+                planBudget);
             activeExecutionResult.Response = response;
             activeExecutionResult.ReportPath = String(
                 response && response.Data && response.Data.ReportPath || "").trim();
             // 子 Case 的停止事件不能结束 Plan；只等待 Plan/Stop 或 Run/Stop。
-            waitForPlanStop(activeEventStart, planBudget, checkExecutor);
+            waitForPlanStop(activeEventStart, planBudget);
             activePlanExecuting = false;
             const snapshot = reportEventsSince(activeEventStart);
             activeExecutionResult.ReportEvents = snapshot.Events;
@@ -894,10 +892,6 @@ export function execute() {
                 "", selected.casePath);
         } catch (error) {
             activeExecutionResult.Error = String(error.message || error);
-            if (error.name === "ExecutorExitedError") {
-                caseResults.finish("vcarea", selected.nodeId, baseName(selected.Path),
-                    "none", activeExecutionResult.Error, selected.casePath);
-            }
             throw error;
         }
         closeActivePlan(cleanupTimeout());
@@ -1028,7 +1022,7 @@ export function cleanup() {
                 cleanupCall(
                     "等待 VCarEA 工程就绪",
                     () => waitForProjectConfigurations(
-                        timeoutMs, DEFAULT_PROJECT_READY_PROBE_INTERVAL_MS, 0));
+                        timeoutMs, DEFAULT_PROJECT_READY_PROBE_INTERVAL_MS));
             }
             cleanupCall("关闭 VCarEA 工程", () => request(
                 TOPICS.projectRequest,

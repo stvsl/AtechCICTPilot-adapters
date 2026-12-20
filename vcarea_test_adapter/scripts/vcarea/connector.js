@@ -188,12 +188,6 @@ function missingConnectionServiceError(key) {
         + "ReadOrCreateConnectorService 创建该 key");
 }
 
-/** 只观察本次启动的宿主。附加模式和旧客户端没有可信的子进程信息。 */
-export function executorManagerRunning() {
-    if (processHandle === null || typeof cli.isChildRunning !== "function") return null;
-    return cli.isChildRunning(processHandle, "VCarEAExecutorMgmt.exe");
-}
-
 /** 检查由适配器启动的 VCarEA 进程是否异常退出。 */
 export function ensureVcareaProcessRunning() {
     if (processHandle === null || cli.isRunning(processHandle)) {

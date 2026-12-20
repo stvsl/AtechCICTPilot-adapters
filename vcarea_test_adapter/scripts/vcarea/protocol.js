@@ -25,9 +25,6 @@ const ACCESS_RETRY_INTERVAL_MS = 1000;
 const PROJECT_CONFIGURATION_RETRY_INTERVAL_MS = 1000;
 const PROBE_REPORT_INTERVAL_MS = 3000;
 const RECEIVE_POLL_INTERVAL_MS = 250;
-const EXECUTOR_PROBE_INTERVAL_MS = 1000;
-const EXECUTOR_EXIT_GRACE_MS = 15000;
-const PLAN_WAIT_LOG_INTERVAL_MS = 30000;
 
 // 实测 VCarEA 1.8.4.0826：宿主同一时刻只处理一个业务接口，并发请求会被立即
 // 拒绝（`Code=1`、消息“其他接口正在工作，请稍后重试！”），且该拒绝应答不复用
@@ -526,24 +523,12 @@ export function reportBusyRetry(state, responseTopic, hostMessage) {
         + `${hostMessage}（稍后自动重发）`);
 }
 
-function waitForResponse(responseTopic, requestId, budget, accept, resend, renewOnCase, onBusy, checkExecutor) {
+function waitForResponse(responseTopic, requestId, budget, accept, resend, renewOnCase) {
     requireConnected();
     const busyState = {count: 0, reportedAt: 0};
     let lastBusyMessage = "";
-    let caseStops = 0;
-    let terminal = false;
-    let lastLogAt = task.monotonicMs();
     while (budget.remainingMs() > 0) {
         task.checkCancelled();
-        if (renewOnCase) {
-            // 执行器可能在应答之前启动并退出。已有终止事件时只等请求应答。
-            if (!terminal && checkExecutor) checkExecutor(caseStops);
-            const now = task.monotonicMs();
-            if (now - lastLogAt >= PLAN_WAIT_LOG_INTERVAL_MS) {
-                task.info(`正在等待 VCarEA Plan 执行应答，已收到 ${caseStops} 条 Case/Stop`);
-                lastLogAt = now;
-            }
-        }
         const remaining = budget.remainingMs(RECEIVE_POLL_INTERVAL_MS);
         if (!remaining) break;
         const message = receiveMessage(remaining);
@@ -552,20 +537,14 @@ function waitForResponse(responseTopic, requestId, budget, accept, resend, renew
         }
         const before = reportEvents.length;
         if (routeProtocolMessage(message)) {
-            if (renewOnCase && reportEvents.length > before) {
-                if (message.topic === REPORT_TOPICS.caseStop && !terminal) {
-                    caseStops += 1;
-                    budget.restart();
-                }
-                if (message.topic === REPORT_TOPICS.planStop || message.topic === REPORT_TOPICS.runStop) {
-                    terminal = true;
-                }
+            if (renewOnCase && reportEvents.length > before
+                    && message.topic === REPORT_TOPICS.caseStop) {
+                budget.restart();
             }
             continue;
         }
         const busyMessage = busyRejectionMessage(message, responseTopic);
         if (busyMessage !== null) {
-            if (onBusy) onBusy();
             lastBusyMessage = busyMessage;
             reportBusyRetry(busyState, responseTopic, busyMessage);
             budget.sleep(busyRetryInterval());
@@ -599,8 +578,7 @@ export function request(requestTopic,
 }
 
 // 发布、忙重试和接收共用本次请求的截止时间。只有启动 Plan 可按有效进展续期。
-export function requestWithin(requestTopic, responseTopic, data, budget, accept = null, onBusy = null,
-                              checkExecutor = null) {
+export function requestWithin(requestTopic, responseTopic, data, budget, accept = null) {
     const requestData = createRequest(data);
     const publishLimit = responseTimeout();
     const resend = () => {
@@ -609,7 +587,7 @@ export function requestWithin(requestTopic, responseTopic, data, budget, accept 
     };
     resend();
     const renewOnCase = responseTopic === TOPICS.planExecuteResponse && data?.OperationType === 0;
-    return waitForResponse(responseTopic, requestData.ID, budget, accept, resend, renewOnCase, onBusy, checkExecutor);
+    return waitForResponse(responseTopic, requestData.ID, budget, accept, resend, renewOnCase);
 }
 
 /**
@@ -654,14 +632,6 @@ export function configureProjectConfiguration(operationType,
                 budget.remainingMs(configureResponseTimeout()));
         } catch (error) {
             if (!isProjectConfigurationRetryableError(error)) {
-                if (error instanceof VcareaResponseError) {
-                    const kind = operationType === 0 ? "TCF" : "TBF";
-                    const uiFailure = error.responseCode === 4
-                        && error.responseMessage.includes("UI Thread")
-                        && error.responseMessage.includes("SettingConfigurationApiCommand");
-                    const detail = uiFailure ? "，VCarEA 工程树界面处理异常" : "";
-                    error.message = "设置 " + kind + " 失败" + detail + "（" + path + "）：" + error.message;
-                }
                 throw error;
             }
             lastError = error;
@@ -678,33 +648,27 @@ export function configureProjectConfiguration(operationType,
         + (lastError === null ? "未执行配置请求" : lastError.message));
 }
 
-// 1.8.4 打开工程后几毫秒就可能返回完整列表，此时工程树仍在加载。
-// 接口没有独立的就绪标志。连续核对两类路径，保留大小写和同类文件的选择顺序。
-export function waitForProjectConfigurations(timeoutMs, probeIntervalMs,
-        settleMs = optionInteger("ProjectReadySettleMs", 5000, 0, 1800000)) {
-    let signature = null;
-    let stableSince = 0;
-    const reset = () => { signature = null; };
+/** 配置列表中出现测试配置与测试台配置即视为工程后台初始化完成。 */
+function hasProjectConfigurations(entries) {
+    const suffixes = [".tcf", ".tbf"];
+    return suffixes.every((suffix) => entries.some((entry) =>
+        String(entry && entry.Path ? entry.Path : "")
+            .toLowerCase().endsWith(suffix)));
+}
+
+/**
+ * 轮询配置列表，直到 VCarEA 完成工程后台初始化。
+ *
+ * 打开工程应答早于 VCarEA 后台恢复 TBF 与工程树构造：探测到测试配置和
+ * 测试台配置同时出现在配置列表中即提前返回，替代按固定时长盲等；探测
+ * 失败按间隔重试，超时后抛出最近一次失败原因。
+ */
+export function waitForProjectConfigurations(timeoutMs, probeIntervalMs) {
     return waitForProjectList(timeoutMs, probeIntervalMs, {
         title: "工程配置", key: "Configurations",
         requestTopic: TOPICS.configurationsRequest, responseTopic: TOPICS.configurationsResponse,
-        reset,
-        select(entries, elapsed) {
-            const paths = entries.map(entry => String(entry?.Path || "").trim());
-            const groups = [".tcf", ".tbf"].map(suffix =>
-                paths.filter(path => path.toLowerCase().endsWith(suffix)));
-            if (groups.some(group => group.length === 0)) {
-                reset();
-                return [];
-            }
-            const current = JSON.stringify(groups);
-            if (current !== signature) {
-                signature = current;
-                stableSince = elapsed;
-            }
-            return elapsed - stableSince >= settleMs ? entries : [];
-        },
-        pending: "TCF/TBF 配置列表尚未齐全或未连续稳定 " + settleMs + " ms"
+        select: entries => hasProjectConfigurations(entries) ? entries : [],
+        pending: "配置列表中尚未出现测试配置或测试台配置"
     });
 }
 
@@ -742,17 +706,13 @@ function waitForProjectList(timeoutMs, probeIntervalMs, probe) {
     let reason = probe.pending;
     while (probeBudget.remainingMs() > 0) {
         try {
-            task.checkCancelled();
-            const response = requestWithin(probe.requestTopic, probe.responseTopic, undefined,
-                deadline(probeBudget.remainingMs(responseBudget), task.monotonicMs), null, probe.reset);
-            if (!probeBudget.remainingMs()) break;
-            const entries = probe.select(Array.isArray(response.Data) ? response.Data : [],
-                probeBudget.elapsedMs());
+            const response = request(probe.requestTopic, probe.responseTopic, undefined,
+                probeBudget.remainingMs(responseBudget));
+            const entries = probe.select(Array.isArray(response.Data) ? response.Data : []);
             if (entries.length) return { [probe.key]: entries, WaitedMs: probeBudget.elapsedMs() };
             reason = probe.pending;
         } catch (error) {
             task.checkCancelled();
-            if (probe.reset) probe.reset();
             reason = error.message;
         }
         if (probeBudget.elapsedMs() - lastReport >= PROBE_REPORT_INTERVAL_MS) {
@@ -928,51 +888,6 @@ export function reportEventsSince(index) {
     };
 }
 
-// 请求前记录基线。已存在的管理器可能属于上一轮，不能用它的消失判断当前 Plan。
-export function watchPlanExecutor(probe) {
-    let absentBeforeStart = false;
-    let observed = false;
-    let missingSince = null;
-    let lastProbeAt = -Infinity;
-    let warned = false;
-    function check(caseStops) {
-        const now = task.monotonicMs();
-        if (now - lastProbeAt < EXECUTOR_PROBE_INTERVAL_MS) return;
-        lastProbeAt = now;
-        let running;
-        try {
-            running = probe();
-        } catch (error) {
-            task.checkCancelled();
-            if (!warned) {
-                task.warning(`无法查询 VCarEA 执行管理器，继续等待报告事件：${error.message}`);
-                warned = true;
-            }
-            running = null;
-        }
-        if (running !== false) {
-            if (running === true && absentBeforeStart) observed = true;
-            // 查询失败、无法观察或管理器已恢复均不算连续退出。
-            missingSince = null;
-            return;
-        }
-        absentBeforeStart = true;
-        if (!observed) return;
-        if (missingSince === null) {
-            missingSince = now;
-            task.warning("VCarEA 执行管理器已退出，等待最多 15 秒接收迟到的计划结束事件");
-        } else if (now - missingSince >= EXECUTOR_EXIT_GRACE_MS) {
-            const error = new Error(
-                "VCarEA 执行管理器已退出 15 秒，未收到 Plan/Stop 或 Run/Stop，"
-                + `仅收到 ${caseStops} 条 Case/Stop。请检查 VCarEA 执行日志中的无效用例或执行器异常。`);
-            error.name = "ExecutorExitedError";
-            throw error;
-        }
-    }
-    check(0);
-    return check;
-}
-
 /**
  * 等待当前 Plan 执行结束。
  *
@@ -981,26 +896,18 @@ export function watchPlanExecutor(probe) {
  * 收到首个终止事件后保留 ReportEventSettleMs 收尾窗口吸纳迟到事件；超过
  * timeoutMs 仍未收到终止事件才报错。
  */
-export function waitForPlanStop(startIndex, budget, checkExecutor = null) {
+export function waitForPlanStop(startIndex, budget) {
     const settleMs = optionInteger(
         "ReportEventSettleMs", DEFAULT_REPORT_EVENT_SETTLE_MS, 0, 60000);
     let stopObservedAt = null;
     let scanned = startIndex;
-    let caseStops = 0;
-    let lastLogAt = task.monotonicMs();
-    let lastCaseAt = lastLogAt;
     const scanBufferedEvents = (newEvents) => {
         const snapshot = reportEventsSince(scanned);
         scanned += snapshot.Events.length;
         for (const event of snapshot.Events) {
             // 已缓存的 Case/Stop 在等待应答期间已续期，不重复计时。
-            if (event.Topic === REPORT_TOPICS.caseStop && stopObservedAt === null) {
-                if (newEvents) budget.restart();
-                lastCaseAt = task.monotonicMs();
-                caseStops += 1;
-                if (caseStops === 1) {
-                    task.info("已收到首条 Case/Stop，继续等待整个 Plan 结束");
-                }
+            if (newEvents && event.Topic === REPORT_TOPICS.caseStop && stopObservedAt === null) {
+                budget.restart();
             }
             if (stopObservedAt === null
                     && (event.Topic === REPORT_TOPICS.planStop
@@ -1012,15 +919,6 @@ export function waitForPlanStop(startIndex, budget, checkExecutor = null) {
     scanBufferedEvents(false);
     while (budget.remainingMs() > 0) {
         task.checkCancelled();
-        if (stopObservedAt === null) {
-            if (checkExecutor) checkExecutor(caseStops);
-            const now = task.monotonicMs();
-            if (now - lastLogAt >= PLAN_WAIT_LOG_INTERVAL_MS) {
-                task.info(`正在等待 Plan/Stop 或 Run/Stop，已收到 ${caseStops} 条 Case/Stop，`
-                    + `最近 ${Math.floor((now - lastCaseAt) / 1000)} 秒没有新的用例结束事件`);
-                lastLogAt = now;
-            }
-        }
         const limit = stopObservedAt === null ? RECEIVE_POLL_INTERVAL_MS
             : Math.min(RECEIVE_POLL_INTERVAL_MS, settleMs - (task.monotonicMs() - stopObservedAt));
         const remaining = budget.remainingMs(limit);
