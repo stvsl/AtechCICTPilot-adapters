@@ -50,7 +50,7 @@ const {deadline} = await import("@atech/utils/time.js");
 const {
     TOPICS, REPORT_TOPICS, initializeProtocol, connectEaApi, request,
     requestWithin, waitForPlanStop, waitForProjectConfigurations, waitForProjectPlans,
-    configureProjectConfiguration,
+    configureProjectConfiguration, requestReportDownload,
 } = await import("../vcarea_test_adapter/scripts/vcarea/protocol.js");
 initializeProtocol();
 clock.replies.push({topic: TOPICS.accessResponse, cost: 0});
@@ -61,6 +61,34 @@ const openProject = ms => request(TOPICS.projectRequest, TOPICS.projectResponse,
 
 test.beforeEach(() => {
     Object.assign(clock, {now: 0, cost: 20, sent: [], replies: []});
+});
+
+const lockedReport = {topic: TOPICS.reportDownloadResponse, cost: 5,
+    body: {Code: 4, Msg: "The process cannot access the file 'data\\vcar_ea_data_report.db' because it is being used by another process."}};
+
+test("报告数据库释放后只重试下载，所有尝试共用原截止时间", () => {
+    clock.replies.push(lockedReport, {topic: TOPICS.reportDownloadResponse, cost: 5});
+    assert.equal(requestReportDownload("Reports/A", 1100).Code, 0);
+    assert.deepEqual(clock.sent.map(x => x.timeout), [1100, 75]);
+    assert.ok(clock.sent.every(x => x.topic === TOPICS.reportDownloadRequest
+        && x.Data.ReportPath === "Reports/A"));
+    assert.notEqual(clock.sent[0].ID, clock.sent[1].ID);
+});
+
+test("报告锁定超出预算或达到重试上限时保留厂商错误", () => {
+    clock.replies.push(...Array(7).fill(lockedReport));
+    assert.throws(() => requestReportDownload("Reports/A", 1000), /Code=4/);
+    assert.equal(clock.sent.length, 1);
+    assert.throws(() => requestReportDownload("Reports/A", 30000), /vcar_ea_data_report/);
+    assert.equal(clock.sent.length, 7);
+});
+
+test("报告下载不重试其他系统错误或应答超时", () => {
+    clock.replies.push({...lockedReport, body: {Code: 4, Msg: "Access denied"}});
+    assert.throws(() => requestReportDownload("Reports/A", 5000), /Access denied/);
+    assert.equal(clock.sent.length, 1);
+    assert.throws(() => requestReportDownload("Reports/A", 2000), {name: "ProtocolResponseTimeoutError"});
+    assert.equal(clock.sent.length, 2);
 });
 
 test("首次发送和接收共用预算，零预算不发送", () => {

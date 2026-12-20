@@ -591,6 +591,28 @@ export function requestWithin(requestTopic, responseTopic, data, budget, accept 
     return waitForResponse(responseTopic, requestData.ID, budget, accept, resend, renewOnCase, onBusy);
 }
 
+// HTML 已出现时，VCarEA 仍可能独占报告数据库。只重新请求明确失败的打包操作，
+// 不重复执行 Plan，也不重发已取得推送凭据的请求。
+export function requestReportDownload(reportPath, timeoutMs = reportTimeout()) {
+    const budget = deadline(timeoutMs, task.monotonicMs);
+    for (let attempt = 0; ; attempt++) {
+        task.checkCancelled();
+        try {
+            return requestWithin(TOPICS.reportDownloadRequest,
+                TOPICS.reportDownloadResponse, {ReportPath: reportPath}, budget);
+        } catch (error) {
+            const locked = error instanceof VcareaResponseError
+                && error.responseCode === 4
+                && /vcar_ea_data_report\.db/i.test(error.responseMessage)
+                && /being used by another process|另一个?进程正在使用|正由另一个?进程使用/i.test(error.responseMessage);
+            if (!locked || attempt >= 5 || budget.remainingMs() <= 1000) throw error;
+            task.info("VCarEA 报告数据库仍被占用，1 秒后重试打包");
+            budget.sleep(1000);
+            if (!budget.remainingMs()) throw error;
+        }
+    }
+}
+
 /**
  * 配置工程的 TCF/TBF。
  *

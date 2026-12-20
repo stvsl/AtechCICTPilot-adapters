@@ -12,7 +12,7 @@ import {
     reportBusyRetry,
     reportTimeout,
     responseTimeout,
-    request,
+    requestReportDownload,
     responseFromMessage,
     routeProtocolMessage,
     subscribe,
@@ -206,12 +206,7 @@ export function downloadReport(reportPath, reportIndex, requestedTypes = []) {
         throw new Error("VCarEA 报告序号必须是正整数");
     }
     const artifactUri = `artifact://vcarea-test/report-${index}.zip`;
-    // 下载请求采用通用请求包装：宿主接口忙时自动重发，直到收到应答。
-    const downloadResponse = request(
-        TOPICS.reportDownloadRequest,
-        TOPICS.reportDownloadResponse,
-        {ReportPath: reportPath},
-        reportTimeout());
+    const downloadResponse = requestReportDownload(reportPath);
     const metadata = reportMetadata(downloadResponse);
     subscribe(metadata.topic, 1);
 
