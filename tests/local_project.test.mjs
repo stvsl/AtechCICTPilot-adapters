@@ -240,3 +240,29 @@ test("VCarEA 宿主拒绝链接时扫描和执行均失败，不获取原生路�
     assert.throws(() => vcarea.prepare(root), /链接或特殊文件/);
     assert.deepEqual(fixture.native, []);
 });
+
+test("VCarEA 仅按本次运行 ID 匹配报告器生成的不同时间戳目录", () => {
+    const root = "input://VCAR_EA_PROJECT";
+    const id = "8463dba0-4ba0-436b-90ef-a4f08990db5c";
+    const original = "C:/bench/prj/Reports/A_2026-12-20_1234561111";
+    const actual = "A_2026-12-20_1234572222";
+    const files = vcareaFiles();
+    const add = (name, runId) => {
+        files.set(`Reports/${name}/${name}.html`, 'var ReportData=[{"id":"' + runId + '"}]');
+        files.set(`Reports/${name}/${name}.pdf`, "new");
+    };
+    add("A_2026-12-20_1234550000", id);
+    reset(root, files);
+    fixture.scanning = false;
+    vcarea.prepare(root);
+    const result = {ReportPath: original, ReportEvents: [{Topic: "EA/Run/Stop", Data: {ID: id}}]};
+    add("B_2026-12-20_1234561111", id);
+    add(actual, "other");
+    assert.equal(vcarea.waitForReportRendered(original, result), false);
+    assert.equal(result.ReportPath, original);
+    add(actual, id);
+    assert.equal(vcarea.waitForReportRendered(original, result), true);
+    assert.equal(result.OriginalReportPath, original);
+    assert.equal(result.ReportPath, "C:/bench/prj/Reports/" + actual);
+    vcarea.cleanup();
+});

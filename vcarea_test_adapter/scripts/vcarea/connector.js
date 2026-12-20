@@ -291,6 +291,8 @@ export function launchVcarea(attachExisting = false) {
     const target = requireInstallation();
     const key = connectionKey();
 
+    // 在启动厂商进程前先检查 worker、SDK 和清单，部署错误无需等待服务就绪。
+    loadSdkLibrary();
     if (attachExisting) {
         if (!probeConnectionServiceKey(key, CONNECT_QUERY_TIMEOUT_MS)) {
             throw new Error(

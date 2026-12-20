@@ -604,6 +604,28 @@ function publishExecutionSummary() {
         "");
 }
 
+// 1.8.4 的执行应答与报告器分别生成时间戳，末四位可能不同。
+// 只核对同一工程目录、同一计划的候选，用 HTML 顶层运行 ID 消除歧义。
+function renderedSibling(reportPath, events) {
+    const run = events.find(event => event.Topic.endsWith("/Run/Stop"));
+    const id = run?.Data?.ID || events.find(event => event.Data?.RunID)?.Data.RunID;
+    const match = /^(.*[\\/])([^\\/]+_)\d{4}-\d{2}-\d{2}_\d{10}$/.exec(reportPath);
+    if (!match || !/^[a-f0-9-]{36}$/i.test(id || "")) return "";
+    const parent = projectUriForNativePath(match[1].slice(0, -1));
+    if (!parent) return "";
+    const matches = [];
+    for (const dir of fs.list(parent, false)) {
+        if (dir.type !== "directory" || !dir.name.startsWith(match[2])
+            || !/^\d{4}-\d{2}-\d{2}_\d{10}$/.test(dir.name.slice(match[2].length))) continue;
+        const html = fs.list(dir.uri, false).find(file => file.type === "file"
+            && file.name === dir.name + ".html" && isCurrentReportFile(file));
+        if (html && fs.readText(html.uri).includes('var ReportData=[{"id":"' + id + '"')) {
+            matches.push(fs.nativePath(dir.uri));
+        }
+    }
+    return matches.length === 1 ? matches[0] : "";
+}
+
 /**
  * 等待 VCarEA 渲染完成报告目录。
  *
@@ -615,7 +637,7 @@ function publishExecutionSummary() {
  *
  * @returns {boolean} 超时前是否观察到全部渲染产物。
  */
-export function waitForReportRendered(reportPath) {
+export function waitForReportRendered(reportPath, result = null) {
     const requested = reportTypes.filter((type) => type !== "zip");
     const needed = requested.length > 0 ? requested : NATIVE_REPORT_FORMATS;
     const timeoutMs = optionInteger(
@@ -629,6 +651,14 @@ export function waitForReportRendered(reportPath) {
         task.checkCancelled();
         let names = [];
         try {
+            if (result && !result.OriginalReportPath) {
+                const actual = renderedSibling(reportPath, result.ReportEvents);
+                if (actual && actual !== reportPath) {
+                    result.OriginalReportPath = reportPath;
+                    result.ReportPath = reportPath = actual;
+                    task.info("已按运行 ID 核对实际报告目录：" + actual);
+                }
+            }
             const directoryUri = projectUriForNativePath(reportPath);
             if (!directoryUri) {
                 task.warning(`报告路径 [${reportPath}] 不在任务工程子目录内`);
@@ -758,14 +788,13 @@ export function configure() {
             ConstaraintUpdate: optionBoolean("ConstraintUpdate", true),
         },
         stageTimeoutMs);
-    // 打开工程应答早于 VCarEA 后台恢复 TBF 与工程树构造：轮询配置列表，
-    // 探测到两种配置同时可见才继续，替代按固定时长盲等。
+    // 首次列出 TCF/TBF 时工程树可能尚在构造，等待配置路径连续稳定再写入。
     task.info(
-        `等待 VCarEA 完成工程后台初始化（最长 ${readyTimeoutMs} ms）`);
+        `等待 VCarEA 工程配置列表稳定（最长 ${readyTimeoutMs} ms）`);
     const ready = waitForProjectConfigurations(
         readyTimeoutMs, probeIntervalMs);
     projectReady = true;
-    task.info(`VCarEA 工程后台初始化完成（等待 ${ready.WaitedMs} ms）`);
+    task.info(`VCarEA 工程配置列表已稳定（等待 ${ready.WaitedMs} ms）`);
     const openedConfigurations = responseArray(opened, "Configurations");
     const configurations = ready.Configurations.length > 0
         ? ready.Configurations : openedConfigurations;
@@ -935,7 +964,7 @@ export function collectArtifacts() {
         try {
             // 实测执行停止后 VCarEA 异步渲染报告：数据库先落盘、html/pdf/xlsx
             // 约 2~3 秒后才写入；渲染完成前下载只能得到仅含数据库的 ZIP。
-            const rendered = waitForReportRendered(result.ReportPath);
+            const rendered = waitForReportRendered(result.ReportPath, result);
             if (!rendered && reportBaseline !== null) {
                 throw new Error("未确认报告属于本次执行，拒绝下载可能含有历史文件的 ZIP");
             }
@@ -1022,7 +1051,7 @@ export function cleanup() {
                 cleanupCall(
                     "等待 VCarEA 工程就绪",
                     () => waitForProjectConfigurations(
-                        timeoutMs, DEFAULT_PROJECT_READY_PROBE_INTERVAL_MS));
+                        timeoutMs, DEFAULT_PROJECT_READY_PROBE_INTERVAL_MS, 0));
             }
             cleanupCall("关闭 VCarEA 工程", () => request(
                 TOPICS.projectRequest,

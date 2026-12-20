@@ -14,7 +14,7 @@ Connector 接入使用 `scripts/vcarea/connector_sdk` 中由 DLL 工作台生成
 接口配置在同目录的 `bindings.json`；调整 SDK 声明后通过工作台重新生成。
 包装库隐藏通用调用、重载选择和对象句柄管理，仍复用受限 dllnet 运行时。
 
-- 插件运行时必须提供 `@atech/dllnet` 及 `dllnet_worker.exe`。
+- 插件运行时必须提供 `@atech/dllnet` 及 `workers/dllnet_worker.exe`。清单 Permissions.DLLNet.Assemblies 限定默认路径或工位软件同目录下的 Connector SDK，客户端不读取 DLLNet 注册表授权。
 - VCarEA 安装目录必须包含 `KY.VCar.Central.Connector.Sdk.dll`；中心服务路径按
   `CentralServices\\VCarEA.Central.Service.exe` 解析。
 - Connector 连接或 key 查询失败会终止流程，不会绕过旧版配置发现阶段。
@@ -85,7 +85,7 @@ EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结�
   （动态端口与凭据，执行结束即关闭），适配器不连接该 broker。
 - 工程打开应答可能早于 VCarEA 后台恢复 TBF 和工程树构造；适配器按
   `ProjectReadyProbeIntervalMs` 轮询工程配置列表，探测到测试配置与测试台配置
-  同时可见才继续（不再按固定时长盲等），超过 `ProjectReadyTimeoutMs` 才报错；
+  路径连续稳定后才继续，超过 `ProjectReadyTimeoutMs` 才报错；
   配置请求仍对“当前项目未找到配置路径”的瞬态应答做有界重试。配置请求
   始终使用任务工程目录中枚举到的真实路径大小写，避免 VCarEA 工程树匹配失败；
   实测配置列表返回的是绝对路径（以打开工程时传入的目录为前缀）。配置完成后
@@ -109,6 +109,7 @@ EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结�
   `[int32 index][int32 length][data]`；ZIP 内实测包含 html、pdf、xlsx 与
   sqlite 数据库。选择旧版格式时适配器从 ZIP 中提取对应文件（ZIP 本体保留），
   提取失败时仅告警并保留 ZIP。
+- VCarEA 1.8.4 可能分别为执行应答与实际报告目录生成不同时间戳。若路径不同，只在同一父目录检查同名计划，用 HTML 中的运行 ID 唯一匹配终止事件，摘要同时保留原路径和实际路径。MQTT 单帧预算为 4 MiB。
 - 实测 VCarEA 在执行停止后异步渲染报告目录：`data/vcar_ea_data_report.db`
   先落盘，约 2~3 秒后 html/pdf/xlsx 才写入；渲染完成前下载报告只能得到
   仅含数据库的 ZIP（实测 5359 字节，完整报告为 609889 字节）。适配器下载前
@@ -131,6 +132,7 @@ EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结�
 | `AttachExisting` | `false` | 为 `false` 时始终调用 `VCarEA.exe`，避免把残留的 Connector 服务误判为 API 宿主；为 `true` 时只复用已有实例，Connector 服务不可用则直接失败 |
 | `ConstraintUpdate` | `true` | 打开工程及配置 TCF/TBF 时强制更新工程执行树 |
 | `ProjectReadyTimeoutMs` | `120000` | 等待配置列表出现 TCF/TBF、以及等待 Plans 接口返回可执行 Plan 的单阶段超时 |
+| `ProjectReadySettleMs` | `5000` | 两类路径需连续稳定的时长，列表缺失、变化或宿主忙时重新计时 |
 | `ProjectReadyProbeIntervalMs` | `500` | 工程就绪探测的轮询间隔（100–10000 ms） |
 | `ConfigureResponseTimeoutMs` | `60000` | “打开工程并配置测试环境”阶段单次请求应答超时（打开工程、TCF/TBF 配置、就绪后首次查询共用） |
 | `BusyRetryIntervalMs` | `1000` | 宿主返回“其他接口正在工作”忙拒绝后的重发间隔（100–60000 ms） |
