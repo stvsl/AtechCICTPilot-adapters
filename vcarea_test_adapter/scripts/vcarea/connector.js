@@ -18,6 +18,8 @@ const SUPPORTED_CONNECTION_KEYS = ["VCarEA", "VCarEA.Executor"];
 const CONNECT_PROBE_TIMEOUT_MS = 30000;
 const CONNECT_QUERY_TIMEOUT_MS = 15000;
 const QUERY_TIMEOUT_MS = 20000;
+const SDK_TIMEOUT_MARGIN_MS = 2000;
+const SDK_DISPOSE_TIMEOUT_MS = 5000;
 const READINESS_TIMEOUT_MS = 1800000;
 const READINESS_POLL_MS = 1000;
 const READINESS_REPORT_ATTEMPTS = 10;
@@ -58,7 +60,8 @@ function describeError(error) {
 
 function isSessionResetError(error) {
     const text = describeError(error);
-    return text.includes(SESSION_RESET_MESSAGE)
+    return error?.code === "STALE_HANDLE" || error?.code === "WORKER_STOPPED"
+        || text.includes(SESSION_RESET_MESSAGE)
         || text.includes(HANDLE_INVALID_MESSAGE);
 }
 
@@ -133,7 +136,12 @@ function loadSdkLibrary() {
 }
 
 function connectClient(timeoutMs) {
-    const client = loadSdkLibrary().Connect(null, {timeoutMs});
+    // SDK 默认 RPC 等待 60 秒；让内部请求先超时并释放等待，宿主预算保留传输余量。
+    const internalTimeoutMs = Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS);
+    const client = loadSdkLibrary().Connect({
+        RpcTimeoutMs: internalTimeoutMs,
+        TimeoutSeconds: Math.max(1, Math.floor(internalTimeoutMs / 1000)),
+    }, {timeoutMs});
     if (client === null || client === undefined) {
         throw new Error("ConnectorServiceClient.Connect 未返回客户端实例");
     }
@@ -147,7 +155,7 @@ function closeClient(client, dispose = true) {
     // 连接失败时 Dispose 可能再次阻塞，只在确认连接可用后释放 SDK 会话。
     if (dispose) {
         try {
-            client.Dispose();
+            client.Dispose({timeoutMs: SDK_DISPOSE_TIMEOUT_MS});
         } catch (error) {
             if (!isSessionResetError(error)) {
                 task.warning(`释放连接客户端失败：${describeError(error)}`);
@@ -168,8 +176,8 @@ function probeConnectionServiceKey(key, timeoutMs) {
     let connected = false;
     try {
         client = connectClient(timeoutMs);
-        const info = client.TryGetConnectionInfo(key, {timeoutMs});
         connected = true;
+        const info = client.TryGetConnectionInfo(key, {timeoutMs});
         return info !== null && info !== undefined;
     } catch (error) {
         if (isSessionResetError(error)) {
@@ -348,13 +356,11 @@ export function readConnectorMqttConfiguration() {
             + `请确认 ${requireInstallation().CentralServicePath} 已在运行`);
     }
 
-    let connected = false;
     try {
         let info = null;
         try {
             info = client.TryGetConnectionInfo(
                 key, {timeoutMs: QUERY_TIMEOUT_MS});
-            connected = true;
         } catch (error) {
             if (isSessionResetError(error)) {
                 dropSdkSession(describeError(error));
@@ -369,7 +375,7 @@ export function readConnectorMqttConfiguration() {
         persistConfiguration(configuration);
         return configuration;
     } finally {
-        closeClient(client, connected);
+        closeClient(client);
     }
 }
 
