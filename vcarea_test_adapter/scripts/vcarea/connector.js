@@ -308,7 +308,8 @@ export function launchVcarea(attachExisting = false) {
     let started = null;
     try {
         started = cli.start({
-            executable: target.ExecutablePath,
+            // 使用清单标识，让宿主按与自检相同的规则选择唯一生效的程序。
+            executable: "VCarEA",
             arguments: [],
             // 绿色版会按当前目录发现 Gemini 模块和内置驱动。
             workingDirectoryUri: "executable://",

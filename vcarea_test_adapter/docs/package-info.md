@@ -2,7 +2,7 @@
 
 本文说明 [PackageInfo.json](../PackageInfo.json) 的任务输入、用例提供器声明与工位属性，
 对应当前源码清单：`ManifestVersion = 2`、`PackageId = vcarea_test_adapter`、
-`PackageVersion = 1.2.0`。清单只描述插件提供什么能力、需要什么输入和允许调用什么；
+`PackageVersion = 1.3.5`。清单只描述插件提供什么能力、需要什么输入和允许调用什么；
 具体执行阶段与协议细节见[执行说明](execution.md)。
 
 ## 基本信息
@@ -16,11 +16,12 @@
 | `DefaultTimeOut` | `3600000` | CT 工作流节点默认超时时间（毫秒） |
 | `DefaultFailAction` | `stop` | CT 工作流节点失败时默认行为 |
 | `Runtime.Language` | `javascript` | 脚本语言；`OfflineCaseProvider.Script` 必须是包内 `.js`/`.mjs` |
-| `CallingRuntime` | `["CLI", "MQTT"]` | 启动 VCarEA 与访问 EA MQTT 接口 |
+| `CallingRuntime` | `["CLI", "DLLNet", "MQTT"]` | 启动 VCarEA、加载 Connector SDK 与访问 EA MQTT 接口 |
 
 `Permissions` 声明 `CLI`（默认路径 `C:\KunyiSoftwares\VCarEA\VCarEA.exe`，可由
 `VCAR_EA_SOFTWARE_PATH` 覆盖）与 `MQTT 3.1.1`；`AllowTerminal = false`，不启用
 终端能力。
+自检和启动均按 `Id = VCarEA` 对应的单项声明选路。仅当软件路径未填写时使用 `DefaultPath`；填写后即使目标不存在也不改用默认安装。
 
 ## 任务输入 RequirementProperty
 

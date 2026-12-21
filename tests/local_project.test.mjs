@@ -142,6 +142,17 @@ const canoeManifest = manifest("canoe_test_adapter");
 const helloManifest = manifest("hello_world_adapter");
 const vcareaManifest = manifest("vcarea_test_adapter");
 
+test("VCarEA 自检只声明一个启动程序，默认路径与安装布局一致", async () => {
+    const {resolveInstallation} = await import("../vcarea_test_adapter/scripts/vcarea/vcarea_utils.js");
+    assert.deepEqual(vcareaManifest.Permissions.CLI.Executables, [{
+        Id: "VCarEA",
+        DeviceProperty: "VCAR_EA_SOFTWARE_PATH",
+        DefaultPath: resolveInstallation("").ExecutablePath,
+    }]);
+    const custom = "D:/Tools/EA/VCarEA.exe";
+    assert.equal(resolveInstallation(custom).ExecutablePath, custom);
+});
+
 test("三款插件保留旧工程入口，CANoe 和 Hello 共用同一发现规则", () => {
     const rules = canoeManifest.LocalProjectDiscovery;
     assert.deepEqual(helloManifest.LocalProjectDiscovery, rules);
