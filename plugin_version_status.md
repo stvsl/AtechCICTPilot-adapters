@@ -48,15 +48,15 @@
     },
     {
       "package_id": "canoe_test_adapter",
-      "base_version": "1.4.3",
-      "build_number": 1,
-      "content_sha256": "7c29cec237bfb353a472af4905e2f86e4bbec5feae11fee2c491742b01086deb"
+      "base_version": "1.4.4",
+      "build_number": 3,
+      "content_sha256": "d82fbfc424bc6de0477f0a390dee6add87ceeb984318cfdd1219d73416ddc701"
     },
     {
       "package_id": "flash_parameter_config",
-      "base_version": "1.3.0",
-      "build_number": 4,
-      "content_sha256": "df72e76b3ea4fbdf2e8f0cc5e111cd669feff7afae1871130502d9b6f765f7ff"
+      "base_version": "1.3.1",
+      "build_number": 1,
+      "content_sha256": "ba1b59ea1616a441ced49ff0144fc0b23679b60256d4f9d70b1343eb84e35bf7"
     }
   ]
 }

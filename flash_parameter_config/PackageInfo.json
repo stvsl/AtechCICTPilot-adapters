@@ -4,7 +4,7 @@
   "DefaultFailAction": "stop",
   "PackageNameCN": "刷写参数表配置工具",
   "PackageNameEN": "Flash Parameter Configuration",
-  "PackageVersion": "1.3.0",
+  "PackageVersion": "1.3.1",
   "DescriptionCN": "发布新版参数表、吉利兼容性测试软件和写入同一批文件的工程副本。",
   "DescriptionEN": "Publish the configured workbook, Geely compatibility test files and the updated project copy.",
   "CapabilityNameCN": "刷写参数表配置",
