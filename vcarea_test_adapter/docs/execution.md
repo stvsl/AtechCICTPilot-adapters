@@ -14,6 +14,8 @@ Connector 接入使用 `scripts/vcarea/connector_sdk` 中由 DLL 工作台生成
 接口配置在同目录的 `bindings.json`；调整 SDK 声明后通过工作台重新生成。
 包装库隐藏通用调用、重载选择和对象句柄管理，仍复用受限 dllnet 运行时。
 
+Connector 每次连接时显式将 SDK 的 RPC 超时设为宿主预算减 2 秒，MQTT 连接超时向下取整到秒；查询失败也释放已连接的客户端，释放等待上限为 5 秒。宿主 `timeoutMs` 只限制等待，取消与阶段截止时间由新版客户端和节点 worker 传入，无法撤回已经发出的外部操作。
+
 - 插件运行时必须提供 `@atech/dllnet` 及 `workers/dllnet_worker.exe`。清单 Permissions.DLLNet.Assemblies 限定默认路径或工位软件同目录下的 Connector SDK，客户端不读取 DLLNet 注册表授权。
 - VCarEA 安装目录必须包含 `KY.VCar.Central.Connector.Sdk.dll`；中心服务路径按
   `CentralServices\\VCarEA.Central.Service.exe` 解析。
