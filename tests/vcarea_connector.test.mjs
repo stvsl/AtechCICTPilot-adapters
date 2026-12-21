@@ -45,31 +45,31 @@ registerHooks({
 });
 const {fixture} = await import(stub);
 const {connectClient, closeClient, probeConnectionServiceKey} = await import(connectorUrl);
+const HOST_TIMEOUT = 2147483647;
 
-test("Connector 的内部 RPC 超时始终早于宿主调用预算", () => {
-    for (const timeoutMs of [15000, 20000, 30000]) {
-        fixture.calls.length = 0;
-        const client = connectClient(timeoutMs);
-        const call = fixture.calls[0];
-        assert.equal(call.member, "Connect");
-        assert.ok(call.args[0]?.RpcTimeoutMs > 0);
-        assert.ok(call.args[0].RpcTimeoutMs < timeoutMs);
-        assert.ok(call.args[0].TimeoutSeconds * 1000 < timeoutMs);
-        assert.deepEqual(call.options, {timeoutMs});
-        closeClient(client);
-    }
+test("Connector SDK 调用统一使用协议上限，不设置业务超时", () => {
+    fixture.calls.length = 0;
+    const client = connectClient();
+    const call = fixture.calls[0];
+    assert.equal(call.member, "Connect");
+    assert.equal(call.args[0]?.RpcTimeoutMs, HOST_TIMEOUT);
+    assert.equal(call.args[0].TimeoutSeconds, Math.floor(HOST_TIMEOUT / 1000));
+    assert.deepEqual(call.options, {timeoutMs: HOST_TIMEOUT});
+    closeClient(client);
+    const dispose = fixture.calls.find(call => call.member === "Dispose");
+    assert.deepEqual(dispose?.options, {timeoutMs: HOST_TIMEOUT});
 });
 
 test("查询失败后释放已连接的 SDK 客户端，再次探测能继续", () => {
     fixture.calls.length = 0;
     fixture.failQuery = true;
     try {
-        assert.equal(probeConnectionServiceKey("VCarEA", 30000), false);
+        assert.equal(probeConnectionServiceKey("VCarEA"), false);
         const dispose = fixture.calls.find(call => call.member === "Dispose");
-        assert.deepEqual(dispose?.options, {timeoutMs: 5000});
+        assert.deepEqual(dispose?.options, {timeoutMs: HOST_TIMEOUT});
         assert.equal(fixture.calls.at(-1).member, "close");
     } finally {
         fixture.failQuery = false;
     }
-    assert.equal(probeConnectionServiceKey("VCarEA", 30000), true);
+    assert.equal(probeConnectionServiceKey("VCarEA"), true);
 });

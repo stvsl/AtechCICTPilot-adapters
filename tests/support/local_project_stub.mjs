@@ -16,7 +16,7 @@ export function input(key) {
     return null;
 }
 export const device = key => key === "CANOE_VERSION" ? "19" : "";
-export const option = (key, fallback) => key === "ReportRenderTimeoutMs" ? 1000 : fallback;
+export const option = (key, fallback) => fallback;
 export const id = () => "local-project";
 export const monotonicMs = () => fixture.clock;
 export const activeTimeMs = monotonicMs;

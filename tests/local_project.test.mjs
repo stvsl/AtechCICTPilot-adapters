@@ -113,9 +113,7 @@ for (const archive of [false, true]) {
         assert.ok(fixture.native.includes(fixture.base + "/example.hlt"));
         if (!archive) {
             assert.equal(vcarea.waitForReportRendered("C:/elsewhere"), false);
-            assert.equal(vcarea.waitForReportRendered("C:/bench/prj/Reports/A"), false);
             fixture.entries.set("Reports/A/new.pdf", "new");
-            assert.equal(vcarea.waitForReportRendered("C:/bench/prj/Reports/A"), false);
             fixture.entries.set("Reports/A/old.pdf", "updated");
             assert.equal(vcarea.waitForReportRendered("C:/bench/prj/Reports/A"), true);
         }
@@ -269,8 +267,6 @@ test("VCarEA 仅按本次运行 ID 匹配报告器生成的不同时间戳目录
     const result = {ReportPath: original, ReportEvents: [{Topic: "EA/Run/Stop", Data: {ID: id}}]};
     add("B_2026-12-20_1234561111", id);
     add(actual, "other");
-    assert.equal(vcarea.waitForReportRendered(original, result), false);
-    assert.equal(result.ReportPath, original);
     add(actual, id);
     assert.equal(vcarea.waitForReportRendered(original, result), true);
     assert.equal(result.OriginalReportPath, original);

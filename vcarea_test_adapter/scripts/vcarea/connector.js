@@ -1,4 +1,3 @@
-import {deadline} from "@atech/utils/time.js";
 import * as cli from "@atech/cli";
 import {openLibrary} from "./connector_sdk/index.js";
 import * as fs from "@atech/fs";
@@ -13,14 +12,9 @@ import {
 const DEFAULT_CONNECTION_KEY = "VCarEA";
 const SUPPORTED_CONNECTION_KEYS = ["VCarEA", "VCarEA.Executor"];
 
-// TODO: Connector SDK 文档没有规定连接、查询、启动就绪超时和轮询间隔，
-// 以下值沿用旧版适配器的实测假设，并由工作流阶段超时提供外层限制。
-const CONNECT_PROBE_TIMEOUT_MS = 30000;
-const CONNECT_QUERY_TIMEOUT_MS = 15000;
-const QUERY_TIMEOUT_MS = 20000;
-const SDK_TIMEOUT_MARGIN_MS = 2000;
-const SDK_DISPOSE_TIMEOUT_MS = 5000;
-const READINESS_TIMEOUT_MS = 1800000;
+// 宿主接口要求正 int32 毫秒超时，统一取协议上限；插件不再设置业务超时或总等待时限。
+const HOST_CALL_TIMEOUT_MS = 2147483647;
+// 以下只是轮询/日志间隔，不是超时限制。
 const READINESS_POLL_MS = 1000;
 const READINESS_REPORT_ATTEMPTS = 10;
 
@@ -135,13 +129,11 @@ function loadSdkLibrary() {
     return sdkLibrary;
 }
 
-function connectClient(timeoutMs) {
-    // SDK 默认 RPC 等待 60 秒；让内部请求先超时并释放等待，宿主预算保留传输余量。
-    const internalTimeoutMs = Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS);
+function connectClient() {
     const client = loadSdkLibrary().Connect({
-        RpcTimeoutMs: internalTimeoutMs,
-        TimeoutSeconds: Math.max(1, Math.floor(internalTimeoutMs / 1000)),
-    }, {timeoutMs});
+        RpcTimeoutMs: HOST_CALL_TIMEOUT_MS,
+        TimeoutSeconds: Math.max(1, Math.floor(HOST_CALL_TIMEOUT_MS / 1000)),
+    }, {timeoutMs: HOST_CALL_TIMEOUT_MS});
     if (client === null || client === undefined) {
         throw new Error("ConnectorServiceClient.Connect 未返回客户端实例");
     }
@@ -155,7 +147,7 @@ function closeClient(client, dispose = true) {
     // 连接失败时 Dispose 可能再次阻塞，只在确认连接可用后释放 SDK 会话。
     if (dispose) {
         try {
-            client.Dispose({timeoutMs: SDK_DISPOSE_TIMEOUT_MS});
+            client.Dispose({timeoutMs: HOST_CALL_TIMEOUT_MS});
         } catch (error) {
             if (!isSessionResetError(error)) {
                 task.warning(`释放连接客户端失败：${describeError(error)}`);
@@ -171,13 +163,13 @@ function closeClient(client, dispose = true) {
     }
 }
 
-function probeConnectionServiceKey(key, timeoutMs) {
+function probeConnectionServiceKey(key) {
     let client = null;
     let connected = false;
     try {
-        client = connectClient(timeoutMs);
+        client = connectClient();
         connected = true;
-        const info = client.TryGetConnectionInfo(key, {timeoutMs});
+        const info = client.TryGetConnectionInfo(key, {timeoutMs: HOST_CALL_TIMEOUT_MS});
         return info !== null && info !== undefined;
     } catch (error) {
         if (isSessionResetError(error)) {
@@ -218,30 +210,23 @@ export function ensureVcareaProcessRunning() {
 }
 
 function waitForConnectionService(key) {
-    const budget = deadline(READINESS_TIMEOUT_MS, task.monotonicMs);
+    const startedAt = task.monotonicMs();
     let attempts = 0;
-    while (budget.remainingMs() > 0) {
+    while (true) {
         task.checkCancelled();
         ensureVcareaProcessRunning();
         attempts += 1;
-        if (probeConnectionServiceKey(key, CONNECT_PROBE_TIMEOUT_MS)) {
+        if (probeConnectionServiceKey(key)) {
             task.info(`VCarEA 宿主连接服务 [${key}] 已就绪`);
             return;
         }
-        if (attempts % READINESS_REPORT_ATTEMPTS === 0
-                && budget.remainingMs() > 0) {
-            const waitedSeconds = Math.round(budget.elapsedMs() / 1000);
-            task.info(
-                `已等待连接服务 [${key}] ${waitedSeconds} 秒`
-                + `（上限 ${READINESS_TIMEOUT_MS / 1000} 秒）`);
+        if (attempts % READINESS_REPORT_ATTEMPTS === 0) {
+            const waitedSeconds = Math.round((task.monotonicMs() - startedAt) / 1000);
+            task.info(`已等待连接服务 [${key}] ${waitedSeconds} 秒`);
         }
-        budget.sleep(READINESS_POLL_MS);
+        task.sleep(READINESS_POLL_MS);
     }
-    throw new Error(
-        `等待 VCarEA 宿主连接服务 [${key}] 超时（${READINESS_TIMEOUT_MS} ms）：`
-        + `请确认 ${requireInstallation().CentralServicePath} 已在运行`);
 }
-
 function requireText(value, field) {
     if (typeof value !== "string" || value.trim() === "") {
         throw new Error(
@@ -302,7 +287,7 @@ export function launchVcarea(attachExisting = false) {
     // 在启动厂商进程前先检查 worker、SDK 和清单，部署错误无需等待服务就绪。
     loadSdkLibrary();
     if (attachExisting) {
-        if (!probeConnectionServiceKey(key, CONNECT_QUERY_TIMEOUT_MS)) {
+        if (!probeConnectionServiceKey(key)) {
             throw new Error(
                 `AttachExisting=true，但连接服务 [${key}] 不可用：`
                 + "请先启动 VCarEA 并等待其完成初始化");
@@ -346,7 +331,7 @@ export function readConnectorMqttConfiguration() {
 
     let client = null;
     try {
-        client = connectClient(CONNECT_QUERY_TIMEOUT_MS);
+        client = connectClient();
     } catch (error) {
         if (isSessionResetError(error)) {
             dropSdkSession(describeError(error));
@@ -360,7 +345,7 @@ export function readConnectorMqttConfiguration() {
         let info = null;
         try {
             info = client.TryGetConnectionInfo(
-                key, {timeoutMs: QUERY_TIMEOUT_MS});
+                key, {timeoutMs: HOST_CALL_TIMEOUT_MS});
         } catch (error) {
             if (isSessionResetError(error)) {
                 dropSdkSession(describeError(error));
@@ -395,7 +380,7 @@ export function cleanupConnector() {
         processHandle = null;
         try {
             if (processStartedByPlugin && cli.isRunning(handle)) {
-                cli.terminate(handle, 5000);
+                cli.terminate(handle);
                 task.info("已终止本次适配器启动的 VCarEA 进程");
             }
         } catch (error) {

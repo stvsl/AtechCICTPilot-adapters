@@ -1,4 +1,3 @@
-import {deadline} from "@atech/utils/time.js";
 import { CaseResults } from "@atech/utils/results.js";
 import { progressInRange } from "@atech/utils/progress.js";
 import { requiredChoices } from "@atech/utils/input.js";
@@ -13,21 +12,16 @@ import {
 } from "./vcarea/connector.js";
 import {
     TOPICS,
-    cleanupTimeout,
-    configureResponseTimeout,
     connectEaApi,
     configureProjectConfiguration,
     configureBroker,
     disconnect,
-    executionTimeout,
     initializeProtocol,
     isConnected,
     isEnvironmentNotRunningError,
-    probeExecutionPort,
     reportEventCount,
     reportEventsSince,
     request,
-    requestWithin,
     resetProtocol,
     waitForProjectConfigurations,
     waitForProjectPlans,
@@ -46,12 +40,9 @@ const PROJECT_ROOT_URI = "workspace://vcarea-test/project";
 const RESULT_ARTIFACT_URI = "artifact://vcarea-test/execution-result.json";
 const SUPPORTED_REPORT_TYPES = ["html", "pdf", "xlsx", "zip"];
 
-// TODO: 接口文档没有规定工程后台初始化、启动实验环境后的稳定时间、报告渲染
-// 时间和报告事件收尾时间，以下均为适配器实测值，可通过节点选项覆盖。
-const DEFAULT_PROJECT_READY_TIMEOUT_MS = 120000;
+// 以下仅为固定等待/轮询间隔，不是超时限制；相关等待持续到条件满足或任务取消。
 const DEFAULT_PROJECT_READY_PROBE_INTERVAL_MS = 500;
 const DEFAULT_ENVIRONMENT_SETTLE_MS = 1000;
-const DEFAULT_REPORT_RENDER_TIMEOUT_MS = 30000;
 
 /**
  * 报告渲染完成后出现在报告目录中的旧版格式后缀。
@@ -100,15 +91,6 @@ task.setPauseHandlers(() => {}, () => {});
  */
 const projectFileCache = new Map();
 let projectEntryCache = null;
-
-function optionInteger(name, fallback, minimum, maximum) {
-    const value = Number(task.option(name, fallback));
-    if (!Number.isInteger(value) || value < minimum || value > maximum) {
-        throw new Error(
-            `${name} 必须是 ${minimum} 到 ${maximum} 之间的整数`);
-    }
-    return value;
-}
 
 function optionBoolean(name, fallback) {
     const value = task.option(name, fallback);
@@ -524,33 +506,30 @@ function executionRequestData(planPath) {
     };
 }
 
-function stopActivePlan(timeoutMs) {
+function stopActivePlan() {
     if (!activePlanExecuting || activePlanPath === "" || !isConnected()) {
         return;
     }
     const response = request(
         TOPICS.planExecuteRequest,
         TOPICS.planExecuteResponse,
-        {OperationType: 1, PlanPath: activePlanPath},
-        timeoutMs);
+        {OperationType: 1, PlanPath: activePlanPath});
     activePlanExecuting = false;
     return response;
 }
 
-function closeActivePlan(timeoutMs) {
+function closeActivePlan() {
     if (!activePlanMayBeOpen || activePlanPath === "" || !isConnected()) {
         return;
     }
     request(
         TOPICS.planOperationRequest,
         TOPICS.planOperationResponse,
-        {OperationType: 1, PlanPath: activePlanPath},
-        timeoutMs);
+        {OperationType: 1, PlanPath: activePlanPath});
     activePlanMayBeOpen = false;
     activePlanExecuting = false;
     activePlanPath = "";
 }
-
 function addCollectionError(message) {
     const text = String(message || "").trim();
     if (text !== "" && !collectionErrors.includes(text)) {
@@ -632,24 +611,18 @@ function renderedSibling(reportPath, events) {
  * 实测执行停止后报告目录先写入数据库文件，约 2~3 秒后 html/pdf/xlsx
  * 才渲染完成；在此之前下载报告只能得到仅含数据库的 ZIP（2026-09-24 实测
  * 5359 字节，而完整报告为 609889 字节）。这里按固定间隔轮询工程目录中的
- * 报告目录，等到请求的格式文件全部出现再下载；仅请求 ZIP 时等待完整的
- * 三种旧版格式。仅 ZIP 输入保留超时后继续下载的旧行为。
+ * 报告目录，直到请求的格式文件全部出现再下载；仅请求 ZIP 时等待完整的
+ * 三种旧版格式。不设总等待时限，任务取消可中断等待。
  *
- * @returns {boolean} 超时前是否观察到全部渲染产物。
+ * @returns {boolean} 是否满足下载前置条件。
  */
 export function waitForReportRendered(reportPath, result = null) {
     const requested = reportTypes.filter((type) => type !== "zip");
     const needed = requested.length > 0 ? requested : NATIVE_REPORT_FORMATS;
-    const timeoutMs = optionInteger(
-        "ReportRenderTimeoutMs",
-        DEFAULT_REPORT_RENDER_TIMEOUT_MS,
-        1000,
-        600000);
-    const budget = deadline(timeoutMs, task.monotonicMs);
-    let lastError = null;
-    while (budget.remainingMs() > 0) {
+    while (true) {
         task.checkCancelled();
         let names = [];
+        let directoryUri = "";
         try {
             if (result && !result.OriginalReportPath) {
                 const actual = renderedSibling(reportPath, result.ReportEvents);
@@ -659,34 +632,31 @@ export function waitForReportRendered(reportPath, result = null) {
                     task.info("已按运行 ID 核对实际报告目录：" + actual);
                 }
             }
-            const directoryUri = projectUriForNativePath(reportPath);
-            if (!directoryUri) {
-                task.warning(`报告路径 [${reportPath}] 不在任务工程子目录内`);
-                return false;
-            }
+            directoryUri = projectUriForNativePath(reportPath);
+        } catch (error) {
+            task.warning(`报告路径 [${reportPath}] 无效：${error.message}`);
+            return false;
+        }
+        if (!directoryUri) {
+            task.warning(`报告路径 [${reportPath}] 不在任务工程子目录内`);
+            return false;
+        }
+        try {
             const files = fs.list(directoryUri, true).filter(entry => entry.type === "file");
             // 厂商接口固定打包整个报告目录。混有旧文件时不能将该包作为本次产物。
             if (files.every(isCurrentReportFile)) {
                 names = files.map(entry => entry.name.toLowerCase());
             }
-            lastError = null;
         } catch (error) {
             // 报告目录可能尚未创建（渲染完全未开始），按未就绪继续轮询。
             names = [];
-            lastError = error;
         }
         if (needed.every((format) =>
             names.some((name) => name.endsWith(`.${format}`)))) {
             return true;
         }
-        budget.sleep(REPORT_RENDER_PROBE_INTERVAL_MS);
+        task.sleep(REPORT_RENDER_PROBE_INTERVAL_MS);
     }
-    task.warning(
-        `等待 VCarEA 渲染报告超时（${timeoutMs} ms）：`
-        + `${needed.join("、")} 尚未就绪`
-        + (reportBaseline === null ? "，下载的 ZIP 可能缺少这些格式" : "或报告目录仍含历史文件")
-        + (lastError === null ? "" : `（${lastError.message}）`));
-    return false;
 }
 
 /** 阶段 1：打开工程目录或解压 ZIP，解析测试计划选择及报告格式。 */
@@ -762,23 +732,10 @@ export function configure() {
     if (!isConnected()) {
         throw new Error("配置工程前必须先连接 VCarEA MQTT 服务");
     }
-    const readyTimeoutMs = optionInteger(
-        "ProjectReadyTimeoutMs",
-        DEFAULT_PROJECT_READY_TIMEOUT_MS,
-        1,
-        1800000);
-    const probeIntervalMs = optionInteger(
-        "ProjectReadyProbeIntervalMs",
-        DEFAULT_PROJECT_READY_PROBE_INTERVAL_MS,
-        100,
-        10000);
-    // 请求超时时无法确认 EA 是否已经打开工程，因此发送前就进入待清理状态。
+    const probeIntervalMs = DEFAULT_PROJECT_READY_PROBE_INTERVAL_MS;
+    // 请求未返回前无法确认 EA 是否已经打开工程，因此发送前就进入待清理状态。
     projectOpened = true;
     projectReady = false;
-    // 本阶段宿主带后台恢复处理请求（打开工程与 TBF 配置实测 5~35 秒；
-    // 恢复窗口内业务请求会被“其他接口正在工作”拒绝并自动重发），因此
-    // 打开工程、就绪后首次查询与 TCF/TBF 配置统一使用阶段专用应答超时。
-    const stageTimeoutMs = configureResponseTimeout();
     const opened = request(
         TOPICS.projectRequest,
         TOPICS.projectResponse,
@@ -786,13 +743,9 @@ export function configure() {
             OperationType: 0,
             ProjectPath: projectPath,
             ConstaraintUpdate: optionBoolean("ConstraintUpdate", true),
-        },
-        stageTimeoutMs);
-    // 首次列出 TCF/TBF 时工程树可能尚在构造，等待配置路径连续稳定再写入。
-    task.info(
-        `等待 VCarEA 工程配置列表稳定（最长 ${readyTimeoutMs} ms）`);
-    const ready = waitForProjectConfigurations(
-        readyTimeoutMs, probeIntervalMs);
+        });
+    task.info("等待 VCarEA 工程配置列表稳定");
+    const ready = waitForProjectConfigurations(probeIntervalMs);
     projectReady = true;
     task.info(`VCarEA 工程配置列表已稳定（等待 ${ready.WaitedMs} ms）`);
     const openedConfigurations = responseArray(opened, "Configurations");
@@ -802,29 +755,12 @@ export function configure() {
     const tcf = chooseConfiguration(configurations, ".tcf", "测试配置");
     const tbf = chooseConfiguration(configurations, ".tbf", "测试台配置");
     const constraintUpdate = optionBoolean("ConstraintUpdate", true);
-    // 就绪后配置请求几乎总是一次成功，仍保留瞬态重试作为兜底。
-    const configurationBudget = deadline(readyTimeoutMs, task.monotonicMs);
-    configureProjectConfiguration(
-        0,
-        tcf.NativePath,
-        constraintUpdate,
-        configurationBudget.remainingMs());
-    const remainingReadyMs = configurationBudget.remainingMs();
-    if (remainingReadyMs <= 0) {
-        throw new Error(
-            `等待 VCarEA 工程配置就绪超时（${readyTimeoutMs} ms）：`
-            + "TCF 已配置，但没有剩余时间配置 TBF");
-    }
-    configureProjectConfiguration(
-        1,
-        tbf.NativePath,
-        constraintUpdate,
-        remainingReadyMs);
+    configureProjectConfiguration(0, tcf.NativePath, constraintUpdate);
+    configureProjectConfiguration(1, tbf.NativePath, constraintUpdate);
     testConfigurationPath = tcf.NativePath;
     testbenchConfigurationPath = tbf.NativePath;
-    task.info(
-        `等待 VCarEA 返回可执行 Plan（最长 ${readyTimeoutMs} ms）`);
-    const plans = waitForProjectPlans(readyTimeoutMs, probeIntervalMs);
+    task.info("等待 VCarEA 返回可执行 Plan");
+    const plans = waitForProjectPlans(probeIntervalMs);
     selectedPlans = selectPlans(plans.Plans);
     task.info(
         `VCarEA 工程已打开并配置：TCF=${tcf.Path}；TBF=${tbf.Path}；`
@@ -837,7 +773,7 @@ export function startMeasurement() {
     if (!projectOpened) {
         throw new Error("启动实验环境前必须先打开 VCarEA 工程");
     }
-    // 请求超时时无法确认环境是否已经启动，因此发送前就进入待清理状态。
+    // 请求未返回前无法确认环境是否已经启动，因此发送前就进入待清理状态。
     environmentStarted = true;
     const startedAt = task.monotonicMs();
     request(
@@ -846,21 +782,8 @@ export function startMeasurement() {
         {OperationType: 0});
     task.info(
         `VCarEA 实验环境已启动（应答耗时 ${task.monotonicMs() - startedAt} ms）`);
-
-    const settleMs = optionInteger(
-        "EnvironmentSettleMs", DEFAULT_ENVIRONMENT_SETTLE_MS, 0, 60000);
-    if (settleMs > 0) {
-        task.sleep(settleMs);
-    }
-    // 实测 1.8.4.0826 对执行端口查询接口无任何应答：只做一次有界观察并
-    // 记录，不作为环境就绪或失败判据（环境启动应答即为就绪信号）。
-    const probe = probeExecutionPort();
-    if (probe.Port !== null) {
-        task.info(`VCarEA 执行 MQTT 端口：${probe.Port}`);
-    } else {
-        task.info(
-            "VCarEA 执行端口查询未返回端口（实测该接口常无应答，"
-            + "不作为就绪判据）：" + (probe.Error || ""));
+    if (DEFAULT_ENVIRONMENT_SETTLE_MS > 0) {
+        task.sleep(DEFAULT_ENVIRONMENT_SETTLE_MS);
     }
     task.progress(55);
 }
@@ -887,7 +810,7 @@ export function execute() {
         // 先登记执行状态，任何请求失败或运行时中断都不能丢弃当前 Plan。
         executionResults.push(activeExecutionResult);
         try {
-            // 请求超时时无法判断 EA 是否已经打开 Plan，因此在发送前进入待清理状态。
+            // 请求未返回前无法判断 EA 是否已经打开 Plan，因此在发送前进入待清理状态。
             activePlanMayBeOpen = true;
             const openedPlan = request(
                 TOPICS.planOperationRequest,
@@ -897,20 +820,17 @@ export function execute() {
             task.info(
                 `执行 VCarEA Plan ${index + 1}/${selectedPlans.length}：`
                 + `${selected.Path}（包含 ${activeExecutionResult.ContainedCases.length} 个 Case）`);
-            // Plan/Execute 应答与执行结束事件共享单个 Plan 的执行超时预算。
-            const planBudget = deadline(executionTimeout(), task.monotonicMs);
             caseResults.start("vcarea", selected.nodeId);
             activePlanExecuting = true;
-            const response = requestWithin(
+            const response = request(
                 TOPICS.planExecuteRequest,
                 TOPICS.planExecuteResponse,
-                executionRequestData(activePlanPath),
-                planBudget);
+                executionRequestData(activePlanPath));
             activeExecutionResult.Response = response;
             activeExecutionResult.ReportPath = String(
                 response && response.Data && response.Data.ReportPath || "").trim();
             // 子 Case 的停止事件不能结束 Plan；只等待 Plan/Stop 或 Run/Stop。
-            waitForPlanStop(activeEventStart, planBudget);
+            waitForPlanStop(activeEventStart);
             activePlanExecuting = false;
             const snapshot = reportEventsSince(activeEventStart);
             activeExecutionResult.ReportEvents = snapshot.Events;
@@ -923,7 +843,7 @@ export function execute() {
             activeExecutionResult.Error = String(error.message || error);
             throw error;
         }
-        closeActivePlan(cleanupTimeout());
+        closeActivePlan();
         activeExecutionResult = null;
         task.resetTimeout();
         task.progress(progressInRange(55, 90, index + 1, selectedPlans.length));
@@ -933,7 +853,7 @@ export function execute() {
 
 /** 阶段 8：下载文档规定的 ZIP 报告，发布结构化执行结果。 */
 export function collectArtifacts() {
-    // 报告停止、渲染或下载超时都不能阻止已有执行状态落盘。
+    // 报告停止、渲染或下载失败都不能阻止已有执行状态落盘。
     publishExecutionSummary();
     if (activeExecutionResult !== null) {
         if (activeExecutionResult.Status === "interrupted"
@@ -941,7 +861,7 @@ export function collectArtifacts() {
             activeExecutionResult.Error = "Plan 执行在完成前被中断";
         }
         try {
-            const stopped = stopActivePlan(cleanupTimeout());
+            const stopped = stopActivePlan();
             const path = String(stopped && stopped.Data && stopped.Data.ReportPath || "").trim();
             if (path !== "") {
                 activeExecutionResult.ReportPath = path;
@@ -1012,13 +932,12 @@ function cleanupCall(description, callback) {
  * 请先启动实验环境”；若某些版本以非零 Code 表达同一语义，
  * 同样按幂等成功处理。
  */
-function stopEnvironment(timeoutMs) {
+function stopEnvironment() {
     try {
         request(
             TOPICS.environmentRequest,
             TOPICS.environmentResponse,
-            {OperationType: 1},
-            timeoutMs);
+            {OperationType: 1});
     } catch (error) {
         if (isEnvironmentNotRunningError(error)) {
             task.info("VCarEA 实验环境此前未启动（按幂等成功处理）");
@@ -1027,32 +946,20 @@ function stopEnvironment(timeoutMs) {
         throw error;
     }
 }
-
 /** 清理阶段：关闭测试资源、MQTT、Connector SDK 和本次启动的宿主。 */
 export function cleanup() {
-    const timeoutMs = cleanupTimeout();
     if (isConnected()) {
         if (activePlanPath !== "") {
-            cleanupCall("停止活动 VCarEA Plan", () => stopActivePlan(timeoutMs));
+            cleanupCall("停止活动 VCarEA Plan", () => stopActivePlan());
         }
         if (activePlanMayBeOpen) {
-            cleanupCall("关闭活动 VCarEA Plan", () => closeActivePlan(timeoutMs));
+            cleanupCall("关闭活动 VCarEA Plan", () => closeActivePlan());
         }
         if (environmentStarted) {
-            cleanupCall("停止 VCarEA 实验环境",
-                        () => stopEnvironment(timeoutMs));
+            cleanupCall("停止 VCarEA 实验环境", () => stopEnvironment());
             environmentStarted = false;
         }
         if (projectOpened) {
-            if (!projectReady) {
-                // 工程尚未确认就绪：先按清理应答超时做一次有界探测，让
-                // VCarEA 完成工程树稳定后再关闭，避免打开后立即关闭；
-                // 探测失败不阻塞关闭，仅记录警告。
-                cleanupCall(
-                    "等待 VCarEA 工程就绪",
-                    () => waitForProjectConfigurations(
-                        timeoutMs, DEFAULT_PROJECT_READY_PROBE_INTERVAL_MS, 0));
-            }
             cleanupCall("关闭 VCarEA 工程", () => request(
                 TOPICS.projectRequest,
                 TOPICS.projectResponse,
@@ -1060,8 +967,7 @@ export function cleanup() {
                     OperationType: 1,
                     ProjectPath: projectPath,
                     ConstaraintUpdate: optionBoolean("ConstraintUpdate", true),
-                },
-                timeoutMs));
+                }));
             projectOpened = false;
             projectReady = false;
         }
