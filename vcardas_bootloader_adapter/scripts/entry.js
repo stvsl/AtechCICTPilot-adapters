@@ -83,7 +83,7 @@ export function preparePacking() {
     native.preparePacking(plan);
     for (let index = 0; index < plan.targets.length; ++index) {
         task.addStage({stageId: `pack_${index + 1}`, name: `打包 ${plan.targets[index].name}`,
-            exportName: "packTarget", timeoutMs: 390000, arguments: [index]});
+            exportName: "packTarget", arguments: [index]});
     }
 }
 
@@ -125,10 +125,10 @@ export function configureModules() {
     })));
     for (let index = 0; index < plan.targets.length; ++index) {
         task.addStage({stageId: `configure_${index + 1}`, name: `配置与编译 ${plan.targets[index].name}`,
-            exportName: "configureTarget", timeoutMs: 780000, arguments: [index]});
+            exportName: "configureTarget", arguments: [index]});
     }
     task.addStage({stageId: "select_modules", name: "确定单轮执行范围",
-        exportName: "selectModules", timeoutMs: 120000});
+        exportName: "selectModules"});
 }
 
 export function configureTarget(index) {
@@ -139,7 +139,7 @@ export function selectModules() {
     session.selectModules();
     for (let index = 0; index < plan.targets.length; ++index) {
         task.addStage({stageId: `run_${index + 1}`, name: `执行 ${plan.targets[index].name}（一轮）`,
-            exportName: "runTarget", timeoutMs: 2280000, arguments: [index]});
+            exportName: "runTarget", arguments: [index]});
     }
 }
 

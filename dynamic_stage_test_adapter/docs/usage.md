@@ -30,7 +30,6 @@ task.addStage({
     stageId: "dynamic_1",
     name: "动态阶段 1/3",
     exportName: "executeDynamicStage",
-    timeoutMs: 5500,
     arguments: [1, { previous: 0, marker: "动态实参" }]
 });
 ```

@@ -2,7 +2,7 @@
 
 本文说明 [PackageInfo.json](../PackageInfo.json) 的任务输入、用例提供器声明与工位属性，
 对应当前源码清单：`ManifestVersion = 2`、`PackageId = vcarea_test_adapter`、
-`PackageVersion = 1.3.6`。清单只描述插件提供什么能力、需要什么输入和允许调用什么；
+`PackageVersion = 1.3.7`。清单只描述插件提供什么能力、需要什么输入和允许调用什么；
 具体执行阶段与协议细节见[执行说明](execution.md)。
 
 ## 基本信息
@@ -13,7 +13,6 @@
 | `PackageId` | `vcarea_test_adapter` | 插件唯一标识 |
 | `NodeType` | `Test` | 测试节点，允许声明 `OfflineCaseProvider` |
 | `PackageIcon` | `icons/icon.svg` | 包内图标，仅支持 svg/png/ico 且尺寸不超过 512×512 |
-| `DefaultTimeOut` | `3600000` | CT 工作流节点默认超时时间（毫秒） |
 | `DefaultFailAction` | `stop` | CT 工作流节点失败时默认行为 |
 | `Runtime.Language` | `javascript` | 脚本语言；`OfflineCaseProvider.Script` 必须是包内 `.js`/`.mjs` |
 | `CallingRuntime` | `["CLI", "DLLNet", "MQTT"]` | 启动 VCarEA、加载 Connector SDK 与访问 EA MQTT 接口 |

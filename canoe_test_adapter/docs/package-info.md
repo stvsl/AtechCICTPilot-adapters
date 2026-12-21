@@ -20,7 +20,7 @@
 | `Permissions` | 声明 COM 对象、可执行文件和提权许可 |
 | `CallingRuntime` | 列出清单声明使用的外部调用能力 |
 | `SelfExaminationAbility` | 声明是否具备设备自检能力 |
-| `PackageIcon` / `DefaultTimeOut` / `DefaultFailAction` | 图标与 CT 工作流节点默认超时、默认失败行为 |
+| `PackageIcon` / `DefaultFailAction` | 图标与 CT 工作流节点默认失败行为 |
 | `RequirementProperty` | 定义每次任务提供的输入 |
 | `Outputs.Publications` | 声明可多次发布的 `CANOE_REPORT`（含 BLF）和执行摘要 |
 | `OnDeviceProperty` | 定义测试设备侧配置 |
@@ -36,7 +36,7 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 | `PackageId` | 字符串 | `canoe_test_adapter` | 插件唯一标识；构建目标为 `plugin_canoe_test_adapter` |
 | `PackageNameCN` | 字符串 | `CANoe 测试适配器` | 中文显示名称 |
 | `PackageNameEN` | 字符串 | `CANoe Test Adapter` | 英文显示名称 |
-| `PackageVersion` | 字符串 | `1.4.3` | 源清单中的基础版本 |
+| `PackageVersion` | 字符串 | `1.4.5` | 源清单中的基础版本 |
 | `DescriptionCN` | 字符串 | `按工程清单顺序执行 CANoe 测试并逐工程发布报告` | 中文功能简介 |
 | `DescriptionEN` | 字符串 | `Execute CANoe projects in project plan order and publish each project report` | 英文功能简介 |
 | `Author` | 字符串 | `DOTRUST` | 作者或维护组织 |
@@ -44,13 +44,12 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 | `CapabilityNameCN` | 字符串 | `CANoe 测试` | 中文能力名称 |
 | `CapabilityNameEN` | 字符串 | `CANoe Test` | 英文能力名称 |
 | `PackageIcon` | 字符串 | `icons/icon.svg` | 包内图标路径，仅支持 svg/png/ico，尺寸不超过 512×512 |
-| `DefaultTimeOut` | 整数 | `3600000` | CT 工作流节点默认超时时间（毫秒），范围 1000–86400000 |
 | `DefaultFailAction` | 字符串 | `stop` | CT 工作流节点失败时默认行为：`stop` / `continue` / `pause` |
 
 `PackageVersion`、`Runtime.ApiVersion`、`CANOE_VERSION` 是三个独立概念：分别是
 插件基础版本、宿主脚本 API 版本、设备安装的 CANoe 主版本。
 
-完整版本由基础版本加四位构建轮次组成，例如 `1.4.3_0001`。源码清单里只写基础版本 `1.4.3`，
+完整版本由基础版本加四位构建轮次组成，例如 `1.4.5_0001`。源码清单里只写基础版本 `1.4.5`，
 不要手工附加轮次。轮次由打包器按内容摘要推进：内容变化才加一轮，未变化保持原版本。
 内容摘要与变更标记记录在插件仓库的 `plugin_version_status.md`，对外变更记录在各插件的
 `CHANGELOG.md`。

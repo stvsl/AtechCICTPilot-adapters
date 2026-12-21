@@ -1154,7 +1154,6 @@ function addProjectStage(index) {
         stageId: plan.configId,
         name: configurationName(plan),
         exportName: "executeProject",
-        timeoutMs: CANOE_EXECUTION_NO_PROGRESS_TIMEOUT_MS,
         arguments: [index]
     });
 }

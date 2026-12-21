@@ -1,12 +1,11 @@
 {
     "ManifestVersion": 2,
     "PackageIcon": "icons/icon.svg",
-    "DefaultTimeOut": 600000,
     "DefaultFailAction": "continue",
     "PackageId": "ExcelModifyTest",
     "PackageNameCN": "ExcelModifyTest Excel 修改测试",
     "PackageNameEN": "ExcelModifyTest",
-    "PackageVersion": "1.2.0",
+    "PackageVersion": "1.2.1",
     "DescriptionCN": "使用插件自带纯 JavaScript ZIP/XML 库，将随包 BootloaderTest.xlsx 的 FlashPath 表 CfgDriverFile 对应值改为执行时当前时间，并保留其它工作簿部件。",
     "DescriptionEN": "Updates FlashPath.CfgDriverFile in the bundled BootloaderTest.xlsx to the execution time using plugin-owned JavaScript libraries, preserving all other workbook parts.",
     "Author": "DOTRUST",

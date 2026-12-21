@@ -42,6 +42,11 @@ class WorkflowGoldenTest(unittest.TestCase):
         self.assertEqual(caught.exception.category, "syntax")
         self.assertIsNotNone(caught.exception.line)
 
+    def test_omitted_stage_timeout_compiles_without_timeout_ms(self):
+        produced = pack.compile_workflow(
+            'stages { stage("a") { steps { runjs("a.js", "run") } } }', "javascript")
+        self.assertNotIn("TimeoutMs", produced["Stages"][0])
+
     def test_rejects_runner_language_mismatch(self):
         source = 'stages { stage("a") { timeout(1000) steps { runpy("a.py", "run") } } }'
         with self.assertRaises(pack.PackError) as caught:

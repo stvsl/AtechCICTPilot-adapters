@@ -32,7 +32,6 @@ function createStage(index) {
         stageId: "dynamic_" + index,
         name: "动态阶段 " + index + "/" + state.config.stageCount,
         exportName: "executeDynamicStage",
-        timeoutMs: state.config.delayMs + 5000,
         arguments: [index, { previous: index - 1, marker: "动态实参" }]
     });
     state.created.push(index);

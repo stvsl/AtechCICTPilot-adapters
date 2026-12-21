@@ -314,8 +314,6 @@ class Parser:
             else:
                 raise syntax(line, f"unsupported statement {word}")
         self.symbol("}")
-        if timeout is None:
-            raise syntax(line, "stage requires timeout(...)")
         if len(calls) != 1:
             raise syntax(line, "stage must contain exactly one step")
         return {"name": name, "timeout": timeout, "call": calls[0]}
@@ -402,7 +400,9 @@ def compile_workflow(source: str, language: str) -> dict:
             number += 1
         ids.add(stage_id)
         value = {"StageId": stage_id, "Name": stage["name"],
-                 "Export": export, "TimeoutMs": stage["timeout"]}
+                 "Export": export}
+        if stage["timeout"] is not None:
+            value["TimeoutMs"] = stage["timeout"]
         if call["arguments"]:
             value["Arguments"] = call["arguments"]
         compiled.append(value)
