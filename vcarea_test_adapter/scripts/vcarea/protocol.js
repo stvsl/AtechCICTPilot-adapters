@@ -1,4 +1,3 @@
-import {deadline} from "@atech/utils/time.js";
 import * as mqtt from "@atech/mqtt";
 import * as task from "@atech/task";
 
@@ -12,14 +11,10 @@ const DEFAULT_BROKER_CONFIGURATION = Object.freeze({
 const APPLICATION_NAME = "AtechCICTPilot.exe";
 const CLIENT_NAME = "AtechCICTPilot";
 
-// TODO: 接口文档没有定义连接、接入就绪、应答及清理超时，以下为适配器假设值。
-const DEFAULT_CONNECT_TIMEOUT_MS = 10000;
-const DEFAULT_ACCESS_READY_TIMEOUT_MS = 1800000;
-const DEFAULT_ACCESS_RESPONSE_TIMEOUT_MS = 3000;
-const DEFAULT_RESPONSE_TIMEOUT_MS = 30000;
-const DEFAULT_EXECUTION_TIMEOUT_MS = 86400000;
-const DEFAULT_REPORT_TIMEOUT_MS = 7200000;
-const DEFAULT_CLEANUP_TIMEOUT_MS = 5000;
+// 宿主接口要求传入正 int32 毫秒超时，统一取协议上限；插件自身不再设置
+// 业务超时或总等待时限，取消任务仍会中断等待。
+const HOST_CALL_TIMEOUT_MS = 2147483647;
+// 以下只是轮询/重试间隔与稳定窗口，不是超时限制。
 const DEFAULT_REPORT_EVENT_SETTLE_MS = 500;
 const ACCESS_RETRY_INTERVAL_MS = 1000;
 const PROJECT_CONFIGURATION_RETRY_INTERVAL_MS = 1000;
@@ -30,36 +25,21 @@ const RECEIVE_POLL_INTERVAL_MS = 250;
 // 拒绝（`Code=1`、消息“其他接口正在工作，请稍后重试！”），且该拒绝应答不复用
 // 请求 ID。打开工程应答后宿主仍在后台恢复 TBF 与加载 XIL 环境（实测窗口最长
 // 约 33 秒），期间所有业务请求都会被这样拒绝，因此识别到该应答后必须稍后重发，
-// 而不是一直等待到超时。
+// 而不是一直等待。
 const BUSY_REJECTION_TEXT = "其他接口正在工作";
 const DEFAULT_BUSY_RETRY_INTERVAL_MS = 1000;
 const BUSY_RETRY_REPORT_INTERVAL_MS = 5000;
 
-// TODO: 接口文档没有规定“打开工程并配置测试环境”阶段单次应答上限：实测打开
-// 工程应答耗时 5~35 秒（宿主把后台恢复计入应答时间时更久），TBF 配置同步加载
-// XIL 环境需 16~24 秒，因此该阶段的单次请求默认给到 60 秒。
-const DEFAULT_CONFIGURE_RESPONSE_TIMEOUT_MS = 60000;
-
-// TODO: 接口文档未定义执行端口探测超时；实测 VCarEA 1.8.4.0826 对
-// `Execution/MqttPort` 查询完全不产生应答，因此只做一次有界观察。
-const DEFAULT_EXECUTION_PORT_PROBE_MS = 3000;
+const DEFAULT_PROJECT_READY_SETTLE_MS = 5000;
 
 // 内部系统全量接受正常输入：不再限制单次执行可产生的报告事件条数，
 // 也不再因超出上限丢弃事件（用户口径：内部系统全量接受）。
-
-class ProtocolResponseTimeoutError extends Error {
-    constructor(message) {
-        super(message);
-        this.name = "ProtocolResponseTimeoutError";
-    }
-}
 
 /**
  * 宿主“接口忙”拒绝错误。
  *
  * 宿主对并发请求的拒绝应答不回显请求 ID，适配器无法按 ID 匹配，只能按
- * 状态代码与消息文本识别；重发直到超出本次请求超时仍被拒绝时抛出本错误，
- * 使失败原因显示为“接口忙”而不是容易误导的“无应答”。
+ * 状态代码与消息文本识别；持续重发直到收到真正应答或任务取消。
  */
 class VcareaBusyError extends Error {
     constructor(responseTopic, requestId, attempts, hostMessage) {
@@ -159,15 +139,6 @@ let currentClientId = "";
 let subscriptions = [];
 let reportEvents = [];
 let brokerConfiguration = {...DEFAULT_BROKER_CONFIGURATION};
-
-function optionInteger(name, fallback, minimum, maximum) {
-    const value = Number(task.option(name, fallback));
-    if (!Number.isInteger(value) || value < minimum || value > maximum) {
-        throw new Error(
-            `${name} 必须是 ${minimum} 到 ${maximum} 之间的整数`);
-    }
-    return value;
-}
 
 function optionString(name, fallback = "") {
     const value = task.option(name, fallback);
@@ -273,8 +244,7 @@ function statusDescription(code) {
 }
 
 function isRetryableAccessError(error) {
-    if (error instanceof ProtocolResponseTimeoutError
-            || error instanceof VcareaBusyError) {
+    if (error instanceof VcareaBusyError) {
         return true;
     }
     const code = error && error.code !== undefined
@@ -303,45 +273,9 @@ function isProjectConfigurationRetryableError(error) {
         && message.includes("配置");
 }
 
-export function responseTimeout() {
-    return optionInteger(
-        "ResponseTimeoutMs", DEFAULT_RESPONSE_TIMEOUT_MS, 1, 1800000);
-}
-
-/**
- * “打开工程并配置测试环境”阶段的单次请求应答超时。
- *
- * 打开工程应答可能包含宿主后台恢复（实测 5~35 秒），TBF 配置同步加载
- * XIL 环境（实测 16~24 秒），宿主忙拒绝重发也要在该窗口内完成，因此本
- * 阶段的打开工程、工程配置与就绪后首次查询统一使用该超时。
- */
-export function configureResponseTimeout() {
-    return optionInteger(
-        "ConfigureResponseTimeoutMs",
-        DEFAULT_CONFIGURE_RESPONSE_TIMEOUT_MS,
-        1,
-        1800000);
-}
-
-/** 宿主忙拒绝后的重发间隔；仅调试或极端主机性能下需要调整。 */
+// 宿主忙拒绝后的重发间隔（重试节奏，不是超时限制）。
 export function busyRetryInterval() {
-    return optionInteger(
-        "BusyRetryIntervalMs", DEFAULT_BUSY_RETRY_INTERVAL_MS, 100, 60000);
-}
-
-export function executionTimeout() {
-    return optionInteger(
-        "ExecutionTimeoutMs", DEFAULT_EXECUTION_TIMEOUT_MS, 1, 86400000);
-}
-
-export function reportTimeout() {
-    return optionInteger(
-        "ReportTimeoutMs", DEFAULT_REPORT_TIMEOUT_MS, 1, 86400000);
-}
-
-export function cleanupTimeout() {
-    return optionInteger(
-        "CleanupTimeoutMs", DEFAULT_CLEANUP_TIMEOUT_MS, 1, 60000);
+    return DEFAULT_BUSY_RETRY_INTERVAL_MS;
 }
 
 export function initializeProtocol() {
@@ -406,17 +340,17 @@ export function createRequest(data) {
     return request;
 }
 
-export function publishJson(topic, value, timeoutMs = responseTimeout()) {
+export function publishJson(topic, value) {
     requireConnected();
     mqtt.publish(connectionHandle, {
         topic,
         payload: jsonBytes(value),
         qos: 1,
         retained: false,
-    }, timeoutMs);
+    }, HOST_CALL_TIMEOUT_MS);
 }
 
-export function receiveMessage(timeoutMs) {
+export function receiveMessage(timeoutMs = RECEIVE_POLL_INTERVAL_MS) {
     requireConnected();
     return mqtt.receive(connectionHandle, timeoutMs);
 }
@@ -484,7 +418,7 @@ export function responseFromMessage(message, responseTopic, requestId) {
  *
  * 实测 1.8.4.0826：并发请求会立即收到 `Code=1` 且消息为“其他接口正在工作，
  * 请稍后重试！”的应答，该应答的 `ID` 由宿主重新生成，与请求完全不匹配，
- * 因此不能按 ID 匹配（按 ID 匹配会把拒绝当成无关消息而一直等到超时）。
+ * 因此不能按 ID 匹配（按 ID 匹配会把拒绝当成无关消息而一直等待）。
  * 返回非空字符串表示命中忙拒绝，调用方应稍后重发同一请求。
  */
 export function busyRejectionMessage(message, responseTopic) {
@@ -523,32 +457,23 @@ export function reportBusyRetry(state, responseTopic, hostMessage) {
         + `${hostMessage}（稍后自动重发）`);
 }
 
-function waitForResponse(responseTopic, requestId, budget, accept, resend, renewOnCase, onBusy) {
+function waitForResponse(responseTopic, requestId, accept, resend, onBusy) {
     requireConnected();
     const busyState = {count: 0, reportedAt: 0};
-    let lastBusyMessage = "";
-    while (budget.remainingMs() > 0) {
+    while (true) {
         task.checkCancelled();
-        const remaining = budget.remainingMs(RECEIVE_POLL_INTERVAL_MS);
-        if (!remaining) break;
-        const message = receiveMessage(remaining);
+        const message = receiveMessage(RECEIVE_POLL_INTERVAL_MS);
         if (message === null || message === undefined) {
             continue;
         }
-        const before = reportEvents.length;
         if (routeProtocolMessage(message)) {
-            if (renewOnCase && reportEvents.length > before
-                    && message.topic === REPORT_TOPICS.caseStop) {
-                budget.restart();
-            }
             continue;
         }
         const busyMessage = busyRejectionMessage(message, responseTopic);
         if (busyMessage !== null) {
             if (onBusy) onBusy();
-            lastBusyMessage = busyMessage;
             reportBusyRetry(busyState, responseTopic, busyMessage);
-            budget.sleep(busyRetryInterval());
+            task.sleep(busyRetryInterval());
             resend();
             continue;
         }
@@ -561,54 +486,40 @@ function waitForResponse(responseTopic, requestId, budget, accept, resend, renew
         }
         return response;
     }
-    if (busyState.count > 0) {
-        throw new VcareaBusyError(
-            responseTopic, requestId, busyState.count, lastBusyMessage);
-    }
-    throw new ProtocolResponseTimeoutError(
-        `等待 VCarEA 应答超时：${responseTopic}（${requestId}）`);
 }
 
 export function request(requestTopic,
                         responseTopic,
                         data,
-                        timeoutMs = responseTimeout(),
-                        accept = null) {
-    return requestWithin(requestTopic, responseTopic, data,
-        deadline(timeoutMs, task.monotonicMs), accept);
+                        accept = null,
+                        onBusy = null) {
+    return requestWithin(requestTopic, responseTopic, data, accept, onBusy);
 }
 
-// 发布、忙重试和接收共用本次请求的截止时间。只有启动 Plan 可按有效进展续期。
-export function requestWithin(requestTopic, responseTopic, data, budget, accept = null, onBusy = null) {
+// 发布、忙重试和接收持续进行，直到收到应答、出现非重试错误或任务取消。
+export function requestWithin(requestTopic, responseTopic, data, accept = null, onBusy = null) {
     const requestData = createRequest(data);
-    const publishLimit = responseTimeout();
-    const resend = () => {
-        const remaining = budget.remainingMs(publishLimit);
-        if (remaining > 0) publishJson(requestTopic, requestData, remaining);
-    };
+    const resend = () => publishJson(requestTopic, requestData);
     resend();
-    const renewOnCase = responseTopic === TOPICS.planExecuteResponse && data?.OperationType === 0;
-    return waitForResponse(responseTopic, requestData.ID, budget, accept, resend, renewOnCase, onBusy);
+    return waitForResponse(responseTopic, requestData.ID, accept, resend, onBusy);
 }
 
 // HTML 已出现时，VCarEA 仍可能独占报告数据库。只重新请求明确失败的打包操作，
 // 不重复执行 Plan，也不重发已取得推送凭据的请求。
-export function requestReportDownload(reportPath, timeoutMs = reportTimeout()) {
-    const budget = deadline(timeoutMs, task.monotonicMs);
-    for (let attempt = 0; ; attempt++) {
+export function requestReportDownload(reportPath) {
+    for (;;) {
         task.checkCancelled();
         try {
-            return requestWithin(TOPICS.reportDownloadRequest,
-                TOPICS.reportDownloadResponse, {ReportPath: reportPath}, budget);
+            return request(TOPICS.reportDownloadRequest,
+                TOPICS.reportDownloadResponse, {ReportPath: reportPath});
         } catch (error) {
             const locked = error instanceof VcareaResponseError
                 && error.responseCode === 4
                 && /vcar_ea_data_report\.db/i.test(error.responseMessage)
                 && /being used by another process|另一个?进程正在使用|正由另一个?进程使用/i.test(error.responseMessage);
-            if (!locked || attempt >= 5 || budget.remainingMs() <= 1000) throw error;
+            if (!locked) throw error;
             task.info("VCarEA 报告数据库仍被占用，1 秒后重试打包");
-            budget.sleep(1000);
-            if (!budget.remainingMs()) throw error;
+            task.sleep(1000);
         }
     }
 }
@@ -619,12 +530,11 @@ export function requestReportDownload(reportPath, timeoutMs = reportTimeout()) {
  * 工程树尚在后台加载或宿主正忙时按“可重试的瞬态失败”重试
  * （见 isProjectConfigurationRetryableError）：前者的应答确认配置未生效，
  * 后者的应答确认宿主没有执行任何操作，重发都不会重复未知副作用；完全没有
- * 应答的单次超时仍立即返回，因为它无法排除“宿主已执行但应答丢失”。
+ * 无法确认是否已执行的请求在任务取消前持续等待，不按时间自动判失败。
  */
 export function configureProjectConfiguration(operationType,
                                               configPath,
-                                              constraintUpdate,
-                                              timeoutMs) {
+                                              constraintUpdate) {
     if (operationType !== 0 && operationType !== 1) {
         throw new Error("VCarEA 配置类型只能是 0（TCF）或 1（TBF）");
     }
@@ -632,15 +542,9 @@ export function configureProjectConfiguration(operationType,
     if (path === "") {
         throw new Error("VCarEA 工程配置路径不能为空");
     }
-    const overallTimeoutMs = Number(timeoutMs);
-    if (!Number.isInteger(overallTimeoutMs) || overallTimeoutMs < 1) {
-        throw new Error("VCarEA 工程配置就绪超时必须是正整数");
-    }
-
-    const budget = deadline(overallTimeoutMs, task.monotonicMs);
     let attempts = 0;
     let lastError = null;
-    while (budget.remainingMs() > 0) {
+    while (true) {
         task.checkCancelled();
         attempts += 1;
         try {
@@ -651,8 +555,7 @@ export function configureProjectConfiguration(operationType,
                     OperationType: operationType,
                     ConstaraintUpdate: Boolean(constraintUpdate),
                     ConfigPath: path,
-                },
-                budget.remainingMs(configureResponseTimeout()));
+                });
         } catch (error) {
             if (!isProjectConfigurationRetryableError(error)) {
                 if (error instanceof VcareaResponseError) {
@@ -667,26 +570,23 @@ export function configureProjectConfiguration(operationType,
             }
             lastError = error;
         }
-        if (attempts % 10 === 0 && budget.remainingMs() > 0) {
+        if (attempts % 10 === 0) {
             task.info(
                 `VCarEA 工程配置仍在初始化，已重试 ${attempts} 次：`
                 + lastError.message);
         }
-        budget.sleep(PROJECT_CONFIGURATION_RETRY_INTERVAL_MS);
+        task.sleep(PROJECT_CONFIGURATION_RETRY_INTERVAL_MS);
     }
-    throw new Error(
-        `等待 VCarEA 工程配置就绪超时（${overallTimeoutMs} ms）：`
-        + (lastError === null ? "未执行配置请求" : lastError.message));
 }
 
 // 1.8.4 打开工程后几毫秒就可能返回完整列表，此时工程树仍在加载。
 // 接口没有独立的就绪标志。连续核对两类路径，保留大小写和同类文件的选择顺序。
-export function waitForProjectConfigurations(timeoutMs, probeIntervalMs,
-        settleMs = optionInteger("ProjectReadySettleMs", 5000, 0, 1800000)) {
+export function waitForProjectConfigurations(probeIntervalMs,
+        settleMs = DEFAULT_PROJECT_READY_SETTLE_MS) {
     let signature = null;
     let stableSince = 0;
     const reset = () => { signature = null; };
-    return waitForProjectList(timeoutMs, probeIntervalMs, {
+    return waitForProjectList(probeIntervalMs, {
         title: "工程配置", key: "Configurations",
         requestTopic: TOPICS.configurationsRequest, responseTopic: TOPICS.configurationsResponse,
         reset,
@@ -722,77 +622,42 @@ function projectPlans(entries) {
  * 本地存在 `.plan` 只能证明文件已经解压，不能证明 VCarEA 已经加载并接受
  * 该计划。因此执行集合只来自 Plans 接口，不在接口返回空列表时回退到磁盘。
  */
-export function waitForProjectPlans(timeoutMs, probeIntervalMs) {
-    return waitForProjectList(timeoutMs, probeIntervalMs, {
+export function waitForProjectPlans(probeIntervalMs) {
+    return waitForProjectList(probeIntervalMs, {
         title: "Plan 列表", key: "Plans",
         requestTopic: TOPICS.plansRequest, responseTopic: TOPICS.plansResponse,
         select: projectPlans, pending: "Plan 列表中尚未出现可执行的 .plan 文件"
     });
 }
 
-// 只重试查询，不重复发送打开或执行计划的请求。
-function waitForProjectList(timeoutMs, probeIntervalMs, probe) {
-    const timeout = Number(timeoutMs);
-    if (!Number.isInteger(timeout) || timeout < 1) {
-        throw new Error("VCarEA " + probe.title + "就绪超时必须是正整数");
-    }
+// 只重试查询，不重复发送打开或执行计划的请求；不设总等待时限。
+function waitForProjectList(probeIntervalMs, probe) {
     const interval = Math.max(1, Math.floor(Number(probeIntervalMs) || 0));
-    const responseBudget = Math.min(responseTimeout(), Math.max(2000, interval * 2));
-    const probeBudget = deadline(timeout);
+    const startedAt = task.monotonicMs();
     let lastReport = 0;
     let reason = probe.pending;
-    while (probeBudget.remainingMs() > 0) {
+    while (true) {
+        task.checkCancelled();
+        let response = null;
         try {
-            task.checkCancelled();
-            const response = requestWithin(probe.requestTopic, probe.responseTopic, undefined,
-                deadline(probeBudget.remainingMs(responseBudget), task.monotonicMs), null, probe.reset);
-            if (!probeBudget.remainingMs()) break;
-            const entries = probe.select(Array.isArray(response.Data) ? response.Data : [],
-                probeBudget.elapsedMs());
-            if (entries.length) return { [probe.key]: entries, WaitedMs: probeBudget.elapsedMs() };
-            reason = probe.pending;
+            response = request(probe.requestTopic, probe.responseTopic, undefined, null, probe.reset);
         } catch (error) {
             task.checkCancelled();
             if (probe.reset) probe.reset();
             reason = error.message;
         }
-        if (probeBudget.elapsedMs() - lastReport >= PROBE_REPORT_INTERVAL_MS) {
-            lastReport = probeBudget.elapsedMs();
+        const elapsed = task.monotonicMs() - startedAt;
+        if (response !== null) {
+            const entries = probe.select(Array.isArray(response.Data) ? response.Data : [], elapsed);
+            if (entries.length) return { [probe.key]: entries, WaitedMs: elapsed };
+            reason = probe.pending;
+        }
+        if (elapsed - lastReport >= PROBE_REPORT_INTERVAL_MS) {
+            lastReport = elapsed;
             task.info("VCarEA " + probe.title + "仍在初始化，已等待 "
-                + Math.round(lastReport / 1000) + " 秒，" + reason);
+                + Math.round(elapsed / 1000) + " 秒，" + reason);
         }
-        probeBudget.sleep(interval);
-    }
-    throw new Error("等待 VCarEA " + probe.title + "就绪超时（" + timeout + " ms）：" + reason);
-}
-
-/**
- * 查询执行 MQTT 端口（可选观察）。
- *
- * 实测 VCarEA 1.8.4.0826 对该请求完全不产生应答（包括 Plan 执行期间），
- * 因此只执行一次短超时请求：无应答或业务错误按 `{Port: null, Error}` 返回，
- * 不视为失败；连接级错误仍向上抛出，避免掩盖真实故障。
- */
-export function probeExecutionPort(timeoutMs = optionInteger(
-    "ExecutionPortProbeMs", DEFAULT_EXECUTION_PORT_PROBE_MS, 1, 60000)) {
-    try {
-        const response = request(
-            TOPICS.executionPortRequest,
-            TOPICS.executionPortResponse,
-            undefined,
-            timeoutMs);
-        const port = Number(response.Data && response.Data.ExecutionMqttPort);
-        if (Number.isInteger(port) && port >= 0 && port <= 65535) {
-            return {Port: port, Error: null};
-        }
-        return {Port: null, Error: "执行端口应答中的 ExecutionMqttPort 无效"};
-    } catch (error) {
-        if (error instanceof ProtocolResponseTimeoutError
-                || error instanceof VcareaResponseError
-                || error instanceof VcareaBusyError) {
-            return {Port: null, Error: error.message};
-        }
-        throw error;
+        task.sleep(interval);
     }
 }
 
@@ -816,7 +681,7 @@ function disconnectCurrentConnection() {
     connectionHandle = null;
     subscriptions = [];
     try {
-        mqtt.disconnect(handle, DEFAULT_CLEANUP_TIMEOUT_MS);
+        mqtt.disconnect(handle, HOST_CALL_TIMEOUT_MS);
     } catch (_) {
         // 重连路径只负责丢弃失效句柄，最终清理阶段会记录可诊断的断开失败。
     }
@@ -840,8 +705,7 @@ function connectBroker() {
         username: brokerConfiguration.UserName,
         password: new TextEncoder().encode(brokerConfiguration.Password),
         keepAliveSeconds: brokerConfiguration.KeepAliveSeconds,
-        connectTimeoutMs: optionInteger(
-            "ConnectTimeoutMs", DEFAULT_CONNECT_TIMEOUT_MS, 1, 120000),
+        connectTimeoutMs: HOST_CALL_TIMEOUT_MS,
         cleanSession: true,
         cleanStart: true,
         will: {
@@ -861,19 +725,12 @@ function connectBroker() {
     task.info(`已连接 VCarEA MQTT 服务：${brokerConfiguration.ServerUri}`);
 }
 
-/** 连接 MQTT，并重试接入握手直到 VCarEA 的业务 API 完成初始化。 */
+/** 连接 MQTT，并重试接入握手直到 VCarEA 的业务 API 完成初始化；不设总等待时限。 */
 export function connectEaApi(checkProcess = null) {
-    const timeoutMs = optionInteger(
-        "AccessReadyTimeoutMs", DEFAULT_ACCESS_READY_TIMEOUT_MS, 1, 1800000);
-    const responseTimeoutMs = optionInteger(
-        "AccessResponseTimeoutMs",
-        DEFAULT_ACCESS_RESPONSE_TIMEOUT_MS,
-        1,
-        60000);
-    const budget = deadline(timeoutMs, task.monotonicMs);
+    const startedAt = task.monotonicMs();
     let attempts = 0;
     let lastError = null;
-    while (budget.remainingMs() > 0) {
+    while (true) {
         task.checkCancelled();
         if (checkProcess !== null) {
             checkProcess();
@@ -884,8 +741,7 @@ export function connectEaApi(checkProcess = null) {
             const response = request(
                 TOPICS.accessRequest,
                 TOPICS.accessResponse,
-                {AccessAPPName: APPLICATION_NAME, Target: "VCarEA"},
-                budget.remainingMs(responseTimeoutMs));
+                {AccessAPPName: APPLICATION_NAME, Target: "VCarEA"});
             task.info(
                 `VCarEA API 客户端登记成功：${response.Msg || "succeed"}`);
             return;
@@ -899,17 +755,14 @@ export function connectEaApi(checkProcess = null) {
                 disconnectCurrentConnection();
             }
         }
-        if (attempts % 10 === 0 && budget.remainingMs() > 0) {
-            const waitedSeconds = Math.round(budget.elapsedMs() / 1000);
+        if (attempts % 10 === 0) {
+            const waitedSeconds = Math.round((task.monotonicMs() - startedAt) / 1000);
             task.info(
                 `已等待 VCarEA API 接入就绪 ${waitedSeconds} 秒，最近错误：`
                 + lastError.message);
         }
-        budget.sleep(ACCESS_RETRY_INTERVAL_MS);
+        task.sleep(ACCESS_RETRY_INTERVAL_MS);
     }
-    throw new Error(
-        `等待 VCarEA API 接入就绪超时（${timeoutMs} ms）`
-        + (lastError === null ? "" : `：${lastError.message}`));
 }
 
 export function isConnected() {
@@ -936,22 +789,16 @@ export function reportEventsSince(index) {
  *
  * Plan 内部的 Case/Stop 只表示一个子 Case 完成，不能结束 Plan。执行完成
  * 仅接受 Plan/Stop 或 Run/Stop。先扫描缓冲区里已有的终止事件，再继续接收；
- * 收到首个终止事件后保留 ReportEventSettleMs 收尾窗口吸纳迟到事件；超过
- * timeoutMs 仍未收到终止事件才报错。
+ * 收到首个终止事件后保留固定的 500 毫秒收尾窗口吸纳迟到事件；不设总等待时限。
  */
-export function waitForPlanStop(startIndex, budget) {
-    const settleMs = optionInteger(
-        "ReportEventSettleMs", DEFAULT_REPORT_EVENT_SETTLE_MS, 0, 60000);
+export function waitForPlanStop(startIndex) {
+    const settleMs = DEFAULT_REPORT_EVENT_SETTLE_MS;
     let stopObservedAt = null;
     let scanned = startIndex;
-    const scanBufferedEvents = (newEvents) => {
+    const scanBufferedEvents = () => {
         const snapshot = reportEventsSince(scanned);
         scanned += snapshot.Events.length;
         for (const event of snapshot.Events) {
-            // 已缓存的 Case/Stop 在等待应答期间已续期，不重复计时。
-            if (newEvents && event.Topic === REPORT_TOPICS.caseStop && stopObservedAt === null) {
-                budget.restart();
-            }
             if (stopObservedAt === null
                     && (event.Topic === REPORT_TOPICS.planStop
                         || event.Topic === REPORT_TOPICS.runStop)) {
@@ -959,25 +806,20 @@ export function waitForPlanStop(startIndex, budget) {
             }
         }
     };
-    scanBufferedEvents(false);
-    while (budget.remainingMs() > 0) {
+    scanBufferedEvents();
+    while (true) {
         task.checkCancelled();
-        const limit = stopObservedAt === null ? RECEIVE_POLL_INTERVAL_MS
-            : Math.min(RECEIVE_POLL_INTERVAL_MS, settleMs - (task.monotonicMs() - stopObservedAt));
-        const remaining = budget.remainingMs(limit);
-        if (!remaining) break;
-        const message = receiveMessage(remaining);
+        if (stopObservedAt !== null
+                && task.monotonicMs() - stopObservedAt >= settleMs) {
+            return;
+        }
+        const message = receiveMessage(RECEIVE_POLL_INTERVAL_MS);
         if (message === null || message === undefined) {
             continue;
         }
         if (routeProtocolMessage(message)) {
-            scanBufferedEvents(true);
+            scanBufferedEvents();
         }
-    }
-    if (stopObservedAt === null) {
-        throw new Error(
-            `等待 VCarEA Plan 执行完成超时（${budget.timeoutMs} ms）：`
-            + "未收到 Plan/Stop 或 Run/Stop 报告事件");
     }
 }
 
@@ -988,7 +830,7 @@ export function disconnect() {
     const handle = connectionHandle;
     connectionHandle = null;
     subscriptions = [];
-    mqtt.disconnect(handle, cleanupTimeout());
+    mqtt.disconnect(handle, HOST_CALL_TIMEOUT_MS);
 }
 
 export function resetProtocol() {

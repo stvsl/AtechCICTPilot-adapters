@@ -1,4 +1,3 @@
-import {deadline} from "@atech/utils/time.js";
 import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 
@@ -10,8 +9,6 @@ import {
     publishJson,
     receiveMessage,
     reportBusyRetry,
-    reportTimeout,
-    responseTimeout,
     requestReportDownload,
     responseFromMessage,
     routeProtocolMessage,
@@ -213,11 +210,7 @@ export function downloadReport(reportPath, reportIndex, requestedTypes = []) {
     const packets = Object.create(null);
     let receivedPacketCount = 0;
     const pushRequest = createRequest({PushVoucher: metadata.voucher});
-    const budget = deadline(reportTimeout(), task.monotonicMs);
-    const sendPush = () => {
-        const remaining = budget.remainingMs(responseTimeout());
-        if (remaining > 0) publishJson(TOPICS.reportPushRequest, pushRequest, remaining);
-    };
+    const sendPush = () => publishJson(TOPICS.reportPushRequest, pushRequest);
     let pushAcknowledged = false;
     const busyState = {count: 0, reportedAt: 0};
     try {
@@ -225,11 +218,7 @@ export function downloadReport(reportPath, reportIndex, requestedTypes = []) {
         sendPush();
         while (receivedPacketCount < metadata.packetCount || !pushAcknowledged) {
             task.checkCancelled();
-            const remaining = budget.remainingMs(RECEIVE_POLL_INTERVAL_MS);
-            if (!remaining) {
-                throw new Error("等待 VCarEA 报告数据包超时");
-            }
-            const message = receiveMessage(remaining);
+            const message = receiveMessage(RECEIVE_POLL_INTERVAL_MS);
             if (message === null || message === undefined) {
                 continue;
             }
@@ -241,7 +230,7 @@ export function downloadReport(reportPath, reportIndex, requestedTypes = []) {
                     // 已收到的分包按 index 去重，重复推送也不会污染结果。
                     reportBusyRetry(
                         busyState, TOPICS.reportPushResponse, busyMessage);
-                    budget.sleep(busyRetryInterval());
+                    task.sleep(busyRetryInterval());
                     sendPush();
                     continue;
                 }

@@ -8,7 +8,7 @@ const stub = "data:text/javascript," + encodeURIComponent(`
     export const monotonicMs = () => clock.now;
     export const activeTimeMs = monotonicMs;
     export const sleep = ms => { clock.now += ms; };
-    export const option = (key, value) => key === "BusyRetryIntervalMs" ? 100 : value;
+    export const option = (key, value) => value;
     export function info() {}
     export function warning() {}
     export function checkCancelled() {}
@@ -28,7 +28,7 @@ const stub = "data:text/javascript," + encodeURIComponent(`
             clock.now += timeout;
             return null;
         }
-        if (reply.cost > timeout) throw new Error("应答超出测试设定的接收时限");
+        if (reply.cost > timeout) throw new Error("应答超出测试设定的轮询窗口");
         clock.now += reply.cost;
         const data = {ID: clock.sent.at(-1).ID, Code: 0, ...reply.body};
         return {topic: reply.topic, payload: new TextEncoder().encode(JSON.stringify(data))};
@@ -45,11 +45,10 @@ registerHooks({
             ? {url: stub, shortCircuit: true} : next(specifier, context);
     }
 });
-const {clock, monotonicMs} = await import(stub);
-const {deadline} = await import("@atech/utils/time.js");
+const {clock} = await import(stub);
 const {
     TOPICS, REPORT_TOPICS, initializeProtocol, connectEaApi, request,
-    requestWithin, waitForPlanStop, waitForProjectConfigurations, waitForProjectPlans,
+    waitForPlanStop, waitForProjectConfigurations, waitForProjectPlans,
     configureProjectConfiguration, requestReportDownload,
 } = await import("../vcarea_test_adapter/scripts/vcarea/protocol.js");
 initializeProtocol();
@@ -57,7 +56,8 @@ clock.replies.push({topic: TOPICS.accessResponse, cost: 0});
 connectEaApi();
 const busy = {topic: TOPICS.projectResponse, cost: 10,
     body: {Code: 1, Msg: "其他接口正在工作"}};
-const openProject = ms => request(TOPICS.projectRequest, TOPICS.projectResponse, {}, ms);
+const openProject = () => request(TOPICS.projectRequest, TOPICS.projectResponse, {});
+const HOST_TIMEOUT = 2147483647;
 
 test.beforeEach(() => {
     Object.assign(clock, {now: 0, cost: 20, sent: [], replies: []});
@@ -66,68 +66,50 @@ test.beforeEach(() => {
 const lockedReport = {topic: TOPICS.reportDownloadResponse, cost: 5,
     body: {Code: 4, Msg: "The process cannot access the file 'data\\vcar_ea_data_report.db' because it is being used by another process."}};
 
-test("报告数据库释放后只重试下载，所有尝试共用原截止时间", () => {
+test("报告数据库释放后只重试下载，重试请求参数一致", () => {
     clock.replies.push(lockedReport, {topic: TOPICS.reportDownloadResponse, cost: 5});
-    assert.equal(requestReportDownload("Reports/A", 1100).Code, 0);
-    assert.deepEqual(clock.sent.map(x => x.timeout), [1100, 75]);
-    assert.ok(clock.sent.every(x => x.topic === TOPICS.reportDownloadRequest
+    assert.equal(requestReportDownload("Reports/A").Code, 0);
+    assert.equal(clock.sent.length, 2);
+    assert.ok(clock.sent.every(x => x.timeout === HOST_TIMEOUT && x.topic === TOPICS.reportDownloadRequest
         && x.Data.ReportPath === "Reports/A"));
     assert.notEqual(clock.sent[0].ID, clock.sent[1].ID);
 });
 
-test("报告锁定超出预算或达到重试上限时保留厂商错误", () => {
-    clock.replies.push(...Array(7).fill(lockedReport));
-    assert.throws(() => requestReportDownload("Reports/A", 1000), /Code=4/);
-    assert.equal(clock.sent.length, 1);
-    assert.throws(() => requestReportDownload("Reports/A", 30000), /vcar_ea_data_report/);
-    assert.equal(clock.sent.length, 7);
+test("报告数据库持续被占用时持续重试，释放后成功", () => {
+    clock.replies.push(...Array(7).fill(lockedReport), {topic: TOPICS.reportDownloadResponse, cost: 5});
+    assert.equal(requestReportDownload("Reports/A").Code, 0);
+    assert.equal(clock.sent.length, 8);
 });
 
-test("报告下载不重试其他系统错误或应答超时", () => {
+test("报告下载不重试其他系统错误", () => {
     clock.replies.push({...lockedReport, body: {Code: 4, Msg: "Access denied"}});
-    assert.throws(() => requestReportDownload("Reports/A", 5000), /Access denied/);
+    assert.throws(() => requestReportDownload("Reports/A"), /Access denied/);
     assert.equal(clock.sent.length, 1);
-    assert.throws(() => requestReportDownload("Reports/A", 2000), {name: "ProtocolResponseTimeoutError"});
-    assert.equal(clock.sent.length, 2);
 });
 
-test("首次发送和接收共用预算，零预算不发送", () => {
-    assert.throws(() => openProject(0), {name: "ProtocolResponseTimeoutError"});
-    assert.equal(clock.sent.length, 0);
-    assert.throws(() => openProject(70), {name: "ProtocolResponseTimeoutError"});
-    assert.equal(clock.now, 70);
-});
-
-test("遇忙后先等待，窗口耗尽不重发，保留拒绝原因", () => {
-    clock.replies.push(busy);
-    assert.throws(() => openProject(80), {name: "VcareaBusyError"});
+test("请求不设总超时，空轮询后仍继续等待到应答", () => {
+    clock.replies.push(null, {topic: TOPICS.projectResponse, cost: 5, body: {Data: {}}});
+    assert.equal(openProject().Code, 0);
     assert.equal(clock.sent.length, 1);
-    assert.equal(clock.now, 80);
+    assert.equal(clock.sent[0].timeout, HOST_TIMEOUT);
+    assert.ok(clock.now >= 250);
 });
 
-test("忙重试复用请求 ID，发布时限按剩余量裁剪", () => {
+test("忙重试复用请求 ID 并持续重发到收到应答", () => {
     clock.replies.push(busy, {topic: TOPICS.projectResponse, cost: 5});
-    assert.equal(openProject(180).Code, 0);
-    assert.deepEqual(clock.sent.map(x => x.timeout), [180, 50]);
+    assert.equal(openProject().Code, 0);
+    assert.deepEqual(clock.sent.map(x => x.timeout), [HOST_TIMEOUT, HOST_TIMEOUT]);
     assert.equal(clock.sent[0].ID, clock.sent[1].ID);
-    assert.equal(clock.now, 155);
 });
 
-test("等待应答时的 Case/Stop 只续期一次，不能当作 Plan 结束", () => {
-    const budget = deadline(100, monotonicMs);
-    clock.replies.push({topic: REPORT_TOPICS.caseStop, cost: 50},
-        {topic: TOPICS.planExecuteResponse, cost: 60});
-    requestWithin(TOPICS.planExecuteRequest, TOPICS.planExecuteResponse,
-        {OperationType: 0}, budget);
-    assert.throws(() => waitForPlanStop(0, budget), /未收到 Plan/);
-    assert.equal(clock.now, 170);
-});
-
-test("收尾的停止请求不会被子用例事件无限续期", () => {
-    clock.replies.push({topic: REPORT_TOPICS.caseStop, cost: 50});
-    assert.throws(() => request(TOPICS.planExecuteRequest, TOPICS.planExecuteResponse,
-        {OperationType: 1}, 100), {name: "ProtocolResponseTimeoutError"});
-    assert.equal(clock.now, 100);
+test("等待 Plan 期间 Case/Stop 不结束 Plan，Plan/Stop 后收尾窗口结束", () => {
+    const message = topic => ({topic, cost: 0,
+        payload: new TextEncoder().encode("{}")});
+    clock.sent.push({ID: "seed"});
+    clock.replies.push(message(REPORT_TOPICS.caseStop), message(REPORT_TOPICS.planStop));
+    const before = clock.now;
+    waitForPlanStop(0);
+    assert.ok(clock.now - before >= 500);
 });
 
 const configurations = (name = "Test") => ({
@@ -135,17 +117,16 @@ const configurations = (name = "Test") => ({
     body: {Data: [{Path: "Configurations/" + name + ".tcf"}, {Path: "Configurations/Bench.tbf"}]},
 });
 
-test("打开工程后 9 ms 即能读到配置，必须跨过后台恢复窗口再设置 TCF 和 TBF", () => {
+test("打开工程后 9 ms 即能读到配置，仍须跨过稳定窗口再设置 TCF 和 TBF", () => {
     clock.cost = 0;
-    clock.replies.push(...Array.from({length: 11}, () => configurations()),
+    clock.replies.push(...Array.from({length: 12}, () => configurations()),
         {topic: TOPICS.settingResponse, cost: 10}, {topic: TOPICS.settingResponse, cost: 20},
         {topic: TOPICS.plansResponse, cost: 5, body: {Data: [{Path: "Plans/A.plan"}]}});
-    const ready = waitForProjectConfigurations(120000, 500);
+    const ready = waitForProjectConfigurations(500);
     assert.ok(ready.WaitedMs >= 5009);
-    for (const [index, entry] of ready.Configurations.entries()) {
-        configureProjectConfiguration(index, entry.Path, true, 1000);
-    }
-    assert.equal(waitForProjectPlans(1000, 500).Plans[0].Path, "Plans/A.plan");
+    configureProjectConfiguration(0, ready.Configurations[0].Path, true);
+    configureProjectConfiguration(1, ready.Configurations[1].Path, true);
+    assert.equal(waitForProjectPlans(500).Plans[0].Path, "Plans/A.plan");
     const settings = clock.sent.filter(item => item.topic === TOPICS.settingRequest);
     assert.deepEqual(settings.map(item => item.Data.OperationType), [0, 1]);
     assert.ok(settings[0].at >= 5009);
@@ -157,26 +138,23 @@ test("配置路径变动、宿主忙和列表缺失分别重置稳定时间", ()
         {...busy, topic: TOPICS.configurationsResponse}, configurations(),
         {topic: TOPICS.configurationsResponse, cost: 9, body: {Data: []}},
         configurations(), configurations(), configurations());
-    const ready = waitForProjectConfigurations(2000, 100, 200);
+    const ready = waitForProjectConfigurations(100, 200);
     assert.equal(ready.Configurations[0].Path, "Configurations/Test.tcf");
     assert.equal(clock.replies.length, 0);
     assert.equal(clock.sent.length, 9);
 });
 
-test("配置未稳定时按原截止时间退出，清理探测无需再等稳定窗口", () => {
+test("稳定窗口为 0 时清理探测无需等待", () => {
     clock.cost = 0;
-    clock.replies.push(configurations(), configurations(), configurations());
-    assert.throws(() => waitForProjectConfigurations(200, 100), /稳定/);
-    assert.equal(clock.now, 200);
-    assert.equal(clock.sent.length, 2);
-    assert.equal(waitForProjectConfigurations(100, 100, 0).WaitedMs, 9);
+    clock.replies.push(configurations());
+    assert.equal(waitForProjectConfigurations(100, 0).WaitedMs, 9);
 });
 
 test("设置配置的 UI 线程异常保留错误并终止，不重发可能已生效的请求", () => {
     clock.replies.push({topic: TOPICS.settingResponse, cost: 1, body: {
         Code: 4, Msg: "An error occurred while dispatching a call to the UI Thread-- at SettingConfigurationApiCommand.Run"
     }});
-    assert.throws(() => configureProjectConfiguration(0, "Test.tcf", true, 10000), error =>
+    assert.throws(() => configureProjectConfiguration(0, "Test.tcf", true), error =>
         error.responseCode === 4 && error.message.includes("TCF") && error.message.includes("UI Thread"));
     assert.equal(clock.sent.length, 1);
 });
