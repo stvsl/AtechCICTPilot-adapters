@@ -41,7 +41,7 @@ XML 用例按分组和 `Name` 定位。即使标题重复或误填成其他用�
 
 需要回传 BLF 时，请在“CANoe 测试报告类型”中勾选“BLF 测量日志”。可以单选或与其他格式一起选。
 “主动启用 BLF 录制按钮”（`CANOE_ENABLE_RECORDING`）默认关闭。开启后，插件仅在工程没有录制 BLF 时尝试补录。
-未选 BLF 时，即使已开启补录也不会发布或回传 BLF。选中后可在「报告/BLF」查看分卷。详情见[执行说明](docs/execution.md)。
+未选 BLF 时，即使已开启补录也不会发布或回传 BLF。选中后，每个 CANoe 节点只在「报告/BLF」发布一个 `BLF日志.zip`，其中保留各批次的原始分卷。详情见[执行说明](docs/execution.md)。
 
 清单字段、任务输入、设备配置与运行时权限见
 [PackageInfo.json 说明](docs/package-info.md)。

@@ -36,7 +36,7 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 | `PackageId` | 字符串 | `canoe_test_adapter` | 插件唯一标识；构建目标为 `plugin_canoe_test_adapter` |
 | `PackageNameCN` | 字符串 | `CANoe 测试适配器` | 中文显示名称 |
 | `PackageNameEN` | 字符串 | `CANoe Test Adapter` | 英文显示名称 |
-| `PackageVersion` | 字符串 | `1.4.6` | 源清单中的基础版本 |
+| `PackageVersion` | 字符串 | `1.4.7` | 源清单中的基础版本 |
 | `DescriptionCN` | 字符串 | `按工程清单顺序执行 CANoe 测试并逐工程发布报告` | 中文功能简介 |
 | `DescriptionEN` | 字符串 | `Execute CANoe projects in project plan order and publish each project report` | 英文功能简介 |
 | `Author` | 字符串 | `DOTRUST` | 作者或维护组织 |
@@ -49,7 +49,7 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 `PackageVersion`、`Runtime.ApiVersion`、`CANOE_VERSION` 是三个独立概念：分别是
 插件基础版本、宿主脚本 API 版本、设备安装的 CANoe 主版本。
 
-完整版本由基础版本加四位构建轮次组成，例如 `1.4.6_0001`。源码清单里只写基础版本 `1.4.6`，
+完整版本由基础版本加四位构建轮次组成，例如 `1.4.7_0001`。源码清单里只写基础版本 `1.4.7`，
 不要手工附加轮次。轮次由打包器按内容摘要推进：内容变化才加一轮，未变化保持原版本。
 内容摘要与变更标记记录在插件仓库的 `plugin_version_status.md`，对外变更记录在各插件的
 `CHANGELOG.md`。
@@ -173,13 +173,13 @@ CANoe 安装显示名称模板展开为 `Vector CANoe 19`。这里的 `{version}
 | `XML` | CANoe XML 报告 | XML 报告 |
 | `HTML` | CANoe HTML 报告 | HTML 报告 |
 | `PDF` | CANoe Report Viewer PDF 报告 | PDF 报告 |
-| `BLF` | BLF 测量日志 | 发布本批工程日志和插件补录分卷，可单选 |
+| `BLF` | BLF 测量日志 | 每个节点将所有批次的工程日志和补录分卷合并为 `BLF日志.zip`，可单选 |
 
 `vtestreport` 为小写，其余 ID 为大写，不要用显示名称代替。清单未声明默认
 选项；不能因 `required = true` 就假定自动选择全部格式。报告转换还需要相应工具
 可用，声明权限并不代表机器已安装这些工具。
 
-每个工程结束后分别收集和发布所选报告；最终结果及报告目录见
+每个工程结束后暂存 BLF 并发布其他所选报告，节点汇总时统一发布 BLF 压缩包；最终结果及报告目录见
 [报告和结果](project-package.md#报告和结果)。
 
 ### 6.4 CANOE_ENABLE_RECORDING
@@ -261,7 +261,7 @@ ZIP 解压到宿主工作区的 `workspace://canoe-test/project`，具体工程�
 | `CANOE_ENABLE_RECORDING` | `true`，允许插件按需补录 BLF |
 
 这组配置表示：在 CANoe 19 环境中新建实例，依工程计划执行任务，并逐工程发布
-原生报告、HTML 报告和本批产生的 BLF。若 COM 注册需切换，运行期间还需要批准 Windows UAC。
+原生报告、HTML 报告和本节点产生的 `BLF日志.zip`。若 COM 注册需切换，运行期间还需要批准 Windows UAC。
 
 ## 10. 修改与校验
 

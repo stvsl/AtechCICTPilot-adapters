@@ -13,8 +13,8 @@
     {
       "package_id": "atech_bootload_adapter",
       "base_version": "1.4.2",
-      "build_number": 1,
-      "content_sha256": "46e1c8874d58b9b0383996922102d05d55b55356276321c97d584eeff400a6ef"
+      "build_number": 2,
+      "content_sha256": "fe7e95649fcd98eb0660d72eadd8e25d846fc85ac644c7215a179fa33dc1e839"
     },
     {
       "package_id": "dynamic_stage_test_plugin",
@@ -48,9 +48,9 @@
     },
     {
       "package_id": "canoe_test_adapter",
-      "base_version": "1.4.6",
+      "base_version": "1.4.7",
       "build_number": 1,
-      "content_sha256": "b1d803ef9377c29ed41d0753c9db52dd8b5726d47a6c922214723e355baee219"
+      "content_sha256": "c895ed5cf7bbaab48af9fdc434505c167531f443b24585837ac8359bd1de8204"
     },
     {
       "package_id": "flash_parameter_config",
