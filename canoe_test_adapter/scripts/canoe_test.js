@@ -1,6 +1,6 @@
 import { deadline } from "@atech/utils/time.js";
 import { selectedCases, selectionItems } from "./canoe_test/automation_selection.js";
-import { blfSnapshot, collectBlfLogs } from "./canoe_test/blf_logs.js";
+import { BlfArchive, blfSnapshot } from "./canoe_test/blf_logs.js";
 import { BlfRecorder, recordingEnabled } from "./canoe_test/blf_recorder.js";
 import { openFaultDiagnostic } from "./sdk/canoe/open_diagnostics.js";
 import { CaseResults } from "@atech/utils/results.js";
@@ -77,6 +77,7 @@ function createRunState() {
         projectRootUri: "",
         configurationPlans: [],
         projectOutcomes: [],
+        blfArchive: new BlfArchive(),
         summaryPublished: false,
         structuredResultsReported: false,
         publicationTypeCounts: {},
@@ -566,7 +567,7 @@ function cleanReportScratch(dir) {
 }
 
 async function convertNativeReports(nativeReportUris, type, option,
-                                    registerOutputs = true, sources = null) {
+                                    registerOutputs = true, onConverted = null) {
     const requested = run.reportTypes.includes(type)
         || (type === REPORT_TYPE_XML
             && run.reportTypes.includes(REPORT_TYPE_HTML));
@@ -585,9 +586,12 @@ async function convertNativeReports(nativeReportUris, type, option,
     fs.mkdir(reportsDirectoryUri());
     for (let index = 0; index < inputs.length; ++index) {
         task.checkCancelled();
-        const outputUri = reportOutputUri(type, index, inputs.length);
         const dir = reportScratch();
+        // 仅请求 HTML 时让查看器直接写入提取目录，不在工程中保留中间 XML。
+        const outputUri = type === REPORT_TYPE_XML && !registerOutputs
+            ? `${dir}/source.xml` : reportOutputUri(type, index, inputs.length);
         try {
+            const start = type === REPORT_TYPE_XML ? task.monotonicMs() : 0;
             // 查看器打开旧版 vtestreport 会原地迁移，只传入临时副本。
             let input = inputs[index];
             if (input.toLowerCase().endsWith(".vtestreport")) {
@@ -596,12 +600,15 @@ async function convertNativeReports(nativeReportUris, type, option,
                 fs.copy(inputs[index], input, true);
             }
             await runReportViewer(input, option, outputUri, type, executable);
-            outputs.push(outputUri);
-            // 单份转换可能失败，不能按压缩后的输出下标反推原始报告。
-            if (sources) sources.set(outputUri, [inputs[index]]);
             if (registerOutputs) {
+                outputs.push(outputUri);
                 addGeneratedReport(type, outputUri);
             }
+            if (type === REPORT_TYPE_XML) {
+                task.info(`CANoe XML 导出耗时 ${task.monotonicMs() - start} 毫秒`);
+            }
+            // 导出完成后立即复用已迁移的同一份临时报告，下一份开始前清理。
+            if (onConverted) onConverted(outputUri, dir, index, inputs.length);
         } catch (error) {
             if (task.isCancelled()) {
                 throw error;
@@ -651,38 +658,48 @@ function runHtmlTransform(xmlUri, outputUri, executable, stylesheet) {
 
 function stageReportScript(dir) {
     // 包资源没有本机路径。显式添加 UTF-8 BOM，避免 PowerShell 5.1 按本地代码页解析中文。
-    const script = `${dir}/report_steps.ps1`;
-    const source = fs.readText("plugin://scripts/canoe_test/report_steps.ps1");
-    fs.writeText(script, "\uFEFF" + source, false);
-    return reportToolPath(fs.nativePath(script));
+    for (const name of ["report_steps.cs", "report_rows.cs", "report_pages.html", "report_steps.ps1"]) {
+        const source = fs.readText(`plugin://scripts/canoe_test/${name}`);
+        fs.writeText(`${dir}/${name}`, "\uFEFF" + source, false);
+    }
 }
 
-// 只在临时目录读取原生副本，避免 DataApi 迁移文件或在工程中留下锁。
+function runStepHelper(dir, args) {
+    task.checkCancelled();
+    const result = cli.run({
+        executable: cli.resolveExecutable("CANOE_REPORT_STEPS"),
+        arguments: ["-NoLogo", "-NoProfile", "-NonInteractive",
+            "-ExecutionPolicy", "RemoteSigned", "-File",
+            reportToolPath(fs.nativePath(`${dir}/report_steps.ps1`)), ...args],
+        workingDirectoryUri: dir,
+        timeoutMs: 0
+    });
+    if (result.crashed || result.exitCode !== 0) {
+        throw new Error(cliResultText(result) || `退出码 ${result.exitCode}`);
+    }
+    return cliResultText(result);
+}
+
+// originals 为空数组表示只有 XML。已导出 XML 的临时目录由调用方准备并清理。
 function htmlInput(xmlUri, originals, dir) {
-    if (!originals.length) return xmlUri;
+    if (originals && !originals.length) return xmlUri;
     const output = `${dir}/steps.xml`;
     try {
-        fs.mkdir(dir);
-        const script = stageReportScript(dir);
-        fs.copy(xmlUri, `${dir}/source.xml`, true);
-        for (let i = 0; i < originals.length; ++i) {
-            task.checkCancelled();
-            fs.copy(originals[i], `${dir}/${i}.vtestreport`, true);
+        const start = task.monotonicMs();
+        if (originals) {
+            fs.mkdir(dir);
+            for (let i = 0; i < originals.length; ++i) {
+                task.checkCancelled();
+                fs.copy(originals[i], `${dir}/${i}.vtestreport`, true);
+            }
         }
-        const result = cli.run({
-            executable: cli.resolveExecutable("CANOE_REPORT_STEPS"),
-            arguments: ["-NoLogo", "-NoProfile", "-NonInteractive",
-                "-ExecutionPolicy", "RemoteSigned", "-File",
-                script,
-                "-Viewer", reportToolPath(reportViewerExecutable())],
-            workingDirectoryUri: dir,
-            timeoutMs: 0
-        });
-        if (result.crashed || result.exitCode !== 0) {
-            throw new Error(cliResultText(result) || `退出码 ${result.exitCode}`);
-        }
+        stageReportScript(dir);
+        const source = `${dir}/source.xml`;
+        if (xmlUri !== source) fs.copy(xmlUri, source, true);
+        task.info("正在读取 CANoe 报告用例步骤");
+        const count = runStepHelper(dir, ["-Viewer", reportToolPath(reportViewerExecutable())]);
         if (!fs.exists(output)) return xmlUri;
-        task.info(`CANoe HTML 已补充 ${cliResultText(result)} 条用例步骤`);
+        task.info(`CANoe HTML 已提取 ${count} 条用例步骤，耗时 ${task.monotonicMs() - start} 毫秒`);
         return output;
     } catch (error) {
         if (task.isCancelled()) throw error;
@@ -691,37 +708,39 @@ function htmlInput(xmlUri, originals, dir) {
     }
 }
 
-function convertXmlReportsToHtml(xmlReportUris, sources = new Map()) {
-    if (!run.reportTypes.includes(REPORT_TYPE_HTML) || xmlReportUris.length === 0) {
-        return;
-    }
-    let executable;
-    let stylesheet;
+function convertHtml(xml, dir, index, total, originals = null) {
+    task.checkCancelled();
+    const output = reportOutputUri(REPORT_TYPE_HTML, index, total);
     try {
-        executable = sabCommandExecutable();
-        stylesheet = onePageStylesheetPath();
+        const executable = sabCommandExecutable();
+        const stylesheet = onePageStylesheetPath();
+        const input = htmlInput(xml, originals, dir);
+        task.checkCancelled();
+        const start = task.monotonicMs();
+        // 只有提取成功时才能使用临时模板。转换或合并失败时绝不发布占位行。
+        const stream = input !== xml && fs.exists(`${dir}/token`);
+        runHtmlTransform(input, stream ? `${dir}/layout.html` : output, executable, stylesheet);
+        if (stream) {
+            runStepHelper(dir, ["-Merge"]);
+            task.checkCancelled();
+            fs.copy(`${dir}/complete.html`, output, true);
+        }
+        addGeneratedReport(REPORT_TYPE_HTML, output);
+        task.info(`CANoe HTML 渲染耗时 ${task.monotonicMs() - start} 毫秒`);
     } catch (error) {
+        if (task.isCancelled()) throw error;
         addReportError(errorMessage(error));
-        return;
+        task.warning(errorMessage(error));
     }
+}
+
+function convertXmlReportsToHtml(xmlReportUris, originals) {
+    if (!run.reportTypes.includes(REPORT_TYPE_HTML) || xmlReportUris.length === 0) return;
     fs.mkdir(reportsDirectoryUri());
     for (let index = 0; index < xmlReportUris.length; ++index) {
-        task.checkCancelled();
-        const outputUri = reportOutputUri(
-            REPORT_TYPE_HTML, index, xmlReportUris.length);
-        const xml = xmlReportUris[index];
         const dir = reportScratch();
         try {
-            const input = htmlInput(xml, sources.get(xml) || [], dir);
-            task.checkCancelled();
-            runHtmlTransform(input, outputUri, executable, stylesheet);
-            addGeneratedReport(REPORT_TYPE_HTML, outputUri);
-        } catch (error) {
-            if (task.isCancelled()) {
-                throw error;
-            }
-            addReportError(errorMessage(error));
-            task.warning(errorMessage(error));
+            convertHtml(xmlReportUris[index], dir, index, xmlReportUris.length, originals);
         } finally {
             cleanReportScratch(dir);
         }
@@ -806,24 +825,21 @@ async function generateSelectedReports({ignoreCancellation = false,
         publishSelectedReports();
         return;
     }
-    let xmlReportUris = nativeReportUris.filter((uri) =>
-        uri.toLowerCase().endsWith(".xml"));
-    const xmlRequired = run.reportTypes.includes(REPORT_TYPE_XML)
-        || run.reportTypes.includes(REPORT_TYPE_HTML);
-    const sources = new Map();
-    if (xmlRequired && xmlReportUris.length === 0) {
-        xmlReportUris = await convertNativeReports(
-            nativeReportUris,
-            REPORT_TYPE_XML,
-            "-e",
-            run.reportTypes.includes(REPORT_TYPE_XML), sources);
-    } else if (run.reportTypes.includes(REPORT_TYPE_HTML)) {
+    const xmlReportUris = nativeReportUris.filter(uri => uri.toLowerCase().endsWith(".xml"));
+    const html = run.reportTypes.includes(REPORT_TYPE_HTML);
+    const xml = run.reportTypes.includes(REPORT_TYPE_XML);
+    if ((xml || html) && xmlReportUris.length === 0) {
+        await convertNativeReports(nativeReportUris, REPORT_TYPE_XML, "-e", xml,
+            html ? (uri, dir, index, total) => {
+                publishSelectedReports();
+                convertHtml(uri, dir, index, total);
+            } : null);
+    } else if (html) {
         // 工程自行输出两种格式时，按报告唯一标识配对，不依赖文件名或顺序。
+        publishSelectedReports();
         const originals = nativeReportUris.filter(uri => uri.toLowerCase().endsWith(".vtestreport"));
-        for (const xml of xmlReportUris) sources.set(xml, originals);
+        convertXmlReportsToHtml(xmlReportUris, originals);
     }
-    publishSelectedReports();
-    convertXmlReportsToHtml(xmlReportUris, sources);
     publishSelectedReports();
     await convertNativeReports(nativeReportUris, REPORT_TYPE_PDF, "-p");
     publishSelectedReports();
@@ -1187,7 +1203,7 @@ function updateProjectOutcome() {
     batch.activeProject.Reports = batch.generatedReports.map((report) => ({
         Type: report.type,
         Uri: report.uri
-    })).concat(batch.activeProject.Logs.map(log => ({Type: REPORT_TYPE_BLF, Uri: log.Uri})));
+    })).concat(batch.activeProject.Reports.filter(report => report.Type === REPORT_TYPE_BLF));
     batch.activeProject.Status = batch.activeProject.Completed
             && batch.activeProject.ExecutionError === ""
             && batch.activeProject.ReportErrors.length === 0
@@ -1208,10 +1224,10 @@ async function closeMeasurementAndLogs() {
     // 录制和发布独立。所有收尾路径都在确认停测后统一判断两种来源是否允许发布。
     if (!started || !blfRequested()) return;
     if (batch.recorder?.root) {
-        collectBlfLogs(batch.recorder.root, new Map(), batch.activeProject, true);
+        run.blfArchive.collect(batch.recorder.root, new Map(), batch.activeProject, true);
     }
     if (batch.blfBaseline !== null) {
-        collectBlfLogs(run.projectRootUri, batch.blfBaseline, batch.activeProject);
+        run.blfArchive.collect(run.projectRootUri, batch.blfBaseline, batch.activeProject);
     }
     const project = batch.activeProject;
     if (!project.Logs.length && !project.LogWarnings.length) {
@@ -1542,6 +1558,8 @@ function publishExecutionSummary() {
     if (run.summaryPublished) {
         return;
     }
+    // 正常汇总和中断补收共用一次发布，摘要引用最终归档及分卷在包内的路径。
+    run.blfArchive.publish(run.projectOutcomes);
     const summaryUri = "artifact://canoe-test/execution-result.json";
     const completed = run.configurationPlans.length > 0
         && run.projectOutcomes.length === run.configurationPlans.length
@@ -1678,6 +1696,7 @@ export async function cleanup() {
             task.warning(`清理 BLF 录制失败，${errorMessage(error)}`);
         }
     }
+    run.blfArchive.publish(run.projectOutcomes);
     try {
         await canoe.close({
             quit: canoe.ownsProcess || Boolean(task.option("QuitAttachedInstance", false))

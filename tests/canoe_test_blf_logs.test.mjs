@@ -8,7 +8,7 @@ const stub = "data:text/javascript," + encodeURIComponent(`
     export const data = {};
     export function info() {}
     export function progress() {}
-    export function writeText() {}
+    export function writeText(uri, value) { data.summary = JSON.parse(value); }
     export function warning(text) { data.warnings.push(text); }
     export function device() { return "16"; }
     export function setPauseHandlers() {}
@@ -27,7 +27,7 @@ const stub = "data:text/javascript," + encodeURIComponent(`
     export function activeTimeMs() { return data.now; }
     export function sleep(ms) { data.now += ms; data.tick?.(); }
     export function exists(uri) { return data.privateRoot === uri || data.files.has(uri); }
-    export function mkdir(uri) { data.privateRoot = uri; }
+    export function mkdir(uri) { if (uri.startsWith("temp://blf-")) data.privateRoot = uri; }
     export function nativePath(uri) { return "C:/temp/" + uri.slice(7); }
     export function list(root, recursive) {
         if (data.listError) throw Error("目录不可读");
@@ -40,7 +40,30 @@ const stub = "data:text/javascript," + encodeURIComponent(`
         data.onCopy?.(src);
     }
     export function stat(uri) { return data.files.get(uri) || data.copies.get(uri); }
-    export function remove(uri) { data.copies.delete(uri); }
+    export function move(src, dest) {
+        if (!data.copies.has(src) || data.copies.has(dest)) throw Error("暂存路径冲突");
+        data.copies.set(dest, data.copies.get(src));
+        data.copies.delete(src);
+    }
+    export function createZip(root, dest, options) {
+        data.methods.push(options.compression);
+        if (data.legacy && options.compression === "deflate")
+            throw Error("createZip 仅支持 compression=store、布尔值 overwrite 和非负整数 maxBytes");
+        if (data.zipError) throw Error(data.zipError);
+        let bytes = 0;
+        for (const [uri, file] of data.copies) {
+            if (!uri.startsWith(root + "/")) continue;
+            data.archived.set(uri.slice(root.length + 1), file.size);
+            bytes += file.size;
+        }
+        data.copies.set(dest, {size: bytes});
+        return {bytes, archiveBytes: bytes};
+    }
+    export function remove(uri, recursive) {
+        for (const key of data.copies.keys()) {
+            if (key === uri || (recursive && key.startsWith(uri + "/"))) data.copies.delete(key);
+        }
+    }
     export function publish(...args) { data.published.push(args); }
 `);
 registerHooks({
@@ -54,7 +77,7 @@ registerHooks({
         if (url !== entry) return loaded;
         return {...loaded, source: loaded.source + `
             export async function simulate(root, index, stop, state) {
-                run = createRunState();
+                if (!state.resume) run = createRunState();
                 run.reportTypes = requiredChoices("CANOE_REPORT_TYPE", SUPPORTED_REPORT_TYPES);
                 run.projectRootUri = root;
                 run.configurationPlans[index] = {configuration: "test.cfg", reportPrefix: "test", testCaseNames: []};
@@ -99,6 +122,7 @@ registerHooks({
                     }
                 }
                 updateProjectOutcome();
+                if (!state.defer && !state.postOnly) run.blfArchive.publish(run.projectOutcomes);
                 return batch.activeProject;
             }
         `};
@@ -111,7 +135,8 @@ test.beforeEach(() => Object.assign(data, {
     events: [], configuration: null, privateRoot: null, startFailure: false,
     reportTypes: "BLF", nativeOptions: [], completed: false,
     oldActive: false, onMeasurement: null, duringTest: null, recording: true, postOnly: false,
-    tick: null, onCopy: null, broken: "", listError: false, stopped: false
+    tick: null, onCopy: null, broken: "", listError: false, stopped: false,
+    archived: new Map(), methods: [], zipError: "", legacy: false, resume: false, defer: false, summary: null
 }));
 function log(file, size = 30, ms = 100) {
     const uri = data.root + "/" + file;
@@ -127,7 +152,10 @@ function run(stop, index = 0) {
     }, data);
 }
 
-test("停止测量后只发布本批有变化的分卷，同名的子目录和配置互不覆盖", async () => {
+const zipUri = "artifact://canoe-test/reports/BLF日志.zip";
+
+test("多批次只发布一个 ZIP，同名分卷按来源和原相对路径隔离", async () => {
+    data.defer = true;
     log("old.blf");
     log("08_TestLog/fixed.blf");
     const first = await run(() => {
@@ -137,13 +165,23 @@ test("停止测量后只发布本批有变化的分卷，同名的子目录和�
         log("unused.blf.tmp");
         log("report.xml");
     });
+    assert.deepEqual(data.published, []);
+    data.resume = true;
+    data.defer = false;
     const second = await run(() => log("a/part.BLF", 31), 1);
     assert.deepEqual(first.Logs.map(item => item.Source), ["08_TestLog/fixed.blf", "a/part.BLF", "b/part.BLF"]);
     assert.equal(second.Logs.length, 1);
-    assert.equal(first.Artifacts.length, 3);
-    assert.equal(data.published.length, 4);
-    assert.equal(new Set(data.published.map(args => args[2])).size, 4);
-    assert.equal(new Set(data.published.map(args => args[5])).size, 4);
+    assert.deepEqual(first.Artifacts, [zipUri]);
+    assert.deepEqual(second.Artifacts, [zipUri]);
+    assert.deepEqual([...data.archived], [
+        ["批次001/工程日志/08_TestLog/fixed.blf", 30],
+        ["批次001/工程日志/a/part.BLF", 30],
+        ["批次001/工程日志/b/part.BLF", 30],
+        ["批次002/工程日志/a/part.BLF", 31]
+    ]);
+    assert.deepEqual(data.methods, ["deflate"]);
+    assert.deepEqual(data.published, [["CANOE_REPORT", zipUri, "BLF日志.zip", "application/zip", "报告/BLF", "BLF"]]);
+    assert.deepEqual([...data.copies.keys()], [zipUri]);
     assert.deepEqual(data.warnings, []);
 });
 
@@ -166,6 +204,7 @@ test("空文件、未写完、复制失败和复制中变化不会阻挡剩余�
     assert.equal(data.now, 10000);
     assert.equal(data.published.length, 1);
     assert.equal(project.Logs[0].Source, "good.blf");
+    assert.deepEqual([...data.archived.keys()], ["批次001/工程日志/good.blf"]);
     assert.equal(project.LogWarnings.length, 4);
     assert.deepEqual(project.ReportErrors, []);
     assert.equal(project.ExecutionError, "");
@@ -175,6 +214,7 @@ test("未启用记录时无产物，停止测量未确认时不采集", async ()
     const result = await run(() => {});
     assert.deepEqual(result.Logs, []);
     assert.match(result.LogWarnings[0], /未取得所选的 BLF/);
+    assert.deepEqual(data.methods, []);
     assert.deepEqual(result.ReportErrors, []);
     await assert.rejects(run(() => { log("open.blf"); throw Error("停止失败"); }), /停止失败/);
     assert.deepEqual(data.published, []);
@@ -252,7 +292,8 @@ test("工程无日志块时，在测量前创建、测量启动后触发，停�
     assert.deepEqual(items, []);
     assert.deepEqual(result.LogWarnings, []);
     assert.deepEqual(result.Logs.map(l => l.Origin), ["recording", "recording"]);
-    assert.equal(data.published.length, 2);
+    assert.equal(data.published.length, 1);
+    assert.equal(data.archived.size, 2);
 });
 
 test("自动开始的触发器不重复启动，日志块重排后保留工程块和同名文件", async () => {
@@ -265,7 +306,8 @@ test("自动开始的触发器不重复启动，日志块重排后保留工程�
     assert.equal(events.includes("Start"), false);
     assert.deepEqual(items, [existing]);
     assert.deepEqual(result.Logs.map(l => l.Origin), ["recording", "project"]);
-    assert.equal(new Set(data.published.map(args => args[2])).size, 2);
+    assert.deepEqual([...data.archived.keys()], ["批次001/主动录制/CANoe.blf", "批次001/工程日志/CANoe.blf"]);
+    assert.equal(data.published.length, 1);
     assert.deepEqual(result.LogWarnings, []);
 });
 
@@ -334,6 +376,9 @@ test("开关关闭且工程阶段被中断时补收一次原有 BLF", async () =
     assert.deepEqual(events, ["测量启动", "测量停止"]);
     assert.deepEqual(result.Logs.map(item => item.Origin), ["project"]);
     assert.equal(data.published.filter(args => args[0] === "CANOE_REPORT").length, 1);
+    assert.deepEqual(data.methods, ["deflate"]);
+    assert.deepEqual(data.summary.Projects[0].Reports, [{Type: "BLF", Uri: zipUri}]);
+    assert.equal(data.summary.Projects[0].Logs[0].Entry, "批次001/工程日志/partial.blf");
 });
 
 test("工程随测量自动启动 BLF 时沿用现有块，不创建和移除临时块", async () => {
@@ -447,5 +492,26 @@ test("多选 XML 和 BLF 时保留 XML 报告格式，两类报告各发布一�
     assert.deepEqual(data.nativeOptions, [["UseJointReport", true], ["ReportFormat", 2]]);
     assert.deepEqual(result.ReportErrors, []);
     assert.deepEqual(result.Reports.map(report => report.Type), ["XML", "BLF"]);
-    assert.deepEqual(data.published.map(entry => entry[3]), ["application/xml", "application/octet-stream"]);
+    assert.deepEqual(data.published.map(entry => entry[3]), ["application/xml", "application/zip"]);
+});
+
+test("归档失败不回传散件或虚假 ZIP，保留诊断并清理暂存文件", async () => {
+    data.zipError = "磁盘空间不足";
+    const result = await run(() => log("partial.blf"));
+    assert.deepEqual(data.methods, ["deflate"]);
+    assert.deepEqual(data.published, []);
+    assert.deepEqual(result.Reports, []);
+    assert.deepEqual(result.Artifacts, []);
+    assert.equal(data.copies.size, 0);
+    assert.equal(result.Logs[0].Uri, undefined);
+    assert.match(result.LogWarnings[0], /BLF日志.zip.*磁盘空间不足/);
+});
+
+test("仅旧版存储模式限制可改用 ZIP 原样封装，并明确告警", async () => {
+    data.legacy = true;
+    await run(() => log("capture.blf"));
+    assert.deepEqual(data.methods, ["deflate", "store"]);
+    assert.match(data.warnings[0], /存储模式/);
+    assert.equal(data.published.length, 1);
+    assert.equal(data.published[0][1], zipUri);
 });

@@ -125,24 +125,26 @@
 
 CANoe 在测试运行期间只写暂存报告，测试或 Measurement 结束后才把最终报告写入工程
 报告目录（现场工程为 `07_Report`）。收集报告时先给 CANoe 15 秒自行落盘；仍未出现
-时先停止测试和 Measurement 触发落盘，再继续等待到 120 秒总预算。报告目录按路径段
+时先停止测试和 Measurement 触发落盘，再等待到报告就绪、任务取消或工作流等待上限。报告目录按路径段
 识别（`report`、`reports` 或以它们结尾的编号目录），CANoe 的 `rpt<十六进制>.vtestreport`
 暂存文件与配置/数据库目录里的 XML 不会被当成最终报告。
 
-上述 120 秒仅用于等待原生报告落盘。查看器导出 XML、PDF，PowerShell 补充用例步骤以及
+查看器导出 XML、PDF，PowerShell 补充用例步骤以及
 `sabcmd` 转换 HTML 均不另设调用时限，仍受宿主任务取消及阶段控制。
 查看器返回 104 或 `IncompatibleReportException` 时每隔 1 秒重试，不限制累计转换时间；
 进程崩溃或其他错误不重试。
 
 VTEST 选择 HTML 时生成原生 vtestreport；只选 XML 时仍直接生成 XML。通信测试由工程决定原生格式。
-宿主包内资源没有直接的本机路径。插件先把提取脚本以带 BOM 的 UTF-8 写入本次临时目录，
-再交给 PowerShell 执行。XML 中的 skipped 不参与已执行用例的顺序匹配。成功时日志记录补充数量。
+从 vtestreport 导出 XML 后立即复用已迁移的临时副本生成 HTML，再清理并处理下一份。只请求 HTML 时中间 XML 直接写入临时目录。
+宿主将随包脚本和 C# 源码以带 BOM 的 UTF-8 写入本次临时目录。PowerShell 使用系统 .NET Framework 编译和执行。XML 中的 skipped 不参与已执行用例的顺序匹配。日志分段记录耗时和步骤数。
 有原生报告时，插件用 Windows PowerShell 5.1（仅子进程 RemoteSigned）加载所选查看器随附的
 `API Packages` 中的 Vector DataApi（net48），在临时副本上按报告 GUID、用例顺序、标题和开始时间匹配。
 只为没有步骤的用例补充真实 TestStep（含嵌套步骤），不将准备阶段或判定原因伪装成用例步骤。
 无原生报告时直接转换 XML；接口缺失、策略限制或匹配失败时告警并使用原 XML。单独发布的 XML 不补写。
 
 HTML 由目标 CANoe 安装中的 `Exec64/sabcmd.exe` 使用 `Report/onepage.xslt` 转换 XML。
+补充步骤不超过 10,000 条时直接渲染。超过该数量时，单个进程逐用例写入临时数据，样式表只生成报告框架、每种判定的行样式及跳转锚点。按原顺序每 500 条独立 gzip 压缩并嵌入一个 HTML。模板不匹配或合并失败时记录报告错误，不发布占位内容。
+分页报告需要启用 JavaScript 并支持 `DecompressionStream` 的浏览器，无需联网。点击「查看步骤」展开或输入页码，概览链接直接打开目标页并标出第一条对应步骤。切换用例或页码释放旧行。浏览器查找、打印只包含当前已加载的步骤。
 样式表与输入输出参数均使用文件 URI，转换前先还原 Windows 的 `\\?\` 和 `\\?\UNC\`
 扩展路径前缀，并保留原样空格、中文和百分号，以兼容转换器的路径读取方式。
 

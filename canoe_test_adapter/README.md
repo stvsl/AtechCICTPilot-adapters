@@ -11,6 +11,7 @@
 
 需要 Windows、CANoe 和相应测试工程 / 授权。当前支持主版本 **15、16、17、18、19、20**；
 报告转换还需要清单声明的 `sabcmd` 或 CANoe Test Report Viewer。
+HTML 补充步骤超过 10,000 条时按每页 500 条离线查看。用新版 Edge、Chrome 或 Firefox 打开单个 HTML 文件并启用 JavaScript。点击用例下的「查看步骤」或概览中的失败、警告链接即可定位。
 报告转换不单独限时，仍可取消任务。原生报告落盘等待与重试规则见[报告处理说明](docs/execution.md#原生和转换报告落盘)。
 
 启动新实例时，适配器会先检查 `CANoe.Application` 当前注册的 `LocalServer32`。

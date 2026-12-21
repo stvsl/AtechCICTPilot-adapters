@@ -1,0 +1,49 @@
+<!-- 由报告行测试嵌入合成报告。按实际页面事件等待解压和 DOM 更新。 -->
+<script>
+(async function () {
+    const nav = document.querySelector("tr[data-steps]");
+    const expect = (b,label) => {if (!b) throw new Error(label)};
+    function waitFor(predicate) {
+        return new Promise(resolve => {
+            if (predicate()) return resolve();
+            const observer = new MutationObserver(() => {
+                if (predicate()) {observer.disconnect(); resolve();}
+            });
+            observer.observe(document.body, {childList: true, subtree: true, attributes: true});
+        });
+    }
+    try {
+        document.title="RUNNING";
+        const first = nav.querySelector("button");
+        first.click();
+        await waitFor(()=>nav.nextElementSibling?.cells?.[0].textContent==="0");
+        const row = nav.nextElementSibling;
+        expect(row.cells[1].textContent==="id<&0","ident");
+        expect(row.cells[2].textContent==="行 0 <\/script><b>&下一行\\n" && row.cells[2].querySelectorAll("br").length===1 && !row.cells[2].querySelector("b"),"escape");
+        nav.querySelector("[data-next]").click();
+        await waitFor(()=>nav.nextElementSibling?.cells?.[0].textContent==="500");
+        expect(nav.nextElementSibling.cells[3].textContent==="fail","fail");
+        const input = nav.querySelector("input");
+        input.value = 21;
+        input.dispatchEvent(new Event("change"));
+        await waitFor(()=>nav.nextElementSibling?.cells?.[0].textContent==="10000");
+        expect(nav.querySelector("[data-next]").disabled,"last");
+        nav.querySelector("[data-prev]").click();
+        await waitFor(()=>nav.nextElementSibling?.cells?.[0].textContent==="9500");
+        const jump = step => document.querySelector('a[href="#'+nav.querySelector('[data-step="'+step+'"]').id+'"]').click();
+        jump(800);
+        await waitFor(()=>document.querySelector("[data-selected-step]")?.cells[0].textContent==="800");
+        jump(500);
+        await waitFor(()=>document.querySelector("[data-selected-step]")?.cells[0].textContent==="500");
+        nav.querySelector("[data-close]").click();
+        expect(!nav.nextElementSibling && !first.hidden,"close");
+        jump(500);
+        await waitFor(()=>document.querySelector("[data-selected-step]")?.cells[0].textContent==="500");
+        const last = document.querySelectorAll("tr[data-steps]")[1];
+        last.querySelector("[data-open]").click();
+        await waitFor(()=>last.nextElementSibling?.cells?.[0].textContent==="0");
+        expect(!nav.nextElementSibling,"unload");
+        document.title="PAGING-OK";
+    } catch(e){document.title="TEST-FAIL-"+e.message;}
+})();
+</script>

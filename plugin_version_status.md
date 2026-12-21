@@ -48,9 +48,9 @@
     },
     {
       "package_id": "canoe_test_adapter",
-      "base_version": "1.4.5",
+      "base_version": "1.4.6",
       "build_number": 1,
-      "content_sha256": "9afc5b2a55d888640bedf7f20adc71544707692f215830ba31b775342cfe8990"
+      "content_sha256": "b1d803ef9377c29ed41d0753c9db52dd8b5726d47a6c922214723e355baee219"
     },
     {
       "package_id": "flash_parameter_config",

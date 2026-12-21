@@ -36,7 +36,7 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 | `PackageId` | 字符串 | `canoe_test_adapter` | 插件唯一标识；构建目标为 `plugin_canoe_test_adapter` |
 | `PackageNameCN` | 字符串 | `CANoe 测试适配器` | 中文显示名称 |
 | `PackageNameEN` | 字符串 | `CANoe Test Adapter` | 英文显示名称 |
-| `PackageVersion` | 字符串 | `1.4.5` | 源清单中的基础版本 |
+| `PackageVersion` | 字符串 | `1.4.6` | 源清单中的基础版本 |
 | `DescriptionCN` | 字符串 | `按工程清单顺序执行 CANoe 测试并逐工程发布报告` | 中文功能简介 |
 | `DescriptionEN` | 字符串 | `Execute CANoe projects in project plan order and publish each project report` | 英文功能简介 |
 | `Author` | 字符串 | `DOTRUST` | 作者或维护组织 |
@@ -49,7 +49,7 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 `PackageVersion`、`Runtime.ApiVersion`、`CANOE_VERSION` 是三个独立概念：分别是
 插件基础版本、宿主脚本 API 版本、设备安装的 CANoe 主版本。
 
-完整版本由基础版本加四位构建轮次组成，例如 `1.4.5_0001`。源码清单里只写基础版本 `1.4.5`，
+完整版本由基础版本加四位构建轮次组成，例如 `1.4.6_0001`。源码清单里只写基础版本 `1.4.6`，
 不要手工附加轮次。轮次由打包器按内容摘要推进：内容变化才加一轮，未变化保持原版本。
 内容摘要与变更标记记录在插件仓库的 `plugin_version_status.md`，对外变更记录在各插件的
 `CHANGELOG.md`。
@@ -97,7 +97,7 @@ JSON 字段名和属性 ID 区分大小写。文件必须是合法 JSON，不能
 
 `Permissions.CLI.Executables` 声明四个 Vector 工具和 Windows PowerShell。
 `CANOE_REPORT_STEPS` 固定使用 `C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`
-执行插件内的 HTML 步骤提取脚本，不需要额外设备属性。其余工具通过稳定的 `Id` 解析，
+执行插件内的 HTML 步骤提取和分页合并脚本，不需要额外设备属性。其余工具通过稳定的 `Id` 解析，
 宿主按 `WindowsInstalledProduct` 发现安装目录并拼接相对路径。
 
 | `Id` | `DisplayNameTemplate` | `RelativePath` | 目录回退属性 | 用途 |
