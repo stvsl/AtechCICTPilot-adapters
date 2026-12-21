@@ -8,58 +8,84 @@ function parentUri(uri) {
     return uri.substring(0, uri.lastIndexOf("/"));
 }
 
-export function readFirmwareGroups(uris, propertyId) {
-    if (propertyId !== "APP_FILE" && propertyId !== "DRIVER_FILE") {
-        throw new Error(`不支持的刷写文件类别：${propertyId}`);
-    }
-    if (!Array.isArray(uris) || uris.length === 0) {
-        throw new Error(`${propertyId} 必须提供成组的刷写文件`);
-    }
+const DRIVER_DIR = "01_DriverOrSBL";
+const APP_DIR = "03_TestVersion_APP";
 
-    const groups = new Map();
-    for (const uri of uris) {
-        if (typeof uri !== "string" || !uri.startsWith("input://")) {
-            throw new Error(`${propertyId} 包含无效的任务文件 URI`);
-        }
-        if (fs.stat(uri).type !== "file") {
-            throw new Error(`${propertyId} 输入不是文件：${uri}`);
-        }
-        const name = fs.stat(uri).name;
-        const dot = name.lastIndexOf(".");
-        const extension = name.substring(dot).toLowerCase();
-        const supported = extension === ".rsa" || extension === ".hex"
-            || (propertyId === "APP_FILE" && extension === ".cbf");
-        if (dot <= 0 || !supported) {
-            throw new Error(`${propertyId} 不支持的文件类型：${name}`);
-        }
-
-        const stem = name.substring(0, dot);
-        if (/[\x00-\x1f'"&|^%!<>]/.test(name)) {
-            throw new Error(`文件名不能安全传给工程 CMD：${name}`);
-        }
-        const key = stem.toLowerCase();
-        if (!groups.has(key)) {
-            groups.set(key, {stem, image: null, signature: null});
-        }
-        const group = groups.get(key);
-        const role = extension === ".rsa" ? "signature" : "image";
-        if (group[role] !== null) {
-            throw new Error(`${propertyId} 同一组出现重复的包或签名：${stem}`);
-        }
-        group[role] = {uri, name, extension};
-    }
-
-    for (const group of groups.values()) {
-        if (group.image === null || group.signature === null) {
-            throw new Error(`${propertyId} 文件不成组：${group.stem}，需要同名的包和 .rsa`);
-        }
-    }
-    return [...groups.values()];
+// 平台按目录传输协议下发 ZIP，离线任务提供只读目录。不能剥掉仅有的一层 ECU 名。
+export function softwareRoot(source) {
+    const type = fs.stat(source).type;
+    if (type === "directory") return source;
+    if (type !== "file") throw new Error("刷写软件包必须是目录或平台下发的 ZIP");
+    const root = "workspace://software";
+    fs.extractZip(source, root);
+    return root;
 }
 
-export function inspectProject(rootUri, appUris, driverUris) {
-    const apps = readFirmwareGroups(appUris, "APP_FILE");
-    const drivers = readFirmwareGroups(driverUris, "DRIVER_FILE");
+function folders(uri) {
+    return new Map(fs.list(uri, false)
+        .filter(item => item.type === "directory" && item.name !== "__MACOSX")
+        .map(item => [item.name, item.uri]));
+}
+
+function readRole(dirs, ecu, role, extensions) {
+    const label = `${ecu}/${role}`;
+    if (!dirs.has(role)) throw new Error(`缺少刷写软件目录：${label}`);
+    const children = folders(dirs.get(role));
+    function readOne(folder, allowed) {
+        const path = `${label}/${folder}`;
+        if (!children.has(folder)) throw new Error(`缺少刷写软件目录：${path}`);
+        const entries = fs.list(children.get(folder), false)
+            .filter(item => item.name !== ".DS_Store" && item.name !== "Thumbs.db");
+        const {name, uri, type, size} = requireSingle(entries, `${path} 中的文件`);
+        const dot = name.lastIndexOf(".");
+        const extension = name.substring(dot).toLowerCase();
+        if (type !== "file" || dot <= 0 || !allowed.includes(extension)) {
+            throw new Error(`${path} 只接受 ${allowed.join(" 或 ")} 文件：${name}`);
+        }
+        if (!size) throw new Error(`${path}/${name} 为空`);
+        if (/[\x00-\x1f'"&|^%!<>\\/:]/.test(name)) {
+            throw new Error(`文件名不能安全传给工程 CMD：${path}/${name}`);
+        }
+        return {uri, name, extension};
+    }
+    return {image: readOne("FlashFile", extensions), signature: readOne("RSA", [".rsa"])};
+}
+
+// ECU 归属只由目录确定，文件名仅用于格式及 CMD 安全校验。
+function bindSoftware(root, targets) {
+    const dirs = folders(root);
+    const direct = dirs.has(DRIVER_DIR) || dirs.has(APP_DIR);
+    const byName = new Map(targets.map(target => [target.name, target]));
+    const selection = [];
+    function bind(target, contents) {
+        for (const name of contents.keys()) {
+            if (![DRIVER_DIR, APP_DIR, "05_TestVersion_CAL"].includes(name)) {
+                throw new Error(`${target.name} 软件目录不能混合 01、03 布局和其他目录：${name}`);
+            }
+        }
+        selection.push({
+            ...target,
+            driver: readRole(contents, target.name, DRIVER_DIR, [".hex"]),
+            app: readRole(contents, target.name, APP_DIR, [".hex", ".cbf"])
+        });
+    }
+    if (direct) {
+        if (targets.length !== 1) {
+            throw new Error("工程包含多个刷写目标，请在 01、03 外增加 ECU 目录，即使只刷一个目标");
+        }
+        bind(targets[0], dirs);
+    } else {
+        for (const [name, uri] of dirs) {
+            const target = byName.get(name);
+            if (!target) throw new Error(`软件包中的 ECU 目录与工程目标不匹配：${name}`);
+            bind(target, folders(uri));
+        }
+    }
+    if (!selection.length) throw new Error("刷写软件包中没有 ECU 目录或 01、03 目录");
+    return selection.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+}
+
+function inspectProject(rootUri) {
     const entries = fs.list(rootUri, true);
     const byUri = new Map(entries.map((entry) => [entry.uri, entry]));
     const targets = [];
@@ -75,11 +101,6 @@ export function inspectProject(rootUri, appUris, driverUris) {
             continue;
         }
         const name = fileName(uri);
-        const appGroups = apps.filter((group) => group.stem.startsWith(name));
-        const driverGroups = drivers.filter((group) => group.stem.startsWith(name));
-        if (appGroups.length === 0 && driverGroups.length === 0) {
-            continue;
-        }
         const scripts = entries.filter((item) => item.type === "file"
             && parentUri(item.uri) === `${uri}/capl`
             && item.name.startsWith(name)
@@ -94,29 +115,17 @@ export function inspectProject(rootUri, appUris, driverUris) {
             uri,
             appDirectoryUri: entry.uri,
             driverDirectoryUri: driverDirectory.uri,
-            appGroups,
-            driverGroups,
             scriptUris: scripts.map((item) => item.uri).sort(),
             dllUris: dlls.map((item) => item.uri).sort(),
             commandUri: command && command.type === "file" ? command.uri : null
         });
     }
 
-    const isMatched = (group, role) => targets.some((target) =>
-        target[role].some((candidate) => candidate === group));
-    // 保留全部候选，交由执行计划统一检查缺失、多重匹配和多组冲突。
     return {
         projectUris: entries.filter((entry) => entry.type === "file"
             && entry.name.toLowerCase().endsWith(".das"))
-            .map((entry) => entry.uri).sort(),
-        targets: targets.sort((left, right) => {
-            if (left.name !== right.name) {
-                return left.name < right.name ? -1 : 1;
-            }
-            return left.uri < right.uri ? -1 : 1;
-        }),
-        unmatchedApps: apps.filter((group) => !isMatched(group, "appGroups")),
-        unmatchedDrivers: drivers.filter((group) => !isMatched(group, "driverGroups"))
+            .map((entry) => entry.uri),
+        targets
     };
 }
 
@@ -158,24 +167,12 @@ export function prepareTestSetupLayout(projectUri) {
     }
 }
 
-export function createExecutionPlan(rootUri, appUris, driverUris) {
-    const inventory = inspectProject(rootUri, appUris, driverUris);
+export function createExecutionPlan(rootUri, softwareUri) {
+    const inventory = inspectProject(rootUri);
     const projectUri = requireSingle(inventory.projectUris, "工程包中的 .das 文件");
-    if (inventory.unmatchedApps.length > 0 || inventory.unmatchedDrivers.length > 0) {
-        const apps = inventory.unmatchedApps.map((group) => group.stem).join(", ");
-        const drivers = inventory.unmatchedDrivers.map((group) => group.stem).join(", ");
-        throw new Error(`刷写文件没有匹配的目标目录；App: ${apps}；Driver: ${drivers}`);
-    }
-    if (inventory.targets.length === 0) {
-        throw new Error("未匹配到可执行的刷写目标");
-    }
-    // 每个目标生成打包、编译、执行三个阶段，另有六个公共阶段。
-    // 内部系统全量接受：不再限制单任务目标数量（用户口径），任务总时限按目标数设置。
-
+    if (!inventory.targets.length) throw new Error("工程中没有包含 APP 和 Flashdriver 的刷写目标");
     const names = new Set();
-    const appInputs = new Set();
-    const driverInputs = new Set();
-    const targets = inventory.targets.map((target) => {
+    for (const target of inventory.targets) {
         if (!/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(target.name)
                 || target.name.length > 128) {
             throw new Error(`目标名称不符合 SDK 模块及 CMD 路径规则：${target.name}`);
@@ -187,13 +184,8 @@ export function createExecutionPlan(rootUri, appUris, driverUris) {
         if (!target.uri.startsWith(`${parentUri(projectUri)}/`)) {
             throw new Error(`目标目录不属于 .das 所在的工程目录：${target.uri}`);
         }
-        const app = requireSingle(target.appGroups, `${target.name} 的 App 组`);
-        const driver = requireSingle(target.driverGroups, `${target.name} 的 Driver 组`);
-        if (appInputs.has(app.image.uri) || driverInputs.has(driver.image.uri)) {
-            throw new Error(`文件前缀同时匹配多个目标：${target.name}`);
-        }
-        appInputs.add(app.image.uri);
-        driverInputs.add(driver.image.uri);
+    }
+    const targets = bindSoftware(softwareUri, inventory.targets).map((target) => {
         if (!target.commandUri) {
             throw new Error(`${target.name} 缺少 put_pkg.cmd`);
         }
@@ -217,8 +209,8 @@ export function createExecutionPlan(rootUri, appUris, driverUris) {
             uri: target.uri,
             appDirectoryUri: target.appDirectoryUri,
             driverDirectoryUri: target.driverDirectoryUri,
-            app,
-            driver,
+            app: target.app,
+            driver: target.driver,
             profileUri,
             toolsUri: fs.exists(toolsUri) ? toolsUri : null,
             scriptUri: requireSingle(target.scriptUris, `${target.name} 的 CAPL 脚本`),

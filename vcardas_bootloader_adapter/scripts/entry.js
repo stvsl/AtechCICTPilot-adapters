@@ -4,7 +4,7 @@ import * as fs from "@atech/fs";
 
 import * as cli from "@atech/cli";
 
-import {createExecutionPlan, prepareTestSetupLayout} from "./vcardas/project.js";
+import {createExecutionPlan, prepareTestSetupLayout, softwareRoot} from "./vcardas/project.js";
 import {NativeTools} from "./vcardas/native.js";
 import {VcardasSession} from "./vcardas/session.js";
 
@@ -63,10 +63,9 @@ export function prepare() {
     results.clear();
     packedOutputs.clear();
     const rootUri = "workspace://project";
-    task.info("解压工程，完整校验全部目标、CAPL、DLL、profile.ini 和打包依赖");
+    task.info("解压工程并按软件包目录校验 ECU、固件、签名、CAPL、DLL 和打包依赖");
     fs.extractArchive(task.input("CONFIG_PACKAGE"), rootUri);
-    plan = createExecutionPlan(rootUri,
-        task.input("APP_FILE"), task.input("DRIVER_FILE"));
+    plan = createExecutionPlan(rootUri, softwareRoot(task.input("SOFTWARE_PACKAGE")));
     prepareTestSetupLayout(plan.projectUri);
     taskCase.publish({configId: "vcardas", name: "VCarDAS 刷写目标",
         nodes: plan.targets.map((target) => ({nodeId: target.name, name: target.name, type: "case"}))});

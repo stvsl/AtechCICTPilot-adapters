@@ -3,6 +3,12 @@
 本文件记录本插件对外的行为变更。每次修改插件内容都要在这里追加一条，并确认
 `PackageInfo.json` 的 `PackageVersion` 已在本文中出现；`tools/plugin_pack.py` 会校验这一点。
 
+## 1.3.3-platform - 2026-12-21
+
+- 平台工程包管理新增「VCarDAS 刷写工程」（`VCAR_DAS_FLASH_PACKAGE`）。工作流的 `CONFIG_PACKAGE` 按该类型选择工程包，离线仍选择 ZIP。
+- `_0002` 起用一个必填的 `SOFTWARE_PACKAGE` 文件夹代替 `APP_FILE`、`DRIVER_FILE`。平台自动传输 ZIP，离线直接读取目录。已有工作流需要重新绑定输入。
+- 按 ECU 同名目录选目标，取消固件文件名前缀推断。单目标工程可省外层；每个目标从 01、03 的 `FlashFile` 与 `RSA` 读取固件和签名。原打包与 SDK 执行脚本沿用 1.3.2。
+
 ## 1.3.2 - 2026-12-21
 
 - 移除工作流阶段和动态阶段超时声明，动态阶段追加时不再传 `timeoutMs`。

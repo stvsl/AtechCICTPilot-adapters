@@ -3,13 +3,18 @@
 完整执行链路见[实现方案](implementation.md)。自动回归使用合成固件与模拟 SDK，
 首次用于真实台架前，需要验证本机 VCarDAS 的空窗口识别和实际打包、编译、刷写结果。
 
+## 选择刷写工程
+
+1. 在平台上传并启用新版适配器。在「工程包管理」新建工程包，类型选择「VCarDAS 刷写工程」（`VCAR_DAS_FLASH_PACKAGE`），上传完整的工程 ZIP。
+2. 在工作流中使用新版刷写节点。创建任务时选择「VCarDAS 刷写工程」及版本，再在「刷写软件包（文件夹）」中选择本次的软件目录。
+3. 离线执行时，「VCarDAS 刷写工程」直接选择 ZIP 文件，「刷写软件包（文件夹）」仍选文件夹。插件不扫描本地工程目录。
+
 ## 任务输入与设备配置
 
 | ID | 类型 | 内容 |
 | --- | --- | --- |
-| `CONFIG_PACKAGE` | ZIP 文件 | 同一个 `.das` 工程及其目标目录、CAPL、DLL、打包脚本与工具 |
-| `APP_FILE` | 多文件 | 每个目标一组，同名 `.hex` 或 `.cbf` 与 `.rsa` |
-| `DRIVER_FILE` | 多文件 | 每个目标一组，同名 `.hex` 与 `.rsa` |
+| `CONFIG_PACKAGE` | 平台工程包或离线 ZIP | 同一个 `.das` 工程及其目标目录、CAPL、DLL、打包脚本与工具 |
+| `SOFTWARE_PACKAGE` | 文件夹 | 只选一次，包含本次各 ECU 的 Driver、App 及其签名 |
 | `VCARDAS_EXE` | 设备文件属性 | 本机 `VCarDAS2.exe` 的完整路径 |
 
 绿色版也必须先在 VCarDAS 的“仿真 → 编译器设置”中配置完整工具链。当前验证版本
@@ -18,13 +23,46 @@
 只携带 Windows MinGW 的绿色包会弹出“编译器丢失”并导致 `TestModuleCompile`
 失败，这属于 VCarDAS 运行环境不完整，不应通过放宽 SDK 超时绕过。
 
-App 和 Driver 分别成组，不要求两类固件的主名相同。两个目标可以同时加载，文件
-选择顺序不决定目标，也不要求包与签名在列表中相邻。App 的同一个主名同时提供
-`.hex`、`.cbf` 会形成冲突；Driver 不接受 `.cbf`。
+## 刷写软件包目录
+
+选择**包含下列内容的文件夹**，不要逐个选固件。平台自动打成 ZIP 并保留相对路径；离线直接读取软件目录。软件包与 VCarDAS 工程分开提供。
+
+单目标工程可直接使用以下布局：
+
+```text
+刷写软件包/
+  01_DriverOrSBL/
+    FlashFile/driver.hex
+    RSA/driver.rsa
+  03_TestVersion_APP/
+    FlashFile/app.hex
+    RSA/app.rsa
+```
+
+多目标工程必须按工程目标目录的完整名称（区分大小写）增加一层，即使本次只刷一个 ECU。下面示例选择 `刷写软件包/` 同时刷 FL 和 FR；只刷 FL 时从软件包中去掉 `FR/`，仍选择 `刷写软件包/`，不要直接选 `FL/`。
+
+```text
+刷写软件包/
+  FL/
+    01_DriverOrSBL/FlashFile/driver.hex
+    01_DriverOrSBL/RSA/driver.rsa
+    03_TestVersion_APP/FlashFile/app.hex
+    03_TestVersion_APP/RSA/app.rsa
+  FR/
+    01_DriverOrSBL/FlashFile/driver.hex
+    01_DriverOrSBL/RSA/driver.rsa
+    03_TestVersion_APP/FlashFile/app.cbf
+    03_TestVersion_APP/RSA/app.rsa
+```
+
+- `01_DriverOrSBL` 为 Driver（`.hex`），`03_TestVersion_APP` 为 App（`.hex` 或 `.cbf`）。各自的 `FlashFile` 只放一份固件，`RSA` 只放对应的一份 `.rsa`。
+- 文件名不需要 ECU 前缀，不同 ECU 可以用同名文件。签名按所在目录与固件配对，不依据主文件名推断；提交前请核对签名确实属于该固件。
+- `05_TestVersion_CAL` 和 ECU 根目录下的测试件不参与刷写，可以不上传。这里只参考目录格式，不支持无签名 S19。
+- 工程中找不到指定 ECU、混用两种布局、缺文件、文件为空或出现多个候选时，整份任务在打包前失败。不要保留旧的 App、Driver 分散上传字段，已有工作流应重新绑定新版节点的 `SOFTWARE_PACKAGE`。
 
 ## 工程目录
 
-以下 `FL`、`FR` 都是示例，实际目标名称和数量由目录及输入文件匹配确定。
+以下 `FL`、`FR` 都是示例，实际目标由软件包目录与工程中包含 `APP` 和 `Flashdriver` 的目标目录对应。
 
 ```text
 工程/
@@ -51,12 +89,8 @@ App 和 Driver 分别成组，不要求两类固件的主名相同。两个目�
       put_pkg.cmd
 ```
 
-目标目录名必须从固件主名开头连续匹配：`FL` 匹配 `FLZCU_...`，不匹配
-`XFLZCU_...`。对应 App 文件写入该目标的 `APP`，Driver 文件写入
-`Flashdriver`，清除旧刷写文件后再复制本次文件。
-
-文件加载前校验全部目标。没有匹配、前缀同时匹配多个目标、目标缺少配套固件，或
-CAPL/DLL 不唯一时，统一报错并要求修正。旧文件清理范围为 `APP`、`Flashdriver`
+同一 ECU 的 App 文件写入该目标的 `APP`，Driver 文件写入 `Flashdriver`，清除旧刷写文件后再复制本次文件。
+所有目标均通过软件包、CAPL、DLL 和工程依赖检查后才准备打包。旧文件清理范围为 `APP`、`Flashdriver`
 目录内的 `.hex`、`.cbf`、`.rsa` 文件；未匹配的目标目录不改动。
 
 CAPL 位于目标的 `capl` 目录，`.can` 文件名以目标名开头；DLL 位于 `DLL`
@@ -72,9 +106,6 @@ CAPL 位于目标的 `capl` 目录，`.can` 文件名以目标名开头；DLL �
 `.das` 使用任务副本；旧工程由用户先手动处理，插件不自动保存或关闭旧工程。
 共享配置保持原样，不再要求并行新建实例。保留的空窗口供插件打开本次工程；软件
 未运行时启动指定 EXE。测试结束后关闭执行本次任务的软件。
-
-宿主离线任务会在输入文件名上增加六位序号。插件仅对已知任务快照目录恢复文件名，
-匹配与复制使用恢复后的名称，保留用户原文件名本身包含的数字前缀。
 
 ## 外部脚本要求
 
@@ -98,7 +129,7 @@ split 分片，检查通过才进入 SDK 阶段。原始工程 CMD 的内部逻�
    并只读检查可见的空白启动页；兼容提供传统工程菜单命令的版本时，也接受“关闭工程”
    命令禁用且“打开工程”命令启用。无法取得任一种证据时拒绝执行。`Ready` 或空测试树
    不会被当成旧工程已关闭的证据。
-3. 创建任务并提供 ZIP、App 与 Driver 文件。插件只修改解压后的工程副本布局，打开工程后
+3. 创建任务并提供刷写工程与软件包文件夹。插件只修改解压后的工程副本布局，打开工程后
    通过 `TestSetupOpen` 打开「测试配置」页面，按本次目标名称删除原有 CAPL/XML 模块，再在
    原 `Test Environment` 中创建模块。其他名称的模块、环境、文件夹和其他环境的
    勾选状态保持不变，ZIP 工程内容也不修改。
@@ -119,14 +150,7 @@ split 分片，检查通过才进入 SDK 阶段。原始工程 CMD 的内部逻�
 
 ## 验证
 
-GUI 与 TUI 使用同一清单、阶段、结果树和执行后端。专项回归覆盖输入计划、SDK
-会话异常、固定目录和 CMD 产物校验、完整工作流，以及 TUI 配置和结果展示：
-
-```sh
-ctest --preset=dev-windows-local -R '^AtechCICTPilot_((tui_)?vcardas_bootloader|vcardas_native)$'
-```
-
-本机辅助脚本和完整工作流测试仅在 Windows 执行，固定目录被测试夹具隔离到临时目录。
-测试不启动真实 VCarDAS、不访问刷写设备；GUI 视觉效果和真实台架流程由现场验收。
+在插件仓库根目录运行 `node --test tests/vcardas/*.test.mjs`，检查清单、目录选择、单目标与多目标绑定、签名缺失、格式错误、依赖缺失和歧义拒绝。测试使用合成目录，不启动 VCarDAS 或访问设备。
+Windows 本机 CMD 打包、签名内容校验、模块编译和真实刷写需要在隔离台架另行验收。
 
 [返回插件入口](../README.md)。

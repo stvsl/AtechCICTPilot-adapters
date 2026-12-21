@@ -5,13 +5,20 @@
     "PackageId": "vcardas_bootloader_adapter",
     "PackageNameCN": "VCarDAS Boot刷写适配器",
     "PackageNameEN": "VCarDAS BootLoader Flash Tool Adapter",
-    "PackageVersion": "1.3.2",
-    "DescriptionCN": "VCarDAS Boot刷写工具",
-    "DescriptionEN": "Match App and Driver firmware to BOOT flashing test modules in a VCarDAS project",
+    "PackageVersion": "1.3.3-platform",
+    "DescriptionCN": "按 ECU 目录加载刷写软件包并执行 VCarDAS Boot 刷写",
+    "DescriptionEN": "Load firmware by ECU directory and run VCarDAS bootloader flashing modules",
     "Author": "DOTRUST",
     "NodeType": "Flash",
     "CapabilityNameCN": "VCarDAS Boot刷写",
     "CapabilityNameEN": "VCarDAS BootLoader Flash Tool",
+    "PlatformEngineeringInfo": [
+        {
+            "EngineeringPackageId": "VCAR_DAS_FLASH_PACKAGE",
+            "EngineeringPackageNameCN": "VCarDAS 刷写工程",
+            "EngineeringPackageNameEN": "VCarDAS Flash Project"
+        }
+    ],
     "Runtime": {
         "ApiVersion": "1.0",
         "Language": "javascript"
@@ -128,27 +135,23 @@
     "RequirementProperty": [
         {
             "id": "CONFIG_PACKAGE",
-            "nameCN": "配置参数包",
-            "nameEN": "ConfigParametersPackage",
+            "nameCN": "VCarDAS 刷写工程",
+            "nameEN": "VCarDAS Flash Project",
             "type": "file",
             "required": true,
-            "fileExtension": ".zip"
+            "fileExtension": ".zip",
+            "platform": {
+                "type": "EngineeringPackage",
+                "tags": ["VCAR_DAS_FLASH_PACKAGE"]
+            }
         },
         {
-            "id": "APP_FILE",
-            "nameCN": "Application 固件",
-            "nameEN": "Application firmware",
-            "type": "file_multi",
+            "id": "SOFTWARE_PACKAGE",
+            "nameCN": "刷写软件包（文件夹）",
+            "nameEN": "Flash software folder",
+            "type": "directory",
             "required": true,
-            "fileExtension": ".hex|.cbf|.rsa"
-        },
-        {
-            "id": "DRIVER_FILE",
-            "nameCN": "Flash Driver 固件",
-            "nameEN": "Flash Driver firmware",
-            "type": "file_multi",
-            "required": true,
-            "fileExtension": ".hex|.rsa"
+            "platform": {"type": "Original", "transfer": "zip"}
         }
     ],
     "OnDeviceProperty": [
