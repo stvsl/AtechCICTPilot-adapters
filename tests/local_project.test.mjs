@@ -118,7 +118,9 @@ for (const archive of [false, true]) {
             assert.equal(vcarea.waitForReportRendered("C:/bench/prj/Reports/A"), true);
         }
         vcarea.cleanup();
-        assert.equal(fixture.outputs.size, 0);
+        const summary = "artifact://vcarea-test/execution-result.json";
+        assert.deepEqual([...fixture.outputs.keys()], [summary]);
+        assert.equal(JSON.parse(fixture.outputs.get(summary)).Status, "not_started");
     });
 }
 
@@ -272,4 +274,32 @@ test("VCarEA 仅按本次运行 ID 匹配报告器生成的不同时间戳目录
     assert.equal(result.OriginalReportPath, original);
     assert.equal(result.ReportPath, "C:/bench/prj/Reports/" + actual);
     vcarea.cleanup();
+});
+
+test("VCarEA 报告未生成时持续等待，渲染后仍按运行 ID 核对目录", () => {
+    const root = "input://VCAR_EA_PROJECT";
+    const id = "8463dba0-4ba0-436b-90ef-a4f08990db5c";
+    const original = "C:/bench/prj/Reports/A_2026-12-20_1234561111";
+    const actual = "A_2026-12-20_1234562222";
+    const files = vcareaFiles();
+    reset(root, files);
+    fixture.scanning = false;
+    vcarea.prepare(root);
+    const result = {ReportPath: original, ReportEvents: [{Topic: "EA/Run/Stop", Data: {ID: id}}]};
+    let materialized = false;
+    Object.defineProperty(fixture, "clock", {configurable: true,
+        get() { return materialized ? 1000 : 0; },
+        set() {
+            materialized = true;
+            files.set(`Reports/${actual}/${actual}.html`, 'var ReportData=[{"id":"' + id + '"}]');
+            files.set(`Reports/${actual}/${actual}.pdf`, "new");
+        }});
+    try {
+        assert.equal(vcarea.waitForReportRendered(original, result), true);
+        assert.equal(materialized, true);
+        assert.equal(result.ReportPath, "C:/bench/prj/Reports/" + actual);
+    } finally {
+        Object.defineProperty(fixture, "clock", {configurable: true, writable: true, value: 0});
+        vcarea.cleanup();
+    }
 });

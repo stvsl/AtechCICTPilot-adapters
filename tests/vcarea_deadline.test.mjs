@@ -11,12 +11,17 @@ const stub = "data:text/javascript," + encodeURIComponent(`
     export const option = (key, value) => value;
     export function info() {}
     export function warning() {}
-    export function checkCancelled() {}
+    export function checkCancelled() {
+        if (clock.now >= clock.cancelAt) throw new Error("Cancelled");
+    }
     export function resetTimeout() {}
     export function connect() { return {handle: 1}; }
     export function isConnected() { return true; }
     export function subscribe() {}
+    export function unsubscribe(handle, topic) { clock.unsubscribed.push(topic); }
+    export function writeBytes(uri, data) { clock.output = Array.from(data); }
     export function publish(handle, data, timeout) {
+        if (handle === "VCAREA_REPORT") return;
         const {ID, Data} = JSON.parse(new TextDecoder().decode(data.payload));
         clock.sent.push({ID, timeout, topic: data.topic, Data, at: clock.now});
         clock.now += clock.cost;
@@ -30,6 +35,7 @@ const stub = "data:text/javascript," + encodeURIComponent(`
         }
         if (reply.cost > timeout) throw new Error("应答超出测试设定的轮询窗口");
         clock.now += reply.cost;
+        if (reply.payload) return reply;
         const data = {ID: clock.sent.at(-1).ID, Code: 0, ...reply.body};
         return {topic: reply.topic, payload: new TextEncoder().encode(JSON.stringify(data))};
     }
@@ -41,7 +47,7 @@ registerHooks({
                 + specifier.slice("@atech/utils/".length), import.meta.url).href,
                 shortCircuit: true};
         }
-        return ["@atech/task", "@atech/mqtt"].includes(specifier)
+        return ["@atech/task", "@atech/mqtt", "@atech/fs"].includes(specifier)
             ? {url: stub, shortCircuit: true} : next(specifier, context);
     }
 });
@@ -49,8 +55,9 @@ const {clock} = await import(stub);
 const {
     TOPICS, REPORT_TOPICS, initializeProtocol, connectEaApi, request,
     waitForPlanStop, waitForProjectConfigurations, waitForProjectPlans,
-    configureProjectConfiguration, requestReportDownload,
+    configureProjectConfiguration, requestReportDownload, requestCleanup,
 } = await import("../vcarea_test_adapter/scripts/vcarea/protocol.js");
+const {downloadReport} = await import("../vcarea_test_adapter/scripts/vcarea/report.js");
 initializeProtocol();
 clock.replies.push({topic: TOPICS.accessResponse, cost: 0});
 connectEaApi();
@@ -60,7 +67,8 @@ const openProject = () => request(TOPICS.projectRequest, TOPICS.projectResponse,
 const HOST_TIMEOUT = 2147483647;
 
 test.beforeEach(() => {
-    Object.assign(clock, {now: 0, cost: 20, sent: [], replies: []});
+    Object.assign(clock, {now: 0, cost: 20, sent: [], replies: [], cancelAt: 90000,
+        unsubscribed: [], output: null});
 });
 
 const lockedReport = {topic: TOPICS.reportDownloadResponse, cost: 5,
@@ -87,12 +95,71 @@ test("报告下载不重试其他系统错误", () => {
     assert.equal(clock.sent.length, 1);
 });
 
-test("请求不设总超时，空轮询后仍继续等待到应答", () => {
-    clock.replies.push(null, {topic: TOPICS.projectResponse, cost: 5, body: {Data: {}}});
-    assert.equal(openProject().Code, 0);
+const download = topic => ({topic: TOPICS.reportDownloadResponse, cost: 1, body: {Data: {
+    ReportPushTopic: topic, PushVoucher: "v-" + topic,
+    ReportBytesSize: 2, PushPackCount: 2, FileFormatType: 0,
+}}});
+const ack = {topic: TOPICS.reportPushResponse, cost: 1};
+const packet = (topic, index, byte) => ({topic, cost: 1,
+    payload: Uint8Array.of(index, 0, 0, 0, 1, 0, 0, 0, byte)});
+
+test("报告下载无应答时只重发同一下载请求", () => {
+    clock.replies.push(...Array(60).fill(null), download("first"));
+    requestReportDownload("Reports/A");
+    assert.equal(clock.sent.length, 2);
+    assert.equal(clock.sent[0].ID, clock.sent[1].ID);
+    assert.ok(clock.sent.every(message => message.topic === TOPICS.reportDownloadRequest));
+});
+
+test("推送缺包或缺确认时退订并重新申请下载，不拼接上轮分包", () => {
+    clock.replies.push(download("partial"), ack, packet("partial", 0, 8), ...Array(60).fill(null),
+        download("no-ack"), packet("no-ack", 0, 7), packet("no-ack", 1, 9), ...Array(60).fill(null),
+        download("final"), packet("partial", 0, 8), packet("final", 1, 2), ack, packet("final", 0, 1));
+    assert.equal(downloadReport("Reports/A", 1).Bytes, 2);
+    assert.deepEqual(clock.output, [1, 2]);
+    assert.deepEqual(clock.unsubscribed, ["partial", "no-ack", "final"]);
+    assert.deepEqual(clock.sent.filter(item => item.topic === TOPICS.reportPushRequest)
+        .map(item => item.Data.PushVoucher), ["v-partial", "v-no-ack", "v-final"]);
+});
+
+test("报告推送仍有进展时不按总时长重试，取消时释放订阅", () => {
+    clock.replies.push(download("slow"), ack, ...Array(40).fill(null),
+        packet("slow", 0, 1), ...Array(40).fill(null), packet("slow", 1, 2));
+    downloadReport("Reports/A", 1);
+    assert.equal(clock.sent.length, 2);
+    clock.replies.push(download("cancel"), ack);
+    clock.cancelAt = clock.now + 500;
+    assert.throws(() => downloadReport("Reports/B", 2), /Cancelled/);
+    assert.deepEqual(clock.unsubscribed, ["slow", "cancel"]);
+});
+
+test("清理停止命令无应答时及时返回未知结果，不重复停止", () => {
+    assert.throws(() => requestCleanup(TOPICS.planExecuteRequest,
+        TOPICS.planExecuteResponse, {OperationType: 1}), /操作结果未知/);
+    assert.equal(clock.now, 5000);
     assert.equal(clock.sent.length, 1);
-    assert.equal(clock.sent[0].timeout, HOST_TIMEOUT);
-    assert.ok(clock.now >= 250);
+    assert.equal(clock.sent[0].timeout, 5000);
+});
+
+test("MQTT 已连接但 EA 尚未订阅时，持续重发同一登记请求直到应答", () => {
+    clock.cost = 0;
+    clock.replies.push(...Array(32).fill(null), {topic: TOPICS.accessResponse, cost: 5});
+    connectEaApi();
+    assert.deepEqual(clock.sent.map(item => item.at), [0, 4000, 8000]);
+    assert.ok(clock.sent.every(item => item.topic === TOPICS.accessRequest && item.ID === clock.sent[0].ID));
+});
+
+test("打开工程和执行 Plan 等待应答期间不因空轮询重发", () => {
+    for (const [send, reply] of [
+        [TOPICS.projectRequest, TOPICS.projectResponse],
+        [TOPICS.planExecuteRequest, TOPICS.planExecuteResponse],
+    ]) {
+        clock.replies.push(...Array(32).fill(null), {topic: reply, cost: 5, body: {Data: {}}});
+        assert.equal(request(send, reply, {}).Code, 0);
+    }
+    assert.deepEqual(clock.sent.map(item => item.topic), [TOPICS.projectRequest, TOPICS.planExecuteRequest]);
+    assert.ok(clock.sent.every(item => item.timeout === HOST_TIMEOUT));
+    assert.ok(clock.now >= 16000);
 });
 
 test("忙重试复用请求 ID 并持续重发到收到应答", () => {

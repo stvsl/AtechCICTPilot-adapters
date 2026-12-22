@@ -97,7 +97,13 @@ export function uriWithin(root, path) {
     assert.ok(!fixture.scanning);
     assert.equal(root, fixture.base);
     if (!path.startsWith("C:/bench/prj/") || path.includes("..")) throw new Error("越界");
-    return path.replace("C:/bench/prj", root);
+    const uri = path.replace("C:/bench/prj", root);
+    const relative = uri.slice(root.length + 1);
+    if (!fixture.entries.has(relative)
+            && ![...fixture.entries.keys()].some(name => name.startsWith(relative + "/"))) {
+        throw Object.assign(new Error("文件尚未生成"), {code: "NOT_FOUND"});
+    }
+    return uri;
 }
 
 export function mkdir(uri) { assert.match(uri, /^workspace:/); }

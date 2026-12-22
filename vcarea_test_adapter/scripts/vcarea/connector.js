@@ -12,8 +12,10 @@ import {
 const DEFAULT_CONNECTION_KEY = "VCarEA";
 const SUPPORTED_CONNECTION_KEYS = ["VCarEA", "VCarEA.Executor"];
 
-// 宿主接口要求正 int32 毫秒超时，统一取协议上限；插件不再设置业务超时或总等待时限。
-const HOST_CALL_TIMEOUT_MS = 2147483647;
+// Connector 是只读发现接口；冷启动时单次 RPC 可能丢失，应返回轮询而不是等约 24.8 天。
+// SDK 先结束内部等待，再留出宿主传输余量；外层就绪循环仍没有总等待时限。
+const SDK_RPC_TIMEOUT_MS = 3000;
+const HOST_CALL_TIMEOUT_MS = 5000;
 // 以下只是轮询/日志间隔，不是超时限制。
 const READINESS_POLL_MS = 1000;
 const READINESS_REPORT_ATTEMPTS = 10;
@@ -131,8 +133,8 @@ function loadSdkLibrary() {
 
 function connectClient() {
     const client = loadSdkLibrary().Connect({
-        RpcTimeoutMs: HOST_CALL_TIMEOUT_MS,
-        TimeoutSeconds: Math.max(1, Math.floor(HOST_CALL_TIMEOUT_MS / 1000)),
+        RpcTimeoutMs: SDK_RPC_TIMEOUT_MS,
+        TimeoutSeconds: SDK_RPC_TIMEOUT_MS / 1000,
     }, {timeoutMs: HOST_CALL_TIMEOUT_MS});
     if (client === null || client === undefined) {
         throw new Error("ConnectorServiceClient.Connect 未返回客户端实例");
@@ -170,22 +172,16 @@ function probeConnectionServiceKey(key) {
         client = connectClient();
         connected = true;
         const info = client.TryGetConnectionInfo(key, {timeoutMs: HOST_CALL_TIMEOUT_MS});
-        return info !== null && info !== undefined;
+        return info ?? null;
     } catch (error) {
         if (isSessionResetError(error)) {
             dropSdkSession(describeError(error));
         }
         task.info(`连接服务 [${key}] 暂不可用：${describeError(error)}`);
-        return false;
+        return null;
     } finally {
         closeClient(client, connected);
     }
-}
-
-function missingConnectionServiceError(key) {
-    return new Error(
-        `连接服务 [${key}] 尚未创建：请确认 VCarEA 宿主已通过 `
-        + "ReadOrCreateConnectorService 创建该 key");
 }
 
 /** 检查由适配器启动的 VCarEA 进程是否异常退出。 */
@@ -216,9 +212,10 @@ function waitForConnectionService(key) {
         task.checkCancelled();
         ensureVcareaProcessRunning();
         attempts += 1;
-        if (probeConnectionServiceKey(key)) {
+        const info = probeConnectionServiceKey(key);
+        if (info !== null) {
             task.info(`VCarEA 宿主连接服务 [${key}] 已就绪`);
-            return;
+            return info;
         }
         if (attempts % READINESS_REPORT_ATTEMPTS === 0) {
             const waitedSeconds = Math.round((task.monotonicMs() - startedAt) / 1000);
@@ -329,39 +326,11 @@ export function readConnectorMqttConfiguration() {
     const key = connectionKey();
     task.info(`查询连接服务 [${key}] 的 MQTT 连接配置`);
 
-    let client = null;
-    try {
-        client = connectClient();
-    } catch (error) {
-        if (isSessionResetError(error)) {
-            dropSdkSession(describeError(error));
-        }
-        throw new Error(
-            `连接中心服务失败：${describeError(error)}；`
-            + `请确认 ${requireInstallation().CentralServicePath} 已在运行`);
-    }
-
-    try {
-        let info = null;
-        try {
-            info = client.TryGetConnectionInfo(
-                key, {timeoutMs: HOST_CALL_TIMEOUT_MS});
-        } catch (error) {
-            if (isSessionResetError(error)) {
-                dropSdkSession(describeError(error));
-            }
-            throw new Error(
-                `查询连接服务 [${key}] 失败：${describeError(error)}`);
-        }
-        if (info === null || info === undefined) {
-            throw missingConnectionServiceError(key);
-        }
-        const configuration = normalizeConnectionInfo(info, key);
-        persistConfiguration(configuration);
-        return configuration;
-    } finally {
-        closeClient(client);
-    }
+    // 本阶段也只查询连接信息；启动后中心服务重建时同样持续重试。
+    const info = waitForConnectionService(key);
+    const configuration = normalizeConnectionInfo(info, key);
+    persistConfiguration(configuration);
+    return configuration;
 }
 
 /** 释放 Connector SDK，并终止本次适配器实际启动的 VCarEA 进程。 */
@@ -370,7 +339,9 @@ export function cleanupConnector() {
         try {
             sdkLibrary.close();
         } catch (error) {
-            task.warning(`关闭 Connector SDK 失败：${describeError(error)}`);
+            if (!isSessionResetError(error)) {
+                task.warning(`关闭 Connector SDK 失败：${describeError(error)}`);
+            }
         }
         sdkLibrary = null;
     }

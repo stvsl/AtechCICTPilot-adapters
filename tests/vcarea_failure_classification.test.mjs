@@ -12,21 +12,25 @@ const taskStub = "data:text/javascript," + encodeURIComponent(`
     export function info(message) { state.infos.push(message); }
     export function warning(message) { state.warnings.push(message); }
     export function progress() {}
-    export function checkCancelled() {}
+    export function checkCancelled() {
+        if (state.cancelled) throw new Error("Cancelled");
+    }
     export function checkpoint() {}
     export function resetTimeout() {}
     export function reportResult(summary) { state.reports.push(summary); }
     export function publish(...args) { state.published.push(args); }
     export function monotonicMs() { return 0; }
-    export function sleep() {}
+    export function sleep() { state.cancelled = true; }
 `);
 const caseStub = "data:text/javascript," + encodeURIComponent(`
     export function start() {}
     export function finish() {}
 `);
 const fsStub = "data:text/javascript," + encodeURIComponent(`
-    export function writeText() {}
+    export const files = {summary: null, rendering: false};
+    export function writeText(uri, text) { files.summary = JSON.parse(text); }
     export function list(uri) {
+        if (files.rendering) return [];
         return ["report.html", "report.pdf", "report.xlsx"].map(name => ({
             type: "file", name, uri: uri + "/" + name, size: 1, modifiedAt: 1, createdAt: 1,
         }));
@@ -35,7 +39,7 @@ const fsStub = "data:text/javascript," + encodeURIComponent(`
     export function uriWithin(root) { return root + "/Reports/A_2026-12-21_1200000000"; }
 `);
 const protocolStub = "data:text/javascript," + encodeURIComponent(`
-    export const state = {reportEvents: [], plan: "", failDownload: false};
+    export const state = {reportEvents: [], plan: "", interrupted: false, stops: 0};
     export const TOPICS = {
         planOperationRequest: "plan-operation-request",
         planOperationResponse: "plan-operation-response",
@@ -65,7 +69,13 @@ const protocolStub = "data:text/javascript," + encodeURIComponent(`
     }
     export function waitForProjectConfigurations() { return {Configurations: []}; }
     export function waitForProjectPlans() { return {Plans: []}; }
-    export function waitForPlanStop() {}
+    export function waitForPlanStop() {
+        if (state.interrupted) throw new Error("Cancelled");
+    }
+    export function requestCleanup(topic, responseTopic, data) {
+        if (topic === TOPICS.planExecuteRequest && data.OperationType === 1) state.stops++;
+        return request(topic);
+    }
 `);
 const connectorStub = "data:text/javascript," + encodeURIComponent(`
     export function cleanupConnector() {}
@@ -74,8 +84,9 @@ const connectorStub = "data:text/javascript," + encodeURIComponent(`
     export function readConnectorMqttConfiguration() { return {}; }
 `);
 const reportStub = "data:text/javascript," + encodeURIComponent(`
-    export const state = {failDownload: false};
+    export const state = {failDownload: false, calls: 0};
     export function downloadReport(reportPath) {
+        state.calls++;
         if (state.failDownload) throw new Error("报告下载失败");
         return {Plan: "test.plan", ReportPath: reportPath, Bytes: 1, Format: "zip"};
     }
@@ -128,6 +139,7 @@ registerHooks({
                 activePlanPath = "";
                 caseResults = new CaseResults();
                 reportDownloads = [];
+                resultsPublished = false;
             }
             export function __vcareaState() {
                 return {executionResults, collectionErrors, caseResults, reportDownloads};
@@ -136,6 +148,7 @@ registerHooks({
     },
 });
 const {state: taskState} = await import(taskStub);
+const {files} = await import(fsStub);
 const {state: protocolState} = await import(protocolStub);
 const {state: reportState} = await import(reportStub);
 const vcarea = await import(vcareaUrl);
@@ -152,27 +165,66 @@ function planState(statusEvents) {
         reportBaseline: new Map(),
     });
     taskState.reports.length = 0;
+    taskState.cancelled = false;
+    protocolState.interrupted = false;
+    protocolState.stops = 0;
+    files.rendering = false;
+    files.summary = null;
     reportState.failDownload = false;
+    reportState.calls = 0;
 }
 const failedRun = [{Topic: "KY/VCar/EA/TestReport/Plan/Stop",
     Data: {PlanFailCount: 1, CaseFailCount: 21, StepFailCount: 22}}];
 const passedRun = [{Topic: "KY/VCar/EA/TestReport/Plan/Stop",
     Data: {PlanFailCount: 0, CaseFailCount: 0, StepFailCount: 0}}];
 
-test("Plan 失败在 execute 主阶段报告，收尾阶段继续收集报告且不重复报错", () => {
+test("已完成的 Plan 判定失败仍正常返回，事件、统计和报告保留失败判定", () => {
     planState(failedRun);
-    assert.throws(() => vcarea.execute(), /VCarEA 测试失败：Plans[\\/]test[.]plan/);
+    vcarea.execute();
     vcarea.collectArtifacts();
     assert.equal(taskState.reports.at(-1).failed, 1);
+    assert.equal(taskState.reports.at(-1).cases[0].result, "failed");
+    assert.equal(files.summary.Status, "failed");
+    assert.equal(files.summary.Plans[0].Status, "failed");
+    assert.equal(files.summary.Plans[0].Error, "");
     assert.equal(vcarea.__vcareaState().collectionErrors.length, 0);
     assert.equal(vcarea.__vcareaState().reportDownloads.length, 1);
+    vcarea.cleanup();
+    assert.equal(taskState.reports.length, 1);
 });
 
-test("Plan 通过但报告下载失败时仅在收尾阶段报告收集错误", () => {
+test("Plan 通过但报告下载失败时只报告收集错误", () => {
     planState(passedRun);
     vcarea.execute();
     reportState.failDownload = true;
     assert.throws(() => vcarea.collectArtifacts(), /下载 Plan .* 报告失败：报告下载失败/);
     assert.equal(taskState.reports.at(-1).passed, 1);
     assert.equal(vcarea.__vcareaState().collectionErrors.length, 1);
+});
+
+test("只有 Case/Stop 时取消执行，收尾请求停止并保存中断状态，不等待报告渲染", () => {
+    planState([{Topic: "KY/VCar/EA/TestReport/Case/Stop", Data: {CaseFailCount: 0}}]);
+    protocolState.interrupted = true;
+    files.rendering = true;
+    assert.throws(() => vcarea.execute(), /Cancelled/);
+    vcarea.cleanup();
+    assert.equal(protocolState.stops, 1);
+    assert.equal(files.summary.Status, "interrupted");
+    assert.equal(files.summary.Plans[0].ReportEvents.length, 1);
+    assert.equal(reportState.calls, 0);
+    assert.equal(taskState.cancelled, false);
+});
+
+test("报告渲染中取消后立即退出，清理保留已有判定且不重新下载", () => {
+    planState(failedRun);
+    vcarea.execute();
+    files.rendering = true;
+    assert.throws(() => vcarea.collectArtifacts(), /Cancelled/);
+    taskState.cancelled = false;
+    vcarea.cleanup();
+    assert.equal(taskState.cancelled, false);
+    assert.equal(reportState.calls, 0);
+    assert.equal(files.summary.Status, "failed");
+    assert.deepEqual(files.summary.CollectionErrors, []);
+    assert.equal(taskState.reports.at(-1).failed, 1);
 });

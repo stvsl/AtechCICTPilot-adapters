@@ -22,6 +22,7 @@ import {
     reportEventCount,
     reportEventsSince,
     request,
+    requestCleanup,
     resetProtocol,
     waitForProjectConfigurations,
     waitForProjectPlans,
@@ -76,6 +77,7 @@ let caseResults = new CaseResults();
 let executionResults = [];
 let reportDownloads = [];
 let collectionErrors = [];
+let resultsPublished = false;
 let activeExecutionResult = null;
 let activeEventStart = 0;
 
@@ -241,6 +243,7 @@ function resetExecutionState() {
     executionResults = [];
     reportDownloads = [];
     collectionErrors = [];
+    resultsPublished = false;
     activeExecutionResult = null;
     activeEventStart = 0;
     projectFileCache.clear();
@@ -510,7 +513,7 @@ function stopActivePlan() {
     if (!activePlanExecuting || activePlanPath === "" || !isConnected()) {
         return;
     }
-    const response = request(
+    const response = requestCleanup(
         TOPICS.planExecuteRequest,
         TOPICS.planExecuteResponse,
         {OperationType: 1, PlanPath: activePlanPath});
@@ -518,11 +521,11 @@ function stopActivePlan() {
     return response;
 }
 
-function closeActivePlan() {
+function closeActivePlan(send = request) {
     if (!activePlanMayBeOpen || activePlanPath === "" || !isConnected()) {
         return;
     }
-    request(
+    send(
         TOPICS.planOperationRequest,
         TOPICS.planOperationResponse,
         {OperationType: 1, PlanPath: activePlanPath});
@@ -583,6 +586,12 @@ function publishExecutionSummary() {
         "");
 }
 
+function publishResults() {
+    publishExecutionSummary();
+    if (caseResults.summary.total) task.reportResult(caseResults.summary);
+    resultsPublished = true;
+}
+
 // 1.8.4 的执行应答与报告器分别生成时间戳，末四位可能不同。
 // 只核对同一工程目录、同一计划的候选，用 HTML 顶层运行 ID 消除歧义。
 function renderedSibling(reportPath, events) {
@@ -619,10 +628,10 @@ function renderedSibling(reportPath, events) {
 export function waitForReportRendered(reportPath, result = null) {
     const requested = reportTypes.filter((type) => type !== "zip");
     const needed = requested.length > 0 ? requested : NATIVE_REPORT_FORMATS;
+    let lastLog = task.monotonicMs();
     while (true) {
         task.checkCancelled();
-        let names = [];
-        let directoryUri = "";
+        let pending = "报告目录尚未生成";
         try {
             if (result && !result.OriginalReportPath) {
                 const actual = renderedSibling(reportPath, result.ReportEvents);
@@ -632,28 +641,32 @@ export function waitForReportRendered(reportPath, result = null) {
                     task.info("已按运行 ID 核对实际报告目录：" + actual);
                 }
             }
-            directoryUri = projectUriForNativePath(reportPath);
-        } catch (error) {
-            task.warning(`报告路径 [${reportPath}] 无效：${error.message}`);
-            return false;
-        }
-        if (!directoryUri) {
-            task.warning(`报告路径 [${reportPath}] 不在任务工程子目录内`);
-            return false;
-        }
-        try {
+            const directoryUri = projectUriForNativePath(reportPath);
+            if (!directoryUri) {
+                task.warning(`报告路径 [${reportPath}] 不在任务工程子目录内`);
+                return false;
+            }
             const files = fs.list(directoryUri, true).filter(entry => entry.type === "file");
-            // 厂商接口固定打包整个报告目录。混有旧文件时不能将该包作为本次产物。
+            // 厂商会打包整个目录，不能把上次运行遗留的文件当作本次产物。
             if (files.every(isCurrentReportFile)) {
-                names = files.map(entry => entry.name.toLowerCase());
+                const names = files.map(entry => entry.name.toLowerCase());
+                const missing = needed.filter(format => !names.some(name => name.endsWith("." + format)));
+                if (missing.length === 0) return true;
+                pending = "尚缺 " + missing.join("、");
+            } else {
+                pending = "目录仍含历史文件";
             }
         } catch (error) {
-            // 报告目录可能尚未创建（渲染完全未开始），按未就绪继续轮询。
-            names = [];
+            task.checkCancelled();
+            if (error.code !== "NOT_FOUND") {
+                task.warning(`报告路径 [${reportPath}] 无法访问：${error.message}`);
+                return false;
+            }
         }
-        if (needed.every((format) =>
-            names.some((name) => name.endsWith(`.${format}`)))) {
-            return true;
+        if (task.monotonicMs() - lastLog >= 10000) {
+            ensureVcareaProcessRunning();
+            task.info(`等待 VCarEA 渲染报告 [${reportPath}]，${pending}`);
+            lastLog = task.monotonicMs();
         }
         task.sleep(REPORT_RENDER_PROBE_INTERVAL_MS);
     }
@@ -849,20 +862,10 @@ export function execute() {
         task.progress(progressInRange(55, 90, index + 1, selectedPlans.length));
         task.checkpoint();
     }
-    // 测试判定失败属于主阶段结果，必须在普通阶段结束时抛出，
-    // 不能留到收尾阶段才报告，否则平台会把真实失败原因归类为任务清理失败。
-    const failedPlans = executionResults
-        .filter((result) => result.Status === "failed")
-        .map((result) => result.Plan);
-    if (failedPlans.length > 0) {
-        throw new Error(`VCarEA 测试失败：${failedPlans.join("、")}`);
-    }
 }
 
-/** 阶段 8：下载文档规定的 ZIP 报告，发布结构化执行结果。 */
-export function collectArtifacts() {
-    // 报告停止、渲染或下载失败都不能阻止已有执行状态落盘。
-    publishExecutionSummary();
+// 中断时报告器可能只写出数据库，收尾只保存已有结果，不再启动渲染等待或下载。
+function finalizeInterruptedExecution() {
     if (activeExecutionResult !== null) {
         if (activeExecutionResult.Status === "interrupted"
                 && activeExecutionResult.Error === "") {
@@ -880,10 +883,16 @@ export function collectArtifacts() {
         const snapshot = reportEventsSince(activeEventStart);
         activeExecutionResult.ReportEvents = snapshot.Events;
         activeExecutionResult.DroppedReportEventCount = snapshot.DroppedEventCount;
-        publishExecutionSummary();
     }
+    publishResults();
+}
+
+/** 阶段 8：在可取消的普通阶段等待渲染并下载报告。 */
+export function collectArtifacts() {
+    publishExecutionSummary();
     let reportIndex = 0;
     for (const result of executionResults) {
+        task.checkCancelled();
         if (result.ReportPath === "") {
             addCollectionError(`Plan [${result.Plan}] 的执行应答未返回 ReportPath`);
             continue;
@@ -893,7 +902,7 @@ export function collectArtifacts() {
             // 实测执行停止后 VCarEA 异步渲染报告：数据库先落盘、html/pdf/xlsx
             // 约 2~3 秒后才写入；渲染完成前下载只能得到仅含数据库的 ZIP。
             const rendered = waitForReportRendered(result.ReportPath, result);
-            if (!rendered && reportBaseline !== null) {
+            if (!rendered) {
                 throw new Error("未确认报告属于本次执行，拒绝下载可能含有历史文件的 ZIP");
             }
             const downloaded = downloadReport(
@@ -905,14 +914,14 @@ export function collectArtifacts() {
             });
             publishExecutionSummary();
         } catch (error) {
+            task.checkCancelled();
             addCollectionError(
                 `下载 Plan [${result.Plan}] 报告失败：${error.message}`);
         }
     }
-    publishExecutionSummary();
-    if (caseResults.summary.total) task.reportResult(caseResults.summary);
+    publishResults();
     task.progress(100);
-    // 收尾阶段只报告报告收集本身的问题；Plan 已失败时主阶段错误由宿主优先保留。
+    // Plan 判定由用例事件和摘要保留，只有实际收集错误才使本阶段失败。
     if (collectionErrors.length > 0) {
         throw new Error(collectionErrors.join("；"));
     }
@@ -935,7 +944,7 @@ function cleanupCall(description, callback) {
  */
 function stopEnvironment() {
     try {
-        request(
+        requestCleanup(
             TOPICS.environmentRequest,
             TOPICS.environmentResponse,
             {OperationType: 1});
@@ -949,19 +958,24 @@ function stopEnvironment() {
 }
 /** 清理阶段：关闭测试资源、MQTT、Connector SDK 和本次启动的宿主。 */
 export function cleanup() {
+    try {
+        if (!resultsPublished) finalizeInterruptedExecution();
+    } finally {
+        releaseResources();
+    }
+}
+
+function releaseResources() {
     if (isConnected()) {
-        if (activePlanPath !== "") {
-            cleanupCall("停止活动 VCarEA Plan", () => stopActivePlan());
-        }
         if (activePlanMayBeOpen) {
-            cleanupCall("关闭活动 VCarEA Plan", () => closeActivePlan());
+            cleanupCall("关闭活动 VCarEA Plan", () => closeActivePlan(requestCleanup));
         }
         if (environmentStarted) {
             cleanupCall("停止 VCarEA 实验环境", () => stopEnvironment());
             environmentStarted = false;
         }
         if (projectOpened) {
-            cleanupCall("关闭 VCarEA 工程", () => request(
+            cleanupCall("关闭 VCarEA 工程", () => requestCleanup(
                 TOPICS.projectRequest,
                 TOPICS.projectResponse,
                 {

@@ -14,9 +14,13 @@ const CLIENT_NAME = "AtechCICTPilot";
 // 宿主接口要求传入正 int32 毫秒超时，统一取协议上限；插件自身不再设置
 // 业务超时或总等待时限，取消任务仍会中断等待。
 const HOST_CALL_TIMEOUT_MS = 2147483647;
+// post.always 不响应普通阶段的取消。逐条限制清理调用，确保还能释放剩余资源。
+const CLEANUP_REQUEST_MS = 5000;
 // 以下只是轮询/重试间隔与稳定窗口，不是超时限制。
 const DEFAULT_REPORT_EVENT_SETTLE_MS = 500;
 const ACCESS_RETRY_INTERVAL_MS = 1000;
+const ACCESS_RESEND_INTERVAL_MS = 4000;
+export const REPORT_IDLE_RETRY_MS = 15000;
 const PROJECT_CONFIGURATION_RETRY_INTERVAL_MS = 1000;
 const PROBE_REPORT_INTERVAL_MS = 3000;
 const RECEIVE_POLL_INTERVAL_MS = 250;
@@ -340,14 +344,14 @@ export function createRequest(data) {
     return request;
 }
 
-export function publishJson(topic, value) {
+export function publishJson(topic, value, timeoutMs = HOST_CALL_TIMEOUT_MS) {
     requireConnected();
     mqtt.publish(connectionHandle, {
         topic,
         payload: jsonBytes(value),
         qos: 1,
         retained: false,
-    }, HOST_CALL_TIMEOUT_MS);
+    }, timeoutMs);
 }
 
 export function receiveMessage(timeoutMs = RECEIVE_POLL_INTERVAL_MS) {
@@ -457,12 +461,24 @@ export function reportBusyRetry(state, responseTopic, hostMessage) {
         + `${hostMessage}（稍后自动重发）`);
 }
 
-function waitForResponse(responseTopic, requestId, accept, resend, onBusy) {
+function waitForResponse(responseTopic, requestId, accept, resend, onBusy, remaining = null) {
     requireConnected();
     const busyState = {count: 0, reportedAt: 0};
+    // 无应答只重试接入登记和获取报告下载信息，保留原 ID 接受迟到应答。
+    const retryMs = responseTopic === TOPICS.accessResponse ? ACCESS_RESEND_INTERVAL_MS
+        : responseTopic === TOPICS.reportDownloadResponse ? REPORT_IDLE_RETRY_MS : 0;
+    let sentAt = retryMs ? task.monotonicMs() : 0;
     while (true) {
         task.checkCancelled();
-        const message = receiveMessage(RECEIVE_POLL_INTERVAL_MS);
+        if (retryMs && task.monotonicMs() - sentAt >= retryMs) {
+            if (responseTopic === TOPICS.reportDownloadResponse) {
+                task.info("尚未收到 VCarEA 报告下载应答，重新请求下载信息");
+            }
+            resend();
+            sentAt = task.monotonicMs();
+        }
+        const message = receiveMessage(remaining
+            ? Math.min(RECEIVE_POLL_INTERVAL_MS, remaining()) : RECEIVE_POLL_INTERVAL_MS);
         if (message === null || message === undefined) {
             continue;
         }
@@ -473,8 +489,9 @@ function waitForResponse(responseTopic, requestId, accept, resend, onBusy) {
         if (busyMessage !== null) {
             if (onBusy) onBusy();
             reportBusyRetry(busyState, responseTopic, busyMessage);
-            task.sleep(busyRetryInterval());
+            task.sleep(remaining ? Math.min(busyRetryInterval(), remaining()) : busyRetryInterval());
             resend();
+            if (retryMs) sentAt = task.monotonicMs();
             continue;
         }
         const response = responseFromMessage(message, responseTopic, requestId);
@@ -504,8 +521,21 @@ export function requestWithin(requestTopic, responseTopic, data, accept = null, 
     return waitForResponse(responseTopic, requestData.ID, accept, resend, onBusy);
 }
 
-// HTML 已出现时，VCarEA 仍可能独占报告数据库。只重新请求明确失败的打包操作，
-// 不重复执行 Plan，也不重发已取得推送凭据的请求。
+// 仅用于收尾的停止与关闭指令。发布和等待共用一份预算，不因无应答重复下发。
+export function requestCleanup(requestTopic, responseTopic, data) {
+    const end = task.monotonicMs() + CLEANUP_REQUEST_MS;
+    const remaining = () => {
+        const ms = end - task.monotonicMs();
+        if (ms <= 0) throw new Error(`未收到清理应答 ${responseTopic}，操作结果未知`);
+        return ms;
+    };
+    const payload = createRequest(data);
+    const send = () => publishJson(requestTopic, payload, remaining());
+    send();
+    return waitForResponse(responseTopic, payload.ID, null, send, null, remaining);
+}
+
+// HTML 已出现时，VCarEA 仍可能独占报告数据库。明确拒绝后重新申请打包。
 export function requestReportDownload(reportPath) {
     for (;;) {
         task.checkCancelled();
@@ -795,10 +825,13 @@ export function waitForPlanStop(startIndex) {
     const settleMs = DEFAULT_REPORT_EVENT_SETTLE_MS;
     let stopObservedAt = null;
     let scanned = startIndex;
+    let caseStops = 0;
+    let lastLog = task.monotonicMs();
     const scanBufferedEvents = () => {
         const snapshot = reportEventsSince(scanned);
         scanned += snapshot.Events.length;
         for (const event of snapshot.Events) {
+            if (event.Topic === REPORT_TOPICS.caseStop) caseStops += 1;
             if (stopObservedAt === null
                     && (event.Topic === REPORT_TOPICS.planStop
                         || event.Topic === REPORT_TOPICS.runStop)) {
@@ -812,6 +845,10 @@ export function waitForPlanStop(startIndex) {
         if (stopObservedAt !== null
                 && task.monotonicMs() - stopObservedAt >= settleMs) {
             return;
+        }
+        if (stopObservedAt === null && task.monotonicMs() - lastLog >= 15000) {
+            task.info(`已收到 ${caseStops} 条 Case/Stop，仍在等待 Plan/Stop 或 Run/Stop`);
+            lastLog = task.monotonicMs();
         }
         const message = receiveMessage(RECEIVE_POLL_INTERVAL_MS);
         if (message === null || message === undefined) {
@@ -830,7 +867,7 @@ export function disconnect() {
     const handle = connectionHandle;
     connectionHandle = null;
     subscriptions = [];
-    mqtt.disconnect(handle, HOST_CALL_TIMEOUT_MS);
+    mqtt.disconnect(handle, CLEANUP_REQUEST_MS);
 }
 
 export function resetProtocol() {

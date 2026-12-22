@@ -34,14 +34,14 @@ stages {
             runjs("scripts/vcarea_test.js", "execute")
         }
     }
+    stage("收集测试报告") {
+        steps {
+            runjs("scripts/vcarea_test.js", "collectArtifacts")
+        }
+    }
 }
 post {
     always {
-        stage("收集测试报告") {
-            steps {
-                runjs("scripts/vcarea_test.js", "collectArtifacts")
-            }
-        }
         stage("清理") {
             steps {
                 runjs("scripts/vcarea_test.js", "cleanup")

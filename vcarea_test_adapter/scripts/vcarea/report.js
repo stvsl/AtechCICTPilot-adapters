@@ -3,6 +3,7 @@ import * as task from "@atech/task";
 
 import {
     TOPICS,
+    REPORT_IDLE_RETRY_MS,
     busyRejectionMessage,
     busyRetryInterval,
     createRequest,
@@ -203,21 +204,37 @@ export function downloadReport(reportPath, reportIndex, requestedTypes = []) {
         throw new Error("VCarEA 报告序号必须是正整数");
     }
     const artifactUri = `artifact://vcarea-test/report-${index}.zip`;
-    const downloadResponse = requestReportDownload(reportPath);
-    const metadata = reportMetadata(downloadResponse);
-    subscribe(metadata.topic, 1);
+    task.info(`正在请求 VCarEA 报告 ${index} 的下载信息`);
+    for (;;) {
+        task.checkCancelled();
+        const metadata = reportMetadata(requestReportDownload(reportPath));
+        const packets = receiveReportPackets(metadata);
+        if (packets === null) continue;
+        const report = assemblePackets(packets, metadata.packetCount, metadata.byteCount);
+        return publishReport(report, metadata, artifactUri, index, requestedTypes);
+    }
+}
 
+// 推送结束后凭据失效。长时间没有新包或确认时退订旧主题，重新申请独立的下载。
+function receiveReportPackets(metadata) {
     const packets = Object.create(null);
     let receivedPacketCount = 0;
     const pushRequest = createRequest({PushVoucher: metadata.voucher});
     const sendPush = () => publishJson(TOPICS.reportPushRequest, pushRequest);
     let pushAcknowledged = false;
     const busyState = {count: 0, reportedAt: 0};
+    subscribe(metadata.topic, 1);
     try {
         // 必须先订阅报告主题再请求推送，避免首包在订阅完成前丢失。
         sendPush();
+        let lastProgress = task.monotonicMs();
         while (receivedPacketCount < metadata.packetCount || !pushAcknowledged) {
             task.checkCancelled();
+            if (task.monotonicMs() - lastProgress >= REPORT_IDLE_RETRY_MS) {
+                task.warning(`VCarEA 报告推送无进展，已接收 ${receivedPacketCount}/${metadata.packetCount} 包，`
+                    + `推送确认${pushAcknowledged ? "已收到" : "未收到"}，重新申请下载`);
+                return null;
+            }
             const message = receiveMessage(RECEIVE_POLL_INTERVAL_MS);
             if (message === null || message === undefined) {
                 continue;
@@ -236,8 +253,9 @@ export function downloadReport(reportPath, reportIndex, requestedTypes = []) {
                 }
                 const response = responseFromMessage(
                     message, TOPICS.reportPushResponse, pushRequest.ID);
-                if (response !== null) {
+                if (response !== null && !pushAcknowledged) {
                     pushAcknowledged = true;
+                    lastProgress = task.monotonicMs();
                 }
                 continue;
             }
@@ -253,39 +271,10 @@ export function downloadReport(reportPath, reportIndex, requestedTypes = []) {
             if (!Object.prototype.hasOwnProperty.call(packets, key)) {
                 packets[key] = packet.data;
                 receivedPacketCount += 1;
+                lastProgress = task.monotonicMs();
             }
         }
-        const report = assemblePackets(
-            packets, metadata.packetCount, metadata.byteCount);
-        // 实测 FileHashCode 为组包 ZIP 的 SHA-256；不匹配时告警但不阻断产物。
-        const sha256 = sha256Hex(report);
-        const hashVerified = metadata.fileHashCode === ""
-            ? null
-            : sha256.toLowerCase() === metadata.fileHashCode.toLowerCase();
-        if (hashVerified === false) {
-            task.warning(
-                `VCarEA 报告哈希不匹配：期望 ${metadata.fileHashCode}，`
-                + `实际 ${sha256}`);
-        }
-        fs.writeBytes(artifactUri, report);
-        task.publish(
-            "VCAREA_REPORT",
-            artifactUri,
-            `VCarEA 测试报告 ${index}`,
-            "application/zip",
-            `报告 ${index}/zip`,
-            `zip-${index}`);
-        task.info(`已下载 VCarEA ZIP 报告（${report.length} 字节）`);
-        const extracted = extractLegacyFormats(
-            artifactUri, index, requestedTypes);
-        return {
-            ArtifactUri: artifactUri,
-            Bytes: report.length,
-            Packets: metadata.packetCount,
-            FileHashCode: metadata.fileHashCode,
-            FileHashVerified: hashVerified,
-            Extracted: extracted,
-        };
+        return packets;
     } finally {
         try {
             unsubscribe(metadata.topic);
@@ -294,4 +283,36 @@ export function downloadReport(reportPath, reportIndex, requestedTypes = []) {
             task.warning(`退订 VCarEA 报告主题失败：${error.message}`);
         }
     }
+}
+
+function publishReport(report, metadata, artifactUri, index, requestedTypes) {
+    // 实测 FileHashCode 为组包 ZIP 的 SHA-256；不匹配时告警但不阻断产物。
+    const sha256 = sha256Hex(report);
+    const hashVerified = metadata.fileHashCode === ""
+        ? null
+        : sha256.toLowerCase() === metadata.fileHashCode.toLowerCase();
+    if (hashVerified === false) {
+        task.warning(
+            `VCarEA 报告哈希不匹配：期望 ${metadata.fileHashCode}，`
+            + `实际 ${sha256}`);
+    }
+    fs.writeBytes(artifactUri, report);
+    task.publish(
+        "VCAREA_REPORT",
+        artifactUri,
+        `VCarEA 测试报告 ${index}`,
+        "application/zip",
+        `报告 ${index}/zip`,
+        `zip-${index}`);
+    task.info(`已下载 VCarEA ZIP 报告（${report.length} 字节）`);
+    const extracted = extractLegacyFormats(
+        artifactUri, index, requestedTypes);
+    return {
+        ArtifactUri: artifactUri,
+        Bytes: report.length,
+        Packets: metadata.packetCount,
+        FileHashCode: metadata.fileHashCode,
+        FileHashVerified: hashVerified,
+        Extracted: extracted,
+    };
 }
