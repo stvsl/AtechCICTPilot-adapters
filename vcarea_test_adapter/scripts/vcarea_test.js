@@ -849,6 +849,14 @@ export function execute() {
         task.progress(progressInRange(55, 90, index + 1, selectedPlans.length));
         task.checkpoint();
     }
+    // 测试判定失败属于主阶段结果，必须在普通阶段结束时抛出，
+    // 不能留到收尾阶段才报告，否则平台会把真实失败原因归类为任务清理失败。
+    const failedPlans = executionResults
+        .filter((result) => result.Status === "failed")
+        .map((result) => result.Plan);
+    if (failedPlans.length > 0) {
+        throw new Error(`VCarEA 测试失败：${failedPlans.join("、")}`);
+    }
 }
 
 /** 阶段 8：下载文档规定的 ZIP 报告，发布结构化执行结果。 */
@@ -903,17 +911,10 @@ export function collectArtifacts() {
     }
     publishExecutionSummary();
     if (caseResults.summary.total) task.reportResult(caseResults.summary);
-    const failedPlans = executionResults
-        .filter((result) => result.Status === "failed")
-        .map((result) => result.Plan);
     task.progress(100);
-    if (failedPlans.length > 0 || collectionErrors.length > 0) {
-        const failures = [];
-        if (failedPlans.length > 0) {
-            failures.push(`VCarEA 测试失败：${failedPlans.join("、")}`);
-        }
-        failures.push(...collectionErrors);
-        throw new Error(failures.join("；"));
+    // 收尾阶段只报告报告收集本身的问题；Plan 已失败时主阶段错误由宿主优先保留。
+    if (collectionErrors.length > 0) {
+        throw new Error(collectionErrors.join("；"));
     }
 }
 

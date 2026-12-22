@@ -33,13 +33,14 @@ Connector 连接与 SDK 调用仍需向宿主/Connector SDK 传递正 int32 毫�
 | 连接 EA MQTT 服务 | `connect` | 使用 Connector 返回的 broker 参数连接，重试接入握手直至 VCarEA 返回登记成功 |
 | 打开工程并配置测试环境 | `configure` | 打开工程，探测后台初始化完成，配置 TCF/TBF，并通过 Plans 接口查询待执行 Plan |
 | 启动并等待实验环境就绪 | `startMeasurement` | 启动实验环境（启动应答即就绪，实测同步加载 XIL 环境）；随后对执行端口接口做一次有界观察并记录，不作为失败判据 |
-| 执行测试计划 | `execute` | 逐个打开、执行并等待 `Plan/Stop` 或 `Run/Stop` 后关闭选中的 Plan；`Case/Stop` 仅作为子 Case 明细采集 |
-| 收集测试报告 | `collectArtifacts` | 先等待 VCarEA 渲染报告目录（数据库先落盘、html/pdf/xlsx 稍后生成），再按 `Report/Download -> Report/Push` 流程下载 ZIP（校验 SHA-256），按需从 ZIP 中提取 html/pdf/xlsx，并发布 JSON 执行摘要 |
+| 执行测试计划 | `execute` | 逐个打开、执行并等待 `Plan/Stop` 或 `Run/Stop` 后关闭选中的 Plan；`Case/Stop` 仅作为子 Case 明细采集；全部选中 Plan 执行完后，存在失败 Plan 时在本阶段抛出真实测试失败 |
+| 收集测试报告 | `collectArtifacts` | 先等待 VCarEA 渲染报告目录（数据库先落盘、html/pdf/xlsx 稍后生成），再按 `Report/Download -> Report/Push` 流程下载 ZIP（校验 SHA-256），按需从 ZIP 中提取 html/pdf/xlsx，并发布 JSON 执行摘要；失败或取消后仍补收报告，只把报告收集错误作为收尾错误 |
 | 清理 | `cleanup` | 停止活动 Plan，关闭 Plan、实验环境和工程，断开 MQTT，并停止本次插件启动的 VCarEA |
 
 报告收集与清理均位于 `post.always`，按先收集、后关闭资源的顺序执行。
 失败、超时或取消后也会停止活动 Plan、保留已收到的报告目录与事件，并尝试下载
-部分报告；即使停止或下载再次失败，JSON 摘要也会先行落盘。原始失败不会被收尾错误覆盖。
+部分报告；即使停止或下载再次失败，JSON 摘要也会先行落盘。Plan 测试失败由
+`execute` 主阶段抛出，报告收集失败仅保留在收尾错误中；原始失败不会被收尾错误覆盖。
 
 EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结束；收到 `Case/Stop`
 不会停止包含它的 Plan。到达 Plan 边界后才确认暂停，继续后再执行下一项。
