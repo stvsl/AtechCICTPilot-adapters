@@ -24,6 +24,8 @@ export const REPORT_IDLE_RETRY_MS = 15000;
 const PROJECT_CONFIGURATION_RETRY_INTERVAL_MS = 1000;
 const PROBE_REPORT_INTERVAL_MS = 3000;
 const RECEIVE_POLL_INTERVAL_MS = 250;
+const EXECUTOR_PROBE_INTERVAL_MS = 1000;
+const EXECUTOR_EXIT_GRACE_MS = 15000;
 
 // 实测 VCarEA 1.8.4.0826：宿主同一时刻只处理一个业务接口，并发请求会被立即
 // 拒绝（`Code=1`、消息“其他接口正在工作，请稍后重试！”），且该拒绝应答不复用
@@ -461,7 +463,7 @@ export function reportBusyRetry(state, responseTopic, hostMessage) {
         + `${hostMessage}（稍后自动重发）`);
 }
 
-function waitForResponse(responseTopic, requestId, accept, resend, onBusy, remaining = null) {
+function waitForResponse(responseTopic, requestId, accept, resend, onBusy, remaining = null, checkExecutor = null) {
     requireConnected();
     const busyState = {count: 0, reportedAt: 0};
     // 无应答只重试接入登记和获取报告下载信息，保留原 ID 接受迟到应答。
@@ -470,6 +472,7 @@ function waitForResponse(responseTopic, requestId, accept, resend, onBusy, remai
     let sentAt = retryMs ? task.monotonicMs() : 0;
     while (true) {
         task.checkCancelled();
+        if (checkExecutor) checkExecutor();
         if (retryMs && task.monotonicMs() - sentAt >= retryMs) {
             if (responseTopic === TOPICS.reportDownloadResponse) {
                 task.info("尚未收到 VCarEA 报告下载应答，重新请求下载信息");
@@ -509,16 +512,12 @@ export function request(requestTopic,
                         responseTopic,
                         data,
                         accept = null,
-                        onBusy = null) {
-    return requestWithin(requestTopic, responseTopic, data, accept, onBusy);
-}
-
-// 发布、忙重试和接收持续进行，直到收到应答、出现非重试错误或任务取消。
-export function requestWithin(requestTopic, responseTopic, data, accept = null, onBusy = null) {
+                        onBusy = null,
+                        checkExecutor = null) {
     const requestData = createRequest(data);
     const resend = () => publishJson(requestTopic, requestData);
     resend();
-    return waitForResponse(responseTopic, requestData.ID, accept, resend, onBusy);
+    return waitForResponse(responseTopic, requestData.ID, accept, resend, onBusy, null, checkExecutor);
 }
 
 // 仅用于收尾的停止与关闭指令。发布和等待共用一份预算，不因无应答重复下发。
@@ -814,6 +813,65 @@ export function reportEventsSince(index) {
     };
 }
 
+// 执行应答可能晚于管理器启动。请求前取基线，两段等待共享同一次观察。
+// 只有观察到本轮启动、随后连续退出且没有结束事件，才判为中断。
+export function watchPlanExecutor(probe, startIndex) {
+    let absent = false;
+    let observed = false;
+    let missingSince = null;
+    let nextProbe = 0;
+    let warned = false;
+    let scanned = startIndex;
+    let caseStops = 0;
+    let stopped = false;
+    function check() {
+        if (stopped) return;
+        const now = task.monotonicMs();
+        if (now < nextProbe) return;
+        nextProbe = now + EXECUTOR_PROBE_INTERVAL_MS;
+        while (scanned < reportEvents.length) {
+            const topic = reportEvents[scanned++].Topic;
+            if (topic === REPORT_TOPICS.planStop || topic === REPORT_TOPICS.runStop) {
+                stopped = true;
+                return;
+            }
+            if (topic === REPORT_TOPICS.caseStop) ++caseStops;
+        }
+        let running;
+        try {
+            running = probe();
+        } catch (error) {
+            task.checkCancelled();
+            if (!warned) {
+                task.warning(`无法查询 VCarEA 执行管理器，继续等待结束事件：${error.message}`);
+                warned = true;
+            }
+        }
+        if (running !== false) {
+            if (running === true && absent && !observed) {
+                observed = true;
+                task.info("已观察到本轮 VCarEA 执行管理器启动");
+            }
+            // 查询失败、无法观察或进程恢复都打断连续缺失。
+            missingSince = null;
+            return;
+        }
+        absent = true;
+        if (!observed) return;
+        if (missingSince === null) {
+            missingSince = now;
+            task.warning("VCarEA 执行管理器已退出，等待迟到的计划结束事件");
+        } else if (now - missingSince >= EXECUTOR_EXIT_GRACE_MS) {
+            const error = new Error("VCarEA 执行管理器已退出 15 秒，未收到 Plan/Stop 或 Run/Stop，"
+                + `已收到 ${caseStops} 条 Case/Stop。请检查 VCarEA 日志中的无效用例、信号映射和执行器异常。`);
+            error.name = "ExecutorExitedError";
+            throw error;
+        }
+    }
+    check();
+    return check;
+}
+
 /**
  * 等待当前 Plan 执行结束。
  *
@@ -821,7 +879,7 @@ export function reportEventsSince(index) {
  * 仅接受 Plan/Stop 或 Run/Stop。先扫描缓冲区里已有的终止事件，再继续接收；
  * 收到首个终止事件后保留固定的 500 毫秒收尾窗口吸纳迟到事件；不设总等待时限。
  */
-export function waitForPlanStop(startIndex) {
+export function waitForPlanStop(startIndex, checkExecutor = null) {
     const settleMs = DEFAULT_REPORT_EVENT_SETTLE_MS;
     let stopObservedAt = null;
     let scanned = startIndex;
@@ -846,6 +904,7 @@ export function waitForPlanStop(startIndex) {
                 && task.monotonicMs() - stopObservedAt >= settleMs) {
             return;
         }
+        if (stopObservedAt === null && checkExecutor) checkExecutor();
         if (stopObservedAt === null && task.monotonicMs() - lastLog >= 15000) {
             task.info(`已收到 ${caseStops} 条 Case/Stop，仍在等待 Plan/Stop 或 Run/Stop`);
             lastLog = task.monotonicMs();

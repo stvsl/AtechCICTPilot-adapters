@@ -7,6 +7,7 @@ import * as task from "@atech/task";
 import {
     cleanupConnector,
     ensureVcareaProcessRunning,
+    executorManagerRunning,
     launchVcarea,
     readConnectorMqttConfiguration,
 } from "./vcarea/connector.js";
@@ -27,6 +28,7 @@ import {
     waitForProjectConfigurations,
     waitForProjectPlans,
     waitForPlanStop,
+    watchPlanExecutor,
 } from "./vcarea/protocol.js";
 import { downloadReport } from "./vcarea/report.js";
 import * as taskCase from "@atech/task/case";
@@ -832,18 +834,20 @@ export function execute() {
             activeExecutionResult.ContainedCases = responseArray(openedPlan, "");
             task.info(
                 `执行 VCarEA Plan ${index + 1}/${selectedPlans.length}：`
-                + `${selected.Path}（包含 ${activeExecutionResult.ContainedCases.length} 个 Case）`);
+                + `${selected.Path}（返回 ${activeExecutionResult.ContainedCases.length} 个计划条目，含分组）`);
+            activeEventStart = reportEventCount();
+            const checkExecutor = watchPlanExecutor(executorManagerRunning, activeEventStart);
             caseResults.start("vcarea", selected.nodeId);
             activePlanExecuting = true;
             const response = request(
                 TOPICS.planExecuteRequest,
                 TOPICS.planExecuteResponse,
-                executionRequestData(activePlanPath));
+                executionRequestData(activePlanPath), null, null, checkExecutor);
             activeExecutionResult.Response = response;
             activeExecutionResult.ReportPath = String(
                 response && response.Data && response.Data.ReportPath || "").trim();
             // 子 Case 的停止事件不能结束 Plan；只等待 Plan/Stop 或 Run/Stop。
-            waitForPlanStop(activeEventStart);
+            waitForPlanStop(activeEventStart, checkExecutor);
             activePlanExecuting = false;
             const snapshot = reportEventsSince(activeEventStart);
             activeExecutionResult.ReportEvents = snapshot.Events;
@@ -854,6 +858,11 @@ export function execute() {
                 "", selected.casePath);
         } catch (error) {
             activeExecutionResult.Error = String(error.message || error);
+            if (error.name === "ExecutorExitedError") {
+                // 没有厂商判定，结束本地计时并保留中断原因，不计入通过或失败用例。
+                caseResults.finish("vcarea", selected.nodeId, baseName(selected.Path),
+                    "none", activeExecutionResult.Error, selected.casePath);
+            }
             throw error;
         }
         closeActivePlan();

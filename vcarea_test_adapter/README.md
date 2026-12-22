@@ -8,13 +8,13 @@ Plan 正常结束后，失败判定保留在测试结果中，仍继续收集报
 ## 运行前提与快速开始
 
 需要 Windows、VCarEA、Connector SDK、.NET 隔离 worker 及启用 CLI / MQTT / DLL.NET
-能力的客户端。Connector 包装库位于 `scripts/vcarea/connector_sdk/`。
+能力的客户端。执行管理器退出检测需要支持 `cli.isChildRunning` 的客户端和 worker。
+Connector 包装库位于 `scripts/vcarea/connector_sdk/`。
 
 在仓库根目录构建：
 
 ```sh
-cmake --preset=dev-fast
-cmake --build --preset=dev-fast --target plugin_vcarea_test_adapter
+python -B tools/plugin_dev.py build --source src/adapter/vcarea_test_adapter
 ```
 
 在 GUI 或 TUI 中导入并启用生成的包，按需设置 `VCAR_EA_SOFTWARE_PATH`。

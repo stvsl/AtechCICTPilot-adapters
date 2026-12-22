@@ -32,7 +32,7 @@ Connector 只读连接发现以可重试的短请求执行：SDK 内部 RPC 和 
 | 获取 MQTT 连接配置 | `readMqttConfig` | 调用 `TryGetConnectionInfo`，发布旧版 `MQTT_CONFIG` 产物，并把实际连接参数交给 MQTT 阶段 |
 | 连接 EA MQTT 服务 | `connect` | 使用 Connector 返回的 broker 参数连接，重试接入握手直至 VCarEA 返回登记成功 |
 | 打开工程并配置测试环境 | `configure` | 打开工程，探测后台初始化完成，配置 TCF/TBF，并通过 Plans 接口查询待执行 Plan |
-| 启动并等待实验环境就绪 | `startMeasurement` | 启动实验环境（启动应答即就绪，实测同步加载 XIL 环境）；随后对执行端口接口做一次有界观察并记录，不作为失败判据 |
+| 启动并等待实验环境就绪 | `startMeasurement` | 启动实验环境（启动应答即就绪，实测同步加载 XIL 环境），等待环境稳定 |
 | 执行测试计划 | `execute` | 逐个执行 Plan，等待 `Plan/Stop` 或 `Run/Stop` 后关闭。失败判定计入用例统计和摘要，继续执行后续计划 |
 | 收集测试报告 | `collectArtifacts` | 在可取消的普通阶段等待渲染，经 `Report/Download` 和 `Report/Push` 下载 ZIP，校验 SHA-256、提取所选格式并发布 JSON 摘要。收集错误由本阶段报告 |
 | 清理 | `cleanup` | 停止活动 Plan，关闭 Plan、实验环境和工程，断开 MQTT，并停止本次插件启动的 VCarEA |
@@ -44,6 +44,12 @@ Connector 只读连接发现以可重试的短请求执行：SDK 内部 RPC 和 
 EA 协议只提供执行和停止，暂停请求会等待当前 Plan 完整结束；收到 `Case/Stop`
 不会停止包含它的 Plan。到达 Plan 边界后才确认暂停，继续后再执行下一项。
 每个 `Case/Stop` 和 Plan 完成会重置宿主节点预算。等待结束事件期间每 15 秒报告一次进度。
+
+执行请求前通过 `cli.isChildRunning` 记录本次启动的 VCarEA 是否已有直接子进程
+`VCarEAExecutorMgmt.exe`。等待执行应答及结束事件时每秒观察一次，只有确认管理器
+从无到有，随后连续消失 15 秒且没有收到计划结束事件，才将该次执行记为中断。
+此时保留已有事件，停止和关闭仍走清理阶段。请检查 VCarEA 日志中的 `is invalid`
+及映射路径告警。附加模式、进程查询失败或未确认管理器启动时，不根据耗时推断结束。
 
 ## 任务输入
 

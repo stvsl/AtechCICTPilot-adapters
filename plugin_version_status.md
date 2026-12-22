@@ -30,9 +30,9 @@
     },
     {
       "package_id": "vcarea_test_adapter",
-      "base_version": "1.3.11",
+      "base_version": "1.3.12",
       "build_number": 1,
-      "content_sha256": "3eb18be7b17fc7b3050329dfbc036a838e5df50362ac8b75dff5a5e0fdbd82de"
+      "content_sha256": "2af5a2bfe65b578cf1b786f2f4d1d921ec2de0d1982c22d15c67e585a91e1951"
     },
     {
       "package_id": "ExcelModifyTest",

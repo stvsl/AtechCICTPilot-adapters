@@ -69,7 +69,9 @@ const protocolStub = "data:text/javascript," + encodeURIComponent(`
     }
     export function waitForProjectConfigurations() { return {Configurations: []}; }
     export function waitForProjectPlans() { return {Plans: []}; }
+    export function watchPlanExecutor() { return () => {}; }
     export function waitForPlanStop() {
+        if (state.executorExited) throw Object.assign(new Error("执行管理器已退出"), {name: "ExecutorExitedError"});
         if (state.interrupted) throw new Error("Cancelled");
     }
     export function requestCleanup(topic, responseTopic, data) {
@@ -80,6 +82,7 @@ const protocolStub = "data:text/javascript," + encodeURIComponent(`
 const connectorStub = "data:text/javascript," + encodeURIComponent(`
     export function cleanupConnector() {}
     export function ensureVcareaProcessRunning() {}
+    export function executorManagerRunning() { return null; }
     export function launchVcarea() {}
     export function readConnectorMqttConfiguration() { return {}; }
 `);
@@ -167,6 +170,7 @@ function planState(statusEvents) {
     taskState.reports.length = 0;
     taskState.cancelled = false;
     protocolState.interrupted = false;
+    protocolState.executorExited = false;
     protocolState.stops = 0;
     files.rendering = false;
     files.summary = null;
@@ -213,6 +217,19 @@ test("只有 Case/Stop 时取消执行，收尾请求停止并保存中断状态
     assert.equal(files.summary.Plans[0].ReportEvents.length, 1);
     assert.equal(reportState.calls, 0);
     assert.equal(taskState.cancelled, false);
+});
+
+test("执行管理器退出缺失终止事件时保留中断原因和事件，不能把单个 Case 判为整个计划通过", () => {
+    planState([{Topic: "KY/VCar/EA/TestReport/Case/Stop", Data: {CaseFailCount: 0}}]);
+    protocolState.executorExited = true;
+    assert.throws(() => vcarea.execute(), /执行管理器已退出/);
+    assert.equal(vcarea.__vcareaState().caseResults.running.size, 0);
+    vcarea.cleanup();
+    assert.equal(files.summary.Status, "interrupted");
+    assert.equal(files.summary.Plans[0].ReportEvents.length, 1);
+    assert.match(files.summary.Plans[0].Error, /执行管理器已退出/);
+    assert.equal(taskState.reports.length, 0);
+    assert.equal(reportState.calls, 0);
 });
 
 test("报告渲染中取消后立即退出，清理保留已有判定且不重新下载", () => {

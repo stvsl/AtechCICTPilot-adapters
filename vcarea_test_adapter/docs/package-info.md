@@ -2,7 +2,7 @@
 
 本文说明 [PackageInfo.json](../PackageInfo.json) 的任务输入、用例提供器声明与工位属性，
 对应当前源码清单：`ManifestVersion = 2`、`PackageId = vcarea_test_adapter`、
-`PackageVersion = 1.3.11`。清单描述插件提供的能力、输入和允许调用的接口。
+`PackageVersion = 1.3.12`。清单描述插件提供的能力、输入和允许调用的接口。
 具体执行阶段与协议细节见[执行说明](execution.md)。
 
 ## 基本信息

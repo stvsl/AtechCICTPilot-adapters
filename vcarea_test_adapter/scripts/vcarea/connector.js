@@ -184,6 +184,12 @@ function probeConnectionServiceKey(key) {
     }
 }
 
+// 只检查本次启动的 VCarEA 的直接子进程。附加模式没有可信的父进程句柄。
+export function executorManagerRunning() {
+    if (processHandle === null) return null;
+    return cli.isChildRunning(processHandle, "VCarEAExecutorMgmt.exe");
+}
+
 /** 检查由适配器启动的 VCarEA 进程是否异常退出。 */
 export function ensureVcareaProcessRunning() {
     if (processHandle === null || cli.isRunning(processHandle)) {

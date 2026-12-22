@@ -54,7 +54,7 @@ registerHooks({
 const {clock} = await import(stub);
 const {
     TOPICS, REPORT_TOPICS, initializeProtocol, connectEaApi, request,
-    waitForPlanStop, waitForProjectConfigurations, waitForProjectPlans,
+    waitForPlanStop, watchPlanExecutor, waitForProjectConfigurations, waitForProjectPlans,
     configureProjectConfiguration, requestReportDownload, requestCleanup,
 } = await import("../vcarea_test_adapter/scripts/vcarea/protocol.js");
 const {downloadReport} = await import("../vcarea_test_adapter/scripts/vcarea/report.js");
@@ -67,6 +67,7 @@ const openProject = () => request(TOPICS.projectRequest, TOPICS.projectResponse,
 const HOST_TIMEOUT = 2147483647;
 
 test.beforeEach(() => {
+    initializeProtocol();
     Object.assign(clock, {now: 0, cost: 20, sent: [], replies: [], cancelAt: 90000,
         unsubscribed: [], output: null});
 });
@@ -177,6 +178,56 @@ test("等待 Plan 期间 Case/Stop 不结束 Plan，Plan/Stop 后收尾窗口结
     const before = clock.now;
     waitForPlanStop(0);
     assert.ok(clock.now - before >= 500);
+});
+
+const reportEvent = topic => ({topic, cost: 0, payload: new TextEncoder().encode("{}")});
+const executor = () => clock.now >= 1000 && clock.now < 3000;
+
+test("执行应答前观察到本轮管理器，收到一条子用例后退出，结束事件缺失时中断", () => {
+    const check = watchPlanExecutor(executor, 0);
+    clock.replies.push(...Array(8).fill(null), reportEvent(REPORT_TOPICS.caseStop),
+        ...Array(8).fill(null), {topic: TOPICS.planExecuteResponse, cost: 1});
+    request(TOPICS.planExecuteRequest, TOPICS.planExecuteResponse, {OperationType: 0}, null, null, check);
+    assert.throws(() => waitForPlanStop(0, check), error =>
+        error.name === "ExecutorExitedError" && error.message.includes("1 条 Case/Stop"));
+    assert.ok(clock.now >= 18000 && clock.now < 19000);
+    assert.equal(clock.sent.length, 1);
+});
+
+test("执行应答和结束事件都缺失时也检测到退出，不重复启动", () => {
+    const check = watchPlanExecutor(executor, 0);
+    assert.throws(() => request(TOPICS.planExecuteRequest, TOPICS.planExecuteResponse,
+        {OperationType: 0}, null, null, check), {name: "ExecutorExitedError"});
+    assert.equal(clock.sent.length, 1);
+});
+
+test("退出观察期间收到 Run/Stop，等待应答和收尾期间不误报", () => {
+    const check = watchPlanExecutor(executor, 0);
+    clock.replies.push(...Array(68).fill(null), reportEvent(REPORT_TOPICS.runStop),
+        ...Array(12).fill(null), {topic: TOPICS.planExecuteResponse, cost: 1});
+    request(TOPICS.planExecuteRequest, TOPICS.planExecuteResponse, {OperationType: 0}, null, null, check);
+    waitForPlanStop(0, check);
+    assert.ok(clock.now >= 20500);
+});
+
+test("未见新管理器、上一轮残留或附加模式不能根据等待时长推断中断", () => {
+    for (const probe of [() => false, () => clock.now < 3000, () => null, () => clock.now >= 1000]) {
+        clock.now = 0;
+        clock.cancelAt = 60000;
+        const check = watchPlanExecutor(probe, 0);
+        assert.throws(() => waitForPlanStop(0, check), /Cancelled/);
+        assert.equal(clock.now, 60000);
+    }
+});
+
+test("管理器重新出现或查询失败，连续退出观察从头计算", () => {
+    const check = watchPlanExecutor(() => {
+        if (clock.now === 28000) throw new Error("PROCESS_QUERY_FAILED");
+        return executor() || clock.now === 16000;
+    }, 0);
+    clock.replies.push(...Array(160).fill(null), reportEvent(REPORT_TOPICS.planStop));
+    waitForPlanStop(0, check);
+    assert.equal(clock.now, 40500);
 });
 
 const configurations = (name = "Test") => ({
