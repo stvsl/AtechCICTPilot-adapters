@@ -29,7 +29,10 @@ const caseStub = "data:text/javascript," + encodeURIComponent(`
 const fsStub = "data:text/javascript," + encodeURIComponent(`
     export const files = {summary: null, rendering: false};
     export function writeText(uri, text) { files.summary = JSON.parse(text); }
+    export function exists(uri) { return uri === "workspace://vcarea-test/project/.hlt/App/42"; }
+    export function readText(uri) { return files.packs.find(pack => pack.uri === uri).content; }
     export function list(uri) {
+        if (uri.endsWith("/.hlt/App/42")) return files.packs;
         if (files.rendering) return [];
         return ["report.html", "report.pdf", "report.xlsx"].map(name => ({
             type: "file", name, uri: uri + "/" + name, size: 1, modifiedAt: 1, createdAt: 1,
@@ -133,6 +136,8 @@ registerHooks({
                 executionResults = state.executionResults || [];
                 reportTypes = state.reportTypes || [];
                 projectRootUri = state.projectRootUri || "";
+                projectFileUri = projectRootUri + "/Example.hlt";
+                launchedPid = 42;
                 reportBaseline = state.reportBaseline === undefined ? null : state.reportBaseline;
                 collectionErrors = state.collectionErrors || [];
                 activeExecutionResult = state.activeExecutionResult || null;
@@ -173,6 +178,7 @@ function planState(statusEvents) {
     protocolState.executorExited = false;
     protocolState.stops = 0;
     files.rendering = false;
+    files.packs = [];
     files.summary = null;
     reportState.failDownload = false;
     reportState.calls = 0;
@@ -230,6 +236,33 @@ test("执行管理器退出缺失终止事件时保留中断原因和事件，�
     assert.match(files.summary.Plans[0].Error, /执行管理器已退出/);
     assert.equal(taskState.reports.length, 0);
     assert.equal(reportState.calls, 0);
+});
+
+const dataPack = (number, modifiedAt, name) => ({
+    type: "file", name: "TestDataPack.tdp", modifiedAt,
+    uri: `workspace://vcarea-test/project/.hlt/App/42/${number}/TestDataPack.tdp`,
+    content: `<TestDataPack><InvalidCaseItems>
+        <InvalidCaseItem><ID>case</ID><Name>${name}</Name><RefPath>../ignored</RefPath></InvalidCaseItem>
+        <InvalidCaseItem><ID>other</ID><Name>other plan</Name></InvalidCaseItem>
+        </InvalidCaseItems></TestDataPack>`,
+});
+
+test("执行中断时只报告本次清单中与 Plan 条目 ID 一致的无效用例", () => {
+    planState([]);
+    protocolState.executorExited = true;
+    files.packs = [dataPack(10, 1000, "旧用例"), dataPack(11, Date.now() + 5000, "转向灯&amp;灯光")];
+    assert.throws(() => vcarea.execute(), /判定 1 个用例无效：转向灯&灯光/);
+    vcarea.cleanup();
+    assert.deepEqual(files.summary.Plans[0].InvalidCases, [{CaseID: "case", Name: "转向灯&灯光"}]);
+});
+
+test("本轮清单归属有歧义时不猜测用例，不掩盖原有中断错误", () => {
+    planState([]);
+    protocolState.executorExited = true;
+    files.packs = [dataPack(10, Date.now() + 5000, "甲"), dataPack(11, Date.now() + 5000, "乙")];
+    assert.throws(() => vcarea.execute(), {message: "执行管理器已退出"});
+    vcarea.cleanup();
+    assert.equal(files.summary.Plans[0].InvalidCases, undefined);
 });
 
 test("报告渲染中取消后立即退出，清理保留已有判定且不重新下载", () => {

@@ -62,6 +62,7 @@ let reportBaseline = null;
 let projectRootUri = "";
 let projectFileUri = "";
 let projectPath = "";
+let launchedPid = null;
 let configuredWorkDirectory = "";
 let deviceConfigurationPath = "";
 let projectOpened = false;
@@ -228,6 +229,7 @@ function resetExecutionState() {
     projectRootUri = "";
     projectFileUri = "";
     projectPath = "";
+    launchedPid = null;
     configuredWorkDirectory = "";
     deviceConfigurationPath = "";
     projectOpened = false;
@@ -720,6 +722,7 @@ export function prepare(projectPackage) {
 export function launch() {
     requirePrepared();
     const result = launchVcarea(optionBoolean("AttachExisting", false));
+    launchedPid = result.Started ? result.Pid : null;
     task.progress(15);
     return result;
 }
@@ -803,6 +806,50 @@ export function startMeasurement() {
     task.progress(55);
 }
 
+// VCarEA 1.8.4 会在启动执行器时写入本轮无效用例清单。只读本进程新生成的文件，
+// 且必须与打开 Plan 时返回的条目 ID 对应。文件里的 RefPath 绝不用于访问磁盘。
+function rejectedCases(result, requestedAt) {
+    if (!Number.isSafeInteger(launchedPid) || launchedPid <= 0 || requestedAt === null) return [];
+    const directory = projectFileUri.slice(0, projectFileUri.lastIndexOf("/"));
+    const root = `${directory}/.hlt/App/${launchedPid}`;
+    const ids = new Set(result.ContainedCases.map(item => item?.CaseID).filter(Boolean));
+    if (!ids.size || !fs.exists(root)) return [];
+    const packs = fs.list(root, true).filter(entry => entry.type === "file" && entry.uri.startsWith(root + "/")
+        && entry.name === "TestDataPack.tdp"
+        && /^\d+\/TestDataPack\.tdp$/.test(entry.uri.slice(root.length + 1))
+        && entry.modifiedAt?.valueOf() >= requestedAt);
+    if (packs.length !== 1) return [];
+    const xml = fs.readText(packs[0].uri);
+    if (!xml.includes("</TestDataPack>") || /<!DOCTYPE|<!ENTITY/i.test(xml)) return [];
+    const items = [];
+    for (const block of xml.split("<InvalidCaseItem>").slice(1)) {
+        const end = block.indexOf("</InvalidCaseItem>");
+        if (end < 0) return [];
+        const body = block.slice(0, end);
+        const id = /<ID>([^<]+)<\/ID>/.exec(body)?.[1];
+        const name = /<Name>([^<]+)<\/Name>/.exec(body)?.[1];
+        if (ids.has(id) && name) {
+            items.push({CaseID: id, Name: name.replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+                .replace(/&amp;/g, "&")});
+        }
+    }
+    return items;
+}
+
+function describeExecutorExit(error, result, requestedAt) {
+    try {
+        const items = rejectedCases(result, requestedAt);
+        if (!items.length) return;
+        result.InvalidCases = items;
+        const names = items.slice(0, 8).map(item => item.Name).join("、");
+        error.message = `VCarEA 判定 ${items.length} 个用例无效：${names}`
+            + (items.length > 8 ? " 等" : "") + "。" + error.message;
+    } catch (readError) {
+        task.checkCancelled();
+        task.warning(`未能读取本轮 VCarEA 无效用例清单：${readError.message}`);
+    }
+}
+
 /** 阶段 7：依次打开并执行选中的 Plan，保留接口应答及报告事件状态。 */
 export function execute() {
     if (!environmentStarted) {
@@ -824,6 +871,7 @@ export function execute() {
         };
         // 先登记执行状态，任何请求失败或运行时中断都不能丢弃当前 Plan。
         executionResults.push(activeExecutionResult);
+        let requestedAt = null;
         try {
             // 请求未返回前无法判断 EA 是否已经打开 Plan，因此在发送前进入待清理状态。
             activePlanMayBeOpen = true;
@@ -839,6 +887,7 @@ export function execute() {
             const checkExecutor = watchPlanExecutor(executorManagerRunning, activeEventStart);
             caseResults.start("vcarea", selected.nodeId);
             activePlanExecuting = true;
+            requestedAt = Date.now();
             const response = request(
                 TOPICS.planExecuteRequest,
                 TOPICS.planExecuteResponse,
@@ -857,8 +906,10 @@ export function execute() {
                 activeExecutionResult.Status === "completed" ? "none" : activeExecutionResult.Status,
                 "", selected.casePath);
         } catch (error) {
+            const exited = error.name === "ExecutorExitedError";
+            if (exited) describeExecutorExit(error, activeExecutionResult, requestedAt);
             activeExecutionResult.Error = String(error.message || error);
-            if (error.name === "ExecutorExitedError") {
+            if (exited) {
                 // 没有厂商判定，结束本地计时并保留中断原因，不计入通过或失败用例。
                 caseResults.finish("vcarea", selected.nodeId, baseName(selected.Path),
                     "none", activeExecutionResult.Error, selected.casePath);
