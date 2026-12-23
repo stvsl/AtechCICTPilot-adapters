@@ -92,7 +92,8 @@ git clone https://github.com/stvsl/AtechCICTPilot-adapters.git
 ## 构建与验证
 
 ```sh
-python3 tools/plugin_pack.py build --all              # 打包全部插件
+python3 tools/plugin_pack.py build --all              # 检查全部插件，跳过未变且归档完整的插件
+python3 tools/plugin_pack.py build --all --force      # 强制重写全部归档
 python3 tools/plugin_pack.py build --source hello_world_adapter
 python3 tools/plugin_pack.py build --source hello_world_adapter --dry-run
 python3 tools/plugin_pack.py verify                    # 账本与已提交产物是否一致
@@ -104,6 +105,13 @@ node --test tests/canoe_test_hello_world_parity.test.mjs   # 两个适配器解�
 node --test tests/canoe_test_verdicts.test.mjs             # CANoe Verdict 枚举映射夹具（需 Node 18+）
 node --test tests/canoe_test_report_files.test.mjs         # CANoe 报告发现与稳定快照夹具（需 Node 18+）
 ```
+
+`build --all` 默认启用 `--if-needed`。源码指纹与账本一致、已有归档与候选包逐字节相同时，
+回执为 `skipped`，不写归档或账本。仅归档缺失或损坏时按原轮次补包（`restored`）。
+`--dry-run --json` 可预览 `skipped`；`--force` 优先于跳过。单插件按需构建须显式加 `--if-needed`。
+
+Windows 与 Linux 使用相同的文本快照：已知 UTF-8 文本（含打包器自身）将 CRLF 统一为 LF，
+不改写源文件。二进制、未知类型及插件根目录 `reports/` 内的原始报告保留原字节。
 
 产物只落在 `build/plugins/<PackageId>-<基础版本_四位轮次>.cictplugin`：每个插件在
 `build/` 下始终只保留一个最新归档，旧轮次归档在打包成功后删除，展开目录、回执与

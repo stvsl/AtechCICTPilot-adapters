@@ -56,6 +56,11 @@ DSL_BYTES_LIMIT = 1024 * 1024
 SOURCE_ONLY = {".cict-debug.json", DSL_ENTRY, "debug-map.json", WORKFLOW_ENTRY}
 # 构建产物与本地调试配置：不参与内容摘要，重跑不应推进轮次。
 GENERATED_ONLY = {".cict-debug.json", "debug-map.json", WORKFLOW_ENTRY}
+# 只规范化已知的文本输入，未知资源即使恰好能解码为 UTF-8 也按原字节分发。
+TEXT_SUFFIXES = {
+    ".cjs", ".cs", ".css", ".groovy", ".html", ".js", ".json", ".license", ".md", ".mjs",
+    ".ps1", ".py", ".svg", ".ts", ".txt", ".xml", ".yaml", ".yml",
+}
 
 SAFE_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 BASE_VERSION = re.compile(r"^[0-9]+[.][0-9]+[.][0-9]+(?:-[0-9A-Za-z.-]+)?$")
@@ -778,6 +783,18 @@ def checked_source(source: Path) -> Path:
     return root
 
 
+def input_bytes(path: Path) -> bytes:
+    """已有工作树和独立源码目录可能仍有 CRLF；摘要和归档必须使用同一份字节。"""
+    data = path.read_bytes()
+    if path.suffix.lower() not in TEXT_SUFFIXES or b"\r\n" not in data or b"\0" in data:
+        return data
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data
+    return data.replace(b"\r\n", b"\n")
+
+
 def snapshot(source: Path) -> dict[str, bytes]:
     """源码快照只读取插件目录内的普通文件。"""
     root = checked_source(source)
@@ -805,7 +822,8 @@ def snapshot(source: Path) -> dict[str, bytes]:
                 or relative.lower().endswith(".pyc")
                 or parts[-1] in GENERATED_ONLY):
             continue
-        files[relative] = path.read_bytes()
+        # 随包的原始报告是测试素材，不改写其中的 HTML 或 XML。
+        files[relative] = path.read_bytes() if parts[0] == "reports" else input_bytes(path)
     for path, data in files.items():
         if distributed(path) and path.endswith((".js", ".mjs")):
             for name in local_alias_imports(data):
@@ -824,11 +842,7 @@ def content_fingerprint(files: dict[str, bytes]) -> str:
     digest = hashlib.sha256()
     entries: list[tuple[str, bytes]] = [("adapter/" + name, data)
                                         for name, data in files.items()]
-    tools = Path(__file__).resolve().parent
-    for name in ("plugin_pack.py",):
-        path = tools / name
-        if path.is_file():
-            entries.append(("tools/" + name, path.read_bytes()))
+    entries.append(("tools/plugin_pack.py", input_bytes(Path(__file__))))
     for name, data in sorted(entries):
         digest.update(name.encode("utf-8") + b"\0")
         digest.update(hashlib.sha256(data).digest())
@@ -988,7 +1002,7 @@ def save_ledger(path: Path, data: dict) -> None:
     body = json.dumps(data, ensure_ascii=False, indent=2)
     text = LEDGER_PREFIX + body + LEDGER_SUFFIX
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(text, encoding="utf-8")
+    temporary.write_bytes(text.encode("utf-8"))
     temporary.replace(path)
 
 
@@ -1079,13 +1093,10 @@ def write_receipt(path: Path, document: dict) -> None:
                     encoding="utf-8")
 
 
-def outputs_current(report: dict, data: bytes) -> bool:
-    """--if-needed 判定：归档已存在且与当前内容逐字节一致才复用。
-
-    build/ 下只有归档本身，因此这里只校验归档；展开目录与回执不再落盘。
-    """
-    archive = Path(report["archive"])
-    return archive.is_file() and checksum(archive.read_bytes()) == checksum(data)
+def outputs_current(archive: Path, data: bytes) -> bool:
+    """账本不保存归档摘要，复用前须比对完整的确定性归档，不能只看文件名。"""
+    return (archive.is_file() and archive.stat().st_size == len(data)
+            and archive.read_bytes() == data)
 
 
 def validate_with_host(executable: Path, data: bytes) -> None:
@@ -1166,45 +1177,42 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
         # 中间物一律写入系统临时目录，随本次构建结束一起清理。
         plugins = output_root / "plugins"
         archive_path = plugins / f"{package_id}-{package_version}.cictplugin"
-        report.update({"archive": str(archive_path), "skipped": False, "warnings": []})
-        if dry_run:
-            report.update({"dry_run": True, "archive_bytes": len(data),
-                           "archive_sha256": checksum(data)})
-            return report
-        if snapshot(source) != current["files"]:
+        if not dry_run and snapshot(source) != current["files"]:
             raise contract("plugin sources changed during build")
-        if if_needed and not current["changed"] and outputs_current(report, data):
-            report["skipped"] = True
+        # 按需预览也要报告是否会跳过；强制构建始终优先。
+        archive_current = not force and (not dry_run or if_needed) and outputs_current(archive_path, data)
+        skipped = if_needed and not current["changed"] and archive_current
+        report.update({"archive": str(archive_path), "skipped": skipped, "warnings": [],
+                       "archive_bytes": len(data), "archive_sha256": checksum(data)})
+        if dry_run:
+            report["dry_run"] = True
             return report
-        # 归档字节相同则保留原文件（不改 mtime），与旧版"无变化不动产物"一致。
-        archive_current = (archive_path.is_file()
-                           and checksum(archive_path.read_bytes()) == checksum(data))
-        plugins.mkdir(parents=True, exist_ok=True)
-        # 在系统临时目录里生成归档，再原子替换到 build/：构建期不落任何中间文件。
-        with tempfile.TemporaryDirectory(prefix="plugin-pack-") as staging:
-            staged_archive = Path(staging) / "archive"
-            staged_archive.write_bytes(data)
-            if not archive_current:
+        if skipped:
+            report["operation"] = "skipped"
+            return report
+        if not archive_current:
+            plugins.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="plugin-pack-") as staging:
+                staged_archive = Path(staging) / "archive"
+                staged_archive.write_bytes(data)
                 shutil.copyfile(staged_archive, archive_path)
-        operation = "added" if current["previous"] is None else "modified"
-        if force and not current["changed"]:
-            operation = "forced"
-        record = {"package_id": package_id, "base_version": base_version,
-                  "build_number": current["build_number"],
-                  "content_sha256": current["content_sha256"]}
-        previous = current["previous"]
-        # 账本每个插件只留一条：本轮次变化直接替换该条，不保留任何旧轮次。
-        saved = ledger_record(ledger, package_id)
-        if saved is None:
-            ledger["builds"].append(record)
-        else:
-            ledger["builds"][ledger["builds"].index(saved)] = record
-            if current["changed"]:
-                operation = "modified"
+        # 归档缺失、损坏或显式重建不改变源码身份，只在内容变化时更新账本。
+        if current["changed"]:
+            record = {"package_id": package_id, "base_version": base_version,
+                      "build_number": current["build_number"],
+                      "content_sha256": current["content_sha256"]}
+            saved = ledger_record(ledger, package_id)
+            if saved is None:
+                ledger["builds"].append(record)
+                operation = "added"
             else:
-                operation = "unchanged" if not force else "forced"
-        if operation in ("added", "modified", "forced"):
+                ledger["builds"][ledger["builds"].index(saved)] = record
+                operation = "modified"
             save_ledger(ledger_path, ledger)
+        elif force:
+            operation = "forced"
+        else:
+            operation = "unchanged" if archive_current else "restored"
         # 账本提交后再清理旧归档：配置或打包失败时保留上一可用包。
         try:
             prune_stale_outputs(output_root, package_id, package_version)
@@ -1222,8 +1230,7 @@ def build(source: Path, output_root: Path, ledger_path: Path, *, dry_run: bool =
         if operation == "modified" and policy == "keep":
             report["warnings"].append(
                 f"{package_id}: 保持轮次 {package_version}，已改写该轮次的内容摘要")
-        report.update({"operation": operation, "archive_sha256": checksum(data),
-                       "archive_bytes": len(data)})
+        report["operation"] = operation
         return report
 
 
@@ -1334,7 +1341,7 @@ def main(argv: list[str]) -> int:
 
     build_parser = sub.add_parser("build", help="编译并打包一个或多个插件")
     build_parser.add_argument("--source", type=Path, help="插件源目录")
-    build_parser.add_argument("--all", action="store_true", help="打包仓库内全部插件")
+    build_parser.add_argument("--all", action="store_true", help="检查全部插件，自动跳过内容未变且归档完整的插件")
     build_parser.add_argument("--repo", type=Path,
                               default=Path(__file__).resolve().parents[1])
     build_parser.add_argument("--out", type=Path, help="构建根目录，默认 <repo>/build")
@@ -1407,7 +1414,8 @@ def main(argv: list[str]) -> int:
                 raise contract("需要 --source 或 --all")
             if not sources:
                 raise contract("插件仓库内没有找到含 PackageInfo.json 的目录")
-            ledger = load_ledger(ledger_path)
+            if args.action == "plan":
+                ledger = load_ledger(ledger_path)
             results = []
             for source in sources:
                 if args.action == "plan":
@@ -1420,11 +1428,10 @@ def main(argv: list[str]) -> int:
                 else:
                     results.append(build(source, output_root, ledger_path,
                                          dry_run=args.dry_run, force=args.force,
-                                          policy=args.policy,
-                                          expected=args.expected_version or None,
-                                          if_needed=args.if_needed,
-                                          host_validator=args.host_validator))
-            ledger = load_ledger(ledger_path) if args.action == "build" else ledger
+                                         policy=args.policy,
+                                         expected=args.expected_version or None,
+                                         if_needed=args.all or args.if_needed,
+                                         host_validator=args.host_validator))
             result = results[0] if len(results) == 1 else results
         # 机器回执走 ASCII 转义，避免 Windows 管道的本地代码页损坏路径或错误文本。
         print(json.dumps(result, indent=2) if args.json else render(result))

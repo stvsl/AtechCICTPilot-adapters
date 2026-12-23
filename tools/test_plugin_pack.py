@@ -7,8 +7,10 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -260,6 +262,97 @@ class LedgerTest(unittest.TestCase):
         ledger = self.root / "plugin_version_status.md"
         pack.save_ledger(ledger, {"schema_version": 1, "builds": []})
         return ledger
+
+    def build_all(self, *options, script=Path(pack.__file__)):
+        result = subprocess.run([sys.executable, "-B", str(script), "build", "--all",
+                                 "--repo", str(self.root), "--json", *options],
+                                capture_output=True, check=True)
+        rows = json.loads(result.stdout)
+        return {row["package_id"]: row for row in (rows if isinstance(rows, list) else [rows])}
+
+    def test_all_skips_unchanged_and_only_advances_modified_plugin(self):
+        self.make_plugin("alpha")
+        beta = self.make_plugin("beta")
+        ledger = self.bootstrap()
+        first = self.build_all()
+        archive = Path(first["alpha"]["archive"])
+        for path in (archive, ledger):
+            os.utime(path, (1_000_000_000, 1_000_000_000))
+        before = [(p.stat().st_mtime_ns, p.read_bytes()) for p in (archive, ledger)]
+        preview = self.build_all("--dry-run")
+        self.assertTrue(all(r["dry_run"] and r["skipped"] for r in preview.values()))
+        again = self.build_all()
+        self.assertEqual([r["operation"] for r in again.values()], ["skipped", "skipped"])
+        self.assertTrue(all(r["skipped"] for r in again.values()))
+        self.assertEqual([(p.stat().st_mtime_ns, p.read_bytes()) for p in (archive, ledger)], before)
+        (beta / "scripts/main.js").write_bytes(b"export function run() { return 1; }")
+        mixed = self.build_all()
+        self.assertTrue(mixed["alpha"]["skipped"])
+        self.assertEqual(archive.stat().st_mtime_ns, before[0][0])
+        self.assertFalse(mixed["beta"]["skipped"])
+        self.assertEqual(mixed["beta"]["package_version"], "1.0.0_0002")
+
+    def test_all_repairs_missing_and_corrupt_archives_without_advancing(self):
+        self.make_plugin("alpha")
+        self.make_plugin("beta")
+        ledger = self.bootstrap()
+        first = self.build_all()
+        before = ledger.read_bytes()
+        Path(first["alpha"]["archive"]).unlink()
+        damaged = Path(first["beta"]["archive"])
+        damaged.write_bytes(b"!" + damaged.read_bytes()[1:])
+        for name, row in self.build_all().items():
+            self.assertFalse(row["skipped"])
+            self.assertEqual(row["operation"], "restored")
+            self.assertEqual(row["package_version"], first[name]["package_version"])
+            self.assertEqual(pack.checksum(Path(row["archive"]).read_bytes()), first[name]["archive_sha256"])
+        self.assertEqual(ledger.read_bytes(), before)
+
+    def test_force_overrides_all_and_explicit_if_needed(self):
+        self.make_plugin()
+        self.bootstrap()
+        first = self.build_all()["demo"]
+        archive = Path(first["archive"])
+        os.utime(archive, (1_000_000_000, 1_000_000_000))
+        before = archive.stat().st_mtime_ns
+        forced = self.build_all("--force", "--if-needed")["demo"]
+        self.assertFalse(forced["skipped"])
+        self.assertEqual(forced["operation"], "forced")
+        self.assertEqual(forced["package_version"], first["package_version"])
+        self.assertNotEqual(archive.stat().st_mtime_ns, before)
+
+    def test_all_is_stable_across_crlf_and_lf_checkouts(self):
+        source = self.make_plugin()
+        ledger = self.bootstrap()
+        script = self.root / "plugin_pack.py"
+        shutil.copyfile(pack.__file__, script)
+        (source / "page.mjs").write_bytes(b"export default 1;\n")
+        text = [script, *(path for path in source.rglob("*") if path.is_file())]
+        binary = source / "resource.bin"
+        binary.write_bytes(b"data\r\n")
+        (source / "reports").mkdir()
+        (source / "reports/sample.html").write_bytes(b"report\r\n")
+        (source / "utf16.txt").write_bytes(b"a\0\r\n")
+        # 同时切换工具自身、清单、工作流和实际随包文本的换行。
+        for path in text:
+            path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        first = self.build_all(script=script)["demo"]
+        before = ledger.read_bytes()
+        self.assertNotIn(b"\r\n", before)
+        with zipfile.ZipFile(first["archive"]) as bundle:
+            self.assertEqual(bundle.read("page.mjs"), b"export default 1;\n")
+            self.assertEqual(bundle.read("resource.bin"), binary.read_bytes())
+            self.assertEqual(bundle.read("reports/sample.html"), b"report\r\n")
+            self.assertEqual(bundle.read("utf16.txt"), b"a\0\r\n")
+        for path in text:
+            path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+        again = self.build_all(script=script)["demo"]
+        self.assertTrue(again["skipped"])
+        self.assertEqual(again["content_sha256"], first["content_sha256"])
+        self.assertEqual(ledger.read_bytes(), before)
+        self.assertEqual(pack.verify(self.root, self.root / "build", ledger)["status"], "ok")
+        binary.write_bytes(b"data\n")
+        self.assertEqual(self.build_all(script=script)["demo"]["package_version"], "1.0.0_0002")
 
     def test_build_is_idempotent_and_advances_rounds(self):
         source = self.make_plugin()

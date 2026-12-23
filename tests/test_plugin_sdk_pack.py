@@ -20,6 +20,7 @@ class PluginSDK(unittest.TestCase):
 
     def test_only_runtime_api_1_0_is_supported(self):
         manifest = {"ManifestVersion": 2, "PackageId": "demo", "PackageVersion": "1.0.0",
+                    "Author": "测试作者", "NodeType": "Custom",
                     "Runtime": {"ApiVersion": "1.0", "Language": "javascript"}, "Permissions": {}}
         self.assertEqual(pack.parse_manifest(pack.json_bytes(manifest)), manifest)
         for version in ("1.1", 1.0, None):
