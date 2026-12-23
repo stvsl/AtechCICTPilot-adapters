@@ -19,14 +19,14 @@
     {
       "package_id": "dynamic_stage_test_plugin",
       "base_version": "1.2.1",
-      "build_number": 2,
-      "content_sha256": "ab2ea1c457a8eccc76f8443ea57dfba3d8427881a288c0b12249abc3d293730e"
+      "build_number": 3,
+      "content_sha256": "ec1846d93360110c4badd201f1113733e2f0421b0415e945c968c0bdd915c7ff"
     },
     {
       "package_id": "hello_world_adapter",
       "base_version": "1.2.2",
-      "build_number": 1,
-      "content_sha256": "78d39ce5153dc89c795d15d8680c8b548bcdeb366840a5026c6c85dd9c7c7619"
+      "build_number": 2,
+      "content_sha256": "f28b0e572a17584f61147973d9edbef29a4ac780801762d70b2cac4bd685eff9"
     },
     {
       "package_id": "vcarea_test_adapter",
@@ -37,26 +37,26 @@
     {
       "package_id": "ExcelModifyTest",
       "base_version": "1.2.1",
-      "build_number": 1,
-      "content_sha256": "c16c73241268e90489feabf9f703acb10ad1c2907599fc213f41fec5d2cac671"
+      "build_number": 2,
+      "content_sha256": "ecf6a4199928924c0ef2e1c79a4c364c0732d511fab0b009cd1c6cc2fe64ea78"
     },
     {
       "package_id": "vcardas_bootloader_adapter",
       "base_version": "1.3.3-platform",
-      "build_number": 3,
-      "content_sha256": "f8187bb23de584c71854c353ecb75049fbcb588677845de1d4a32894b8ff5c28"
+      "build_number": 4,
+      "content_sha256": "ebe4d95b451545703bfa2f324b78ed929c6fa4bb6f0d3fce42bd3dd4084c5980"
     },
     {
       "package_id": "canoe_test_adapter",
       "base_version": "1.4.7",
-      "build_number": 1,
-      "content_sha256": "c895ed5cf7bbaab48af9fdc434505c167531f443b24585837ac8359bd1de8204"
+      "build_number": 2,
+      "content_sha256": "5b981a927b39bb442bc00a3467af96f8cb177e5d5b70d864318524019a804cd6"
     },
     {
       "package_id": "flash_parameter_config",
       "base_version": "1.3.2",
-      "build_number": 1,
-      "content_sha256": "b3376adf6e1c19e5fe0694e1f1f451adb28a22a0f11d31655b84e4e5a6b99f3a"
+      "build_number": 2,
+      "content_sha256": "ab31e6e1fc816ef73c8902cb1a68eb150bece6609a7b2bb45e7896403f6080cf"
     }
   ]
 }

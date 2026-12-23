@@ -22,7 +22,9 @@
             "pkg/*.cfg",
             "pkg/canoe.json"
         ],
-        "ignoreDirectories": ["07_Report"]
+        "ignoreDirectories": [
+            "07_Report"
+        ]
     },
     "CapabilityNameCN": "CANoe 测试",
     "CapabilityNameEN": "CANoe Test",
@@ -99,7 +101,14 @@
                 }
             ],
             "AllowTerminal": false,
-            "EventLogs": {"Application": [1000, 1001, 1002, 1026]}
+            "EventLogs": {
+                "Application": [
+                    1000,
+                    1001,
+                    1002,
+                    1026
+                ]
+            }
         }
     },
     "CallingRuntime": [
@@ -186,8 +195,8 @@
                 },
                 {
                     "id": "PDF",
-                    "nameCN": "CANoe Report Viewer PDF 报告",
-                    "nameEN": "CANoe Report Viewer PDF Report"
+                    "nameCN": "CANoe Report Viewer PDF 报告(谨慎使用，可能导致任务卡死或失败)",
+                    "nameEN": "CANoe Report Viewer PDF Report (Use with caution, may cause task hang or failure)"
                 },
                 {
                     "id": "BLF",
