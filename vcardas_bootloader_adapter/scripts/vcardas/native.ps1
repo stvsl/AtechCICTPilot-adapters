@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('guard', 'preparePacking', 'load', 'pack', 'find', 'process', 'collect', 'waitExit')]
+    [ValidateSet('guard', 'find', 'process', 'collect', 'waitExit')]
     [string] $Action,
     [string] $RequestFile
 )
@@ -7,7 +7,6 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$script:FlashRoot = 'D:\KUNYI_flash'
 
 function Assert-PlainPath([string] $Path) {
     $full = [IO.Path]::GetFullPath($Path)
@@ -37,13 +36,6 @@ function Join-SafePath([string] $Root, [string] $Relative) {
         throw "路径超出目标目录：$Relative"
     }
     return $path
-}
-
-function Get-TargetPath([string] $Name) {
-    if ($Name -notmatch '^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$') {
-        throw "无效的目标名称：$Name"
-    }
-    return Join-SafePath $script:FlashRoot $Name
 }
 
 function Get-TreeFiles([string] $Root) {
@@ -76,271 +68,6 @@ function Copy-Tree([string] $Source, [string] $Destination) {
 function Write-JsonFile([string] $Path, $Value) {
     [IO.File]::WriteAllText($Path, (ConvertTo-Json -Depth 30 -InputObject $Value),
         [Text.UTF8Encoding]::new($false))
-}
-
-function Read-Ini([string] $Path) {
-    $values = @{}
-    $section = ''
-    foreach ($line in [IO.File]::ReadAllLines($Path, [Text.Encoding]::Default)) {
-        if ($line -match '^\s*\[([^\]]+)\]\s*$') {
-            $section = $matches[1].ToLowerInvariant()
-        } elseif ($line -match '^\s*([^;#=]+?)\s*=\s*(.*?)\s*$') {
-            $values[$section + '.' + $matches[1].ToLowerInvariant()] = $matches[2]
-        }
-    }
-    return $values
-}
-
-function Get-Signature([string] $Path, [bool] $TextOnly = $false) {
-    $bytes = [IO.File]::ReadAllBytes((Assert-PlainPath $Path))
-    $binary = $false
-    foreach ($value in $bytes) {
-        if ($value -lt 9 -or ($value -gt 13 -and $value -lt 32) -or $value -gt 126) {
-            $binary = $true
-            break
-        }
-    }
-    if ($binary -and -not $TextOnly) {
-        if ($bytes.Length -ne 512) { throw "签名不是 512 字节：$Path" }
-        return [Convert]::ToBase64String($bytes)
-    }
-    $content = [Text.Encoding]::ASCII.GetString($bytes)
-    $hex = [regex]::Matches($content, '(?i)0x([0-9a-f]{2})')
-    if ($hex.Count -lt 8) {
-        $hex = [regex]::Matches(($content -replace '[^0-9A-Fa-f]', ''), '([0-9A-Fa-f]{2})')
-    }
-    if ($hex.Count -ne 512) { throw "签名文本不是 512 字节：$Path" }
-    $values = [byte[]]::new(512)
-    for ($index = 0; $index -lt 512; ++$index) {
-        $values[$index] = [Convert]::ToByte($hex[$index].Groups[1].Value, 16)
-    }
-    return [Convert]::ToBase64String($values)
-}
-
-function Get-Hash([string] $Path) {
-    return (Get-FileHash -LiteralPath (Assert-PlainPath $Path) -Algorithm SHA256).Hash
-}
-
-function Prepare-PackingInputs($Request) {
-    # 先验证所有目标，再替换工程工作副本中的固件输入。
-    foreach ($target in $Request.targets) {
-        $profile = Read-Ini (Join-SafePath $target.source 'profile.ini')
-        foreach ($key in @('driver.file', 'app.file', 'signature.fld', 'signature.app')) {
-            if (-not $profile.ContainsKey($key) -or -not $profile[$key]) {
-                throw "$($target.name) 的 profile.ini 缺少 $key"
-            }
-        }
-        foreach ($key in @('driver.file', 'app.file')) {
-            $null = Join-SafePath $target.source $profile[$key]
-        }
-        if ($profile['driver.file'] -ieq $profile['app.file']) {
-            throw "$($target.name) 的 App 与 Driver 不能使用同一个产物路径"
-        }
-        foreach ($group in @($target.app, $target.driver)) {
-            foreach ($name in @($group.imageName, $group.signatureName)) {
-                if ($name -match '[\x00-\x1f''"&|^%!<>\\/:]' -or
-                        [IO.Path]::GetFileName($name) -ne $name) {
-                    throw "文件名不能安全传给工程 CMD：$name"
-                }
-            }
-            $null = Assert-PlainPath $group.imagePath
-            if (-not (Test-Path -LiteralPath $group.imagePath -PathType Leaf)) {
-                throw "固件源文件不存在：$($group.imagePath)"
-            }
-            if ((Get-Item -LiteralPath $group.imagePath).Length -eq 0) {
-                throw "固件源文件为空：$($group.imagePath)"
-            }
-            $null = Get-Signature $group.signaturePath
-        }
-    }
-    foreach ($target in $Request.targets) {
-        $directory = Assert-PlainPath $target.source
-        $receipt = @{name = $target.name}
-        foreach ($role in @('app', 'driver')) {
-            $group = $target.$role
-            $folder = if ($role -eq 'app') { 'APP' } else { 'Flashdriver' }
-            $inbox = Join-SafePath $directory $folder
-            $null = [IO.Directory]::CreateDirectory($inbox)
-            foreach ($old in Get-ChildItem -LiteralPath $inbox -File) {
-                if ($old.Extension -match '^\.(hex|cbf|rsa)$') {
-                    Remove-Item -LiteralPath (Assert-PlainPath $old.FullName) -Force
-                }
-            }
-            [IO.File]::Copy($group.imagePath, (Join-SafePath $inbox $group.imageName), $true)
-            [IO.File]::Copy($group.signaturePath, (Join-SafePath $inbox $group.signatureName), $true)
-            $receipt[$role] = @{
-                imageName = $group.imageName; signatureName = $group.signatureName
-                imageHash = Get-Hash $group.imagePath
-                signature = Get-Signature $group.signaturePath
-            }
-        }
-        Write-JsonFile (Join-SafePath $directory '.atech-inputs.json') $receipt
-    }
-    return @{prepared = @($Request.targets | ForEach-Object { $_.name })}
-}
-
-function Test-PackedOutputs([string] $Directory, [DateTime] $StartedAt) {
-    $receipt = Get-Content -LiteralPath (Join-SafePath $Directory '.atech-inputs.json') -Raw -Encoding UTF8 |
-        ConvertFrom-Json
-    $profile = Read-Ini (Join-SafePath $Directory 'profile.ini')
-    foreach ($key in @('driver.file', 'app.file', 'signature.fld', 'signature.app')) {
-        if (-not $profile.ContainsKey($key) -or -not $profile[$key]) {
-            throw "profile.ini 缺少 $key"
-        }
-    }
-    $outputs = @('profile.ini', 'profile.txt', 'app_src.txt')
-    foreach ($key in @('driver.file', 'app.file')) {
-        $image = Join-SafePath $Directory $profile[$key]
-        $mirror = [IO.Path]::ChangeExtension($image, '.txt')
-        if ((Get-Hash $image) -ne (Get-Hash $mirror)) { throw "镜像与 HEX 不一致：$mirror" }
-        $outputs += @($profile[$key], [IO.Path]::ChangeExtension($profile[$key], '.txt'))
-    }
-    $driverPath = Join-SafePath $Directory $profile['driver.file']
-    if ((Get-Hash $driverPath) -ne $receipt.driver.imageHash) {
-        throw '打包使用的 Driver 不是本次输入'
-    }
-    $appPath = Join-SafePath $Directory $profile['app.file']
-    if ([IO.Path]::GetExtension($receipt.app.imageName) -ieq '.hex' -and
-            (Get-Hash $appPath) -ne $receipt.app.imageHash) {
-        throw '打包使用的 App 不是本次输入'
-    }
-    $expectedSource = $receipt.app.imageName
-    if ([IO.Path]::GetExtension($expectedSource) -ieq '.cbf') {
-        $expectedSource = [IO.Path]::ChangeExtension($expectedSource, '.hex')
-        if ($expectedSource -ieq 'app.hex') { $expectedSource = 'app_cbf.hex' }
-    }
-    if ([IO.File]::ReadAllText((Join-SafePath $Directory 'app_src.txt')).Trim() -ine $expectedSource) {
-        throw 'app_src.txt 未指向本次 App 输入'
-    }
-    foreach ($pair in @(@('fld', 'driver', 'Flashdriver'), @('app', 'app', 'APP'))) {
-        $role = $pair[1]
-        $relative = $pair[2] + '\' + $receipt.$role.signatureName
-        if ($profile['signature.' + $pair[0]] -ine $relative) {
-            throw "profile.ini 未引用本次 $role 签名"
-        }
-        $mirror = [IO.Path]::ChangeExtension($relative, '.txt')
-        if ((Get-Signature (Join-SafePath $Directory $mirror) $true) -ne $receipt.$role.signature) {
-            throw "$role 签名镜像与本次输入不一致"
-        }
-        $signaturePath = Join-SafePath $Directory $relative
-        if ((Get-Signature $signaturePath) -ne $receipt.$role.signature) {
-            throw "$role 签名与本次输入不一致"
-        }
-        $outputs += @($relative, $mirror)
-    }
-    if ((Get-Hash (Join-SafePath $Directory 'profile.ini')) -ne
-            (Get-Hash (Join-SafePath $Directory 'profile.txt'))) {
-        throw 'profile.txt 与 profile.ini 不一致'
-    }
-    foreach ($relative in $outputs) {
-        $item = Get-Item -LiteralPath (Join-SafePath $Directory $relative)
-        if ($item.Length -eq 0) {
-            throw "打包产物为空：$relative"
-        }
-    }
-    # move/copy 会保留源文件时间戳；HEX 按内容验证，不能把正常的旧时间戳误判为旧输入。
-    foreach ($role in @('app', 'driver')) {
-        $folder = if ($role -eq 'app') { 'APP' } else { 'Flashdriver' }
-        $inbox = Join-SafePath $Directory ($folder + '\' + $receipt.$role.imageName)
-        if (Test-Path -LiteralPath $inbox) { throw "打包未消费本次 $role 输入" }
-    }
-    if ([IO.Path]::GetExtension($receipt.app.imageName) -ieq '.cbf') {
-        $archived = Join-SafePath $Directory ('_old\' + $receipt.app.imageName)
-        if ((Get-Hash $archived) -ne $receipt.app.imageHash -or
-                (Get-Item -LiteralPath $appPath).LastWriteTimeUtc -lt $StartedAt.AddSeconds(-2)) {
-            throw 'CBF 本次转换或原始输入归档校验失败'
-        }
-    }
-    $appText = [IO.Path]::ChangeExtension($appPath, '.txt')
-    if ((Get-Item -LiteralPath $appText).Length -gt 1MB) {
-        $splitRoot = Join-SafePath $Directory 'split'
-        $parts = @(Get-ChildItem -LiteralPath $splitRoot -Filter 'app_*.txt' -File | Sort-Object Name)
-        if ($parts.Count -eq 0) { throw '大于 1 MB 的 App 没有生成 split 分片' }
-        $lines = [Collections.Generic.List[string]]::new()
-        foreach ($part in $parts) {
-            $null = Assert-PlainPath $part.FullName
-            $lines.AddRange([IO.File]::ReadAllLines($part.FullName))
-            $outputs += ('split\' + $part.Name)
-        }
-        if (($lines -join "`n") -cne ([IO.File]::ReadAllLines($appText) -join "`n")) {
-            throw 'split 分片与当前 App 不一致或残留旧分片'
-        }
-    }
-    return @{verified = $true; outputs = $outputs}
-}
-
-function Invoke-Pack($Request) {
-    $command = Assert-PlainPath $Request.command
-    if ([IO.Path]::GetFileName($command) -ine 'put_pkg.cmd' -or
-            -not (Test-Path -LiteralPath $command -PathType Leaf)) {
-        throw '工程目标目录缺少 put_pkg.cmd'
-    }
-    $directory = [IO.Path]::GetDirectoryName($command)
-    $output = Assert-PlainPath $Request.output
-    $null = [IO.Directory]::CreateDirectory($output)
-    $process = [Diagnostics.Process]::new()
-    $process.StartInfo.FileName = [IO.Path]::Combine($env:SystemRoot, 'System32\cmd.exe')
-    $process.StartInfo.Arguments = '/d /c .\put_pkg.cmd'
-    $process.StartInfo.WorkingDirectory = $directory
-    $process.StartInfo.UseShellExecute = $false
-    $process.StartInfo.CreateNoWindow = $true
-    $process.StartInfo.RedirectStandardInput = $true
-    $process.StartInfo.RedirectStandardOutput = $true
-    $process.StartInfo.RedirectStandardError = $true
-    $stdout = [IO.File]::Create((Join-SafePath $output 'stdout.log'))
-    $stderr = [IO.File]::Create((Join-SafePath $output 'stderr.log'))
-    $processStarted = $false
-    try {
-        $started = [DateTime]::UtcNow
-        $null = $process.Start()
-        $processStarted = $true
-        $process.StandardInput.Close()
-        $copyOut = $process.StandardOutput.BaseStream.CopyToAsync($stdout)
-        $copyErr = $process.StandardError.BaseStream.CopyToAsync($stderr)
-        # 生成分片可能耗时较长（大 App），等待放宽到 1 小时仍不返回才判失败。
-        if (-not $process.WaitForExit(3600000)) { throw 'put_pkg.cmd 执行超过 3600 秒' }
-        $null = $copyOut.GetAwaiter().GetResult()
-        $null = $copyErr.GetAwaiter().GetResult()
-        if ($process.ExitCode -ne 0) { throw "put_pkg.cmd 退出码：$($process.ExitCode)" }
-        $result = Test-PackedOutputs $directory $started
-        Write-JsonFile (Join-SafePath $output 'verification.json') $result
-        return $result
-    } finally {
-        if ($processStarted -and -not $process.HasExited) { $process.Kill() }
-        $stdout.Dispose()
-        $stderr.Dispose()
-        $process.Dispose()
-    }
-}
-
-function Load-Targets($Request) {
-    # CAPL 从固定目录读取数据。只发布本轮已校验的打包产物。
-    foreach ($target in $Request.targets) {
-        $destination = Get-TargetPath $target.name
-        foreach ($relative in $target.outputs) {
-            $source = Join-SafePath $target.source $relative
-            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
-                throw "已校验的工程打包产物不存在：$source"
-            }
-            $null = Join-SafePath $destination $relative
-        }
-        $split = Join-SafePath $destination 'split'
-        if (Test-Path -LiteralPath $split -PathType Container) {
-            foreach ($old in Get-ChildItem -LiteralPath $split -Filter 'app_*.txt' -File -Force) {
-                $relative = 'split\' + $old.Name
-                if ($target.outputs -notcontains $relative) {
-                    Remove-Item -LiteralPath (Join-SafePath $destination $relative) -Force
-                }
-            }
-        }
-        foreach ($relative in $target.outputs) {
-            $source = Join-SafePath $target.source $relative
-            $file = Join-SafePath $destination $relative
-            $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
-            [IO.File]::Copy($source, $file, $true)
-        }
-    }
-    return @{loaded = @($Request.targets | ForEach-Object { $_.name })}
 }
 
 function Get-ProcessIdentity([int] $ProcessId, [bool] $RequireEmpty = $false) {
@@ -398,11 +125,15 @@ function Get-ProcessIdentity([int] $ProcessId, [bool] $RequireEmpty = $false) {
 }
 
 function Copy-Report($Request) {
+    if ([string]::IsNullOrWhiteSpace($Request.source) -or -not [IO.Path]::IsPathRooted($Request.source)) {
+        throw '报告路径必须为绝对路径'
+    }
     $source = Assert-PlainPath $Request.source
     $output = Assert-PlainPath $Request.output
     $item = Get-Item -LiteralPath $source
     $sources = @($item)
     if (-not $item.PSIsContainer) {
+        if ($item.Length -eq 0) { throw "报告文件为空：$source" }
         $parent = [IO.Path]::GetDirectoryName($source)
         foreach ($name in @(($item.BaseName + '_files'), 'assets', 'css', 'js', 'images', 'Data')) {
             $candidate = Join-SafePath $parent $name
@@ -414,8 +145,9 @@ function Copy-Report($Request) {
     $files = @($sources | ForEach-Object {
         if ($_.PSIsContainer) { Get-TreeFiles $_.FullName } else { $_ }
     })
+    if ($files.Count -eq 0) { throw "报告目录中没有文件：$source" }
     $total = ($files | Measure-Object -Property Length -Sum).Sum
-    # 报告文件数与总字节不设上限（内部系统全量接受），只统计并随回执返回。
+    if ($total -le 0) { throw "报告内容为空：$source" }
     $null = [IO.Directory]::CreateDirectory($output)
     foreach ($part in $sources) {
         $destination = Join-SafePath $output $part.Name
@@ -428,12 +160,13 @@ function Copy-Report($Request) {
 function Invoke-NativeAction([string] $Name, $Request) {
     switch ($Name) {
         'guard' {
+            # 所有任务共用 localhost:8777；沿用全局互斥名，避免与旧版本同时控制同一个 DAS 实例。
             $mutex = [Threading.Mutex]::new($false, 'Global\AtechCICTPilot.VCarDASBootloader')
             $acquired = $false
             try {
                 try { $acquired = $mutex.WaitOne(0) }
                 catch [Threading.AbandonedMutexException] { $acquired = $true }
-                if (-not $acquired) { throw '另一个任务正在使用固定刷写目录' }
+                if (-not $acquired) { throw '另一个任务正在独占 VCarDAS 本机控制端口 localhost:8777' }
                 Write-JsonFile $Request.readyPath @{locked = $true}
                 while ($true) { Start-Sleep -Milliseconds 250 }
             } finally {
@@ -441,9 +174,6 @@ function Invoke-NativeAction([string] $Name, $Request) {
                 $mutex.Dispose()
             }
         }
-        'preparePacking' { return Prepare-PackingInputs $Request }
-        'load' { return Load-Targets $Request }
-        'pack' { return Invoke-Pack $Request }
         'process' { return Get-ProcessIdentity $Request.processId $Request.requireEmpty }
         'find' {
             $name = [IO.Path]::GetFileNameWithoutExtension($Request.executable)

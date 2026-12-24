@@ -1,17 +1,7 @@
 stages {
-    stage("准备工程与刷写文件") {
+    stage("准备工程、识别控制器并适配 CAPL") {
         steps {
             runjs("scripts/entry.js", "prepare")
-        }
-    }
-    stage("准备工程打包输入") {
-        steps {
-            runjs("scripts/entry.js", "preparePacking")
-        }
-    }
-    stage("加载固定刷写目录") {
-        steps {
-            runjs("scripts/entry.js", "loadFixedDirectory")
         }
     }
     stage("核验工具并打开任务工程") {
@@ -19,12 +9,12 @@ stages {
             runjs("scripts/entry.js", "openTool")
         }
     }
-    stage("重建模块与编译") {
+    stage("清理旧模块并创建刷写阶段") {
         steps {
-            runjs("scripts/entry.js", "configureModules")
+            runjs("scripts/entry.js", "beginExecution")
         }
     }
-    stage("汇总各目标结果") {
+    stage("汇总并发布刷写执行报告") {
         steps {
             runjs("scripts/entry.js", "collectResults")
         }
@@ -32,7 +22,7 @@ stages {
 }
 post {
     always {
-        stage("停止测量并关闭软件") {
+        stage("停止测量、关闭软件并补收报告") {
             steps {
                 runjs("scripts/entry.js", "cleanup")
             }

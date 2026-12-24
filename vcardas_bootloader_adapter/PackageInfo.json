@@ -5,9 +5,9 @@
     "PackageId": "vcardas_bootloader_adapter",
     "PackageNameCN": "VCarDAS Boot刷写适配器",
     "PackageNameEN": "VCarDAS BootLoader Flash Tool Adapter",
-    "PackageVersion": "1.3.3-platform",
-    "DescriptionCN": "按 ECU 目录加载刷写软件包并执行 VCarDAS Boot 刷写",
-    "DescriptionEN": "Load firmware by ECU directory and run VCarDAS bootloader flashing modules",
+    "PackageVersion": "1.4.0",
+    "DescriptionCN": "按控制器匹配 CAPL、DLL 和刷写文件，使用工程用户文件逐个执行并发布报告",
+    "DescriptionEN": "Flash selected ECUs individually using DAS project user files and publish execution reports",
     "Author": "DOTRUST",
     "NodeType": "Flash",
     "CapabilityNameCN": "VCarDAS Boot刷写",
@@ -69,25 +69,24 @@
                 "required": true
             },
             {
-                "id": "vcardas-loaded",
-                "nameCN": "固定目录加载记录",
-                "nameEN": "Fixed directory load record",
+                "id": "vcardas-summary",
+                "nameCN": "刷写执行报告",
+                "nameEN": "Flash execution report",
+                "mediaTypes": [
+                    "text/html"
+                ],
+                "cardinality": "one",
+                "required": true
+            },
+            {
+                "id": "vcardas-files",
+                "nameCN": "用户文件登记",
+                "nameEN": "User file registration",
                 "mediaTypes": [
                     "application/json"
                 ],
-                "cardinality": "one",
-                "required": false
-            },
-            {
-                "id": "packing",
-                "nameCN": "工程打包产物",
-                "nameEN": "Packing artifact",
-                "mediaTypes": [
-                    "text/plain",
-                    "application/octet-stream"
-                ],
                 "cardinality": "many",
-                "required": false
+                "required": true
             },
             {
                 "id": "report",
@@ -98,7 +97,7 @@
                     "application/octet-stream"
                 ],
                 "cardinality": "many",
-                "required": false
+                "required": true
             },
             {
                 "id": "vcardas-session",
@@ -142,7 +141,9 @@
             "fileExtension": ".zip",
             "platform": {
                 "type": "EngineeringPackage",
-                "tags": ["VCAR_DAS_FLASH_PACKAGE"]
+                "tags": [
+                    "VCAR_DAS_FLASH_PACKAGE"
+                ]
             }
         },
         {
@@ -151,7 +152,10 @@
             "nameEN": "Flash software folder",
             "type": "directory",
             "required": true,
-            "platform": {"type": "Original", "transfer": "zip"}
+            "platform": {
+                "type": "Original",
+                "transfer": "zip"
+            }
         }
     ],
     "OnDeviceProperty": [

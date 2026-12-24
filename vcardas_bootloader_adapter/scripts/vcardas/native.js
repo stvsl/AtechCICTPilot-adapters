@@ -3,12 +3,14 @@ import * as fs from "@atech/fs";
 import * as task from "@atech/task";
 import {deadline} from "@atech/utils/time.js";
 
-// 固定目录只能经显式授权的本机辅助脚本访问，不交给任务 URI 解析器。
+// 本机控制端口由 VCarDAS 监听；任务通过独立进程持有跨会话的互斥锁。
 export class NativeTools {
     constructor() {
         this.guard = null;
+        this.guardReady = false;
         this.sequence = 0;
         this.executable = null;
+        this.reports = new Map();
     }
 
     request(action, value = {}, timeoutMs = 30000, background = false) {
@@ -42,6 +44,7 @@ export class NativeTools {
     }
 
     acquire() {
+        if (this.guard) { throw new Error("不能重复申请 VCarDAS 控制端口独占锁"); }
         const readyUri = "temp://vcardas-guard-ready.json";
         if (fs.exists(readyUri)) {
             fs.remove(readyUri);
@@ -49,63 +52,23 @@ export class NativeTools {
         this.guard = this.request("guard", {readyPath: fs.nativePath(readyUri)}, 0, true);
         const budget = deadline(15000, task.monotonicMs);
         while (!fs.exists(readyUri)) {
-            this.checkGuard();
+            if (!this.running(this.guard)) {
+                throw new Error("VCarDAS 控制端口 localhost:8777 锁进程已退出，请确认没有其他任务在使用");
+            }
             const remaining = budget.remainingMs();
             if (remaining === 0) {
-                throw new Error("等待固定刷写目录独占锁超时");
+                throw new Error("等待 VCarDAS 本机控制端口 localhost:8777 独占锁超时");
             }
             task.sleep(Math.min(100, remaining));
         }
+        this.guardReady = true;
+        this.checkGuard();
     }
 
     checkGuard() {
-        if (!this.guard || !cli.isRunning(this.guard.handle)) {
-            throw new Error("固定刷写目录未取得独占锁或锁进程已退出，可能有其他任务正在刷写");
+        if (!this.guardReady || !this.running(this.guard)) {
+            throw new Error("未持有 VCarDAS 本机控制端口 localhost:8777 独占锁或锁进程已退出");
         }
-    }
-
-    preparePacking(plan) {
-        const group = (value) => ({
-            imagePath: fs.nativePath(value.image.uri), imageName: value.image.name,
-            signaturePath: fs.nativePath(value.signature.uri), signatureName: value.signature.name
-        });
-        return this.request("preparePacking", {targets: plan.targets.map((target) => ({
-            name: target.name, source: fs.nativePath(target.uri),
-            app: group(target.app), driver: group(target.driver)
-        }))}, 120000);
-    }
-
-    load(plan, packedOutputs) {
-        this.checkGuard();
-        return this.request("load", {targets: plan.targets.map((target) => ({
-            name: target.name, source: fs.nativePath(target.uri),
-            outputs: packedOutputs.get(target.name)
-        }))}, 120000);
-    }
-
-    pack(target, targetNumber) {
-        const outputUri = `artifact://packing/${target.name}`;
-        fs.mkdir(outputUri);
-        let result;
-        try {
-            result = this.request("pack", {command: fs.nativePath(target.commandUri),
-                output: fs.nativePath(outputUri)}, 360000);
-        } finally {
-            // CMD 非零退出、漏产物、取消时均保留已经写下的日志。
-            // 实例由目标序号与文件序号组成，避免目标名或文件名中的非 ASCII
-            // 字符、空格进入产物标识。
-            let fileNumber = 0;
-            for (const entry of fs.list(outputUri)) {
-                if (entry.type === "file") {
-                    ++fileNumber;
-                    task.publish("packing", entry.uri,
-                        `${target.name} ${entry.name}`, "text/plain",
-                        `VCarDAS/${target.name}/打包`,
-                        `t${targetNumber}-f${fileNumber}`);
-                }
-            }
-        }
-        return result;
     }
 
     find(executable) {
@@ -135,22 +98,42 @@ export class NativeTools {
     }
 
     collect(target, reportPath, targetNumber) {
+        if (typeof reportPath !== "string" || !reportPath.trim()) {
+            throw new Error(`${target.name} 本轮报告路径无效`);
+        }
+        // 每个目标只执行一轮；收尾可能重复收到同一轮的就绪快照。
+        const previous = this.reports.get(target.name);
+        if (previous) {
+            if (previous.reportPath !== reportPath || previous.targetNumber !== targetNumber) {
+                throw new Error(`${target.name} 本轮报告路径或目标序号发生变化`);
+            }
+            if (!previous.published) {
+                throw new Error(`${target.name} 报告发布中断，拒绝重复发布`);
+            }
+            return;
+        }
         const outputUri = `artifact://reports/${target.name}`;
         fs.mkdir(outputUri);
-        this.request("collect", {source: reportPath, output: fs.nativePath(outputUri)}, 60000);
-        // 报告实例同样使用目标序号与文件序号，保证槽位内唯一且只含 ASCII。
-        let fileNumber = 0;
-        for (const entry of fs.list(outputUri, true)) {
-            if (entry.type === "file") {
-                ++fileNumber;
-                const relative = entry.uri.substring(outputUri.length + 1);
-                task.publish("report", entry.uri,
-                    `${target.name} ${relative}`, /\.html?$/i.test(entry.name)
-                        ? "text/html" : "application/octet-stream",
-                    `VCarDAS/${target.name}/报告`,
-                    `t${targetNumber}-f${fileNumber}`);
-            }
+        const receipt = this.request("collect", {source: reportPath, output: fs.nativePath(outputUri)}, 60000);
+        const files = fs.list(outputUri, true).filter((entry) => entry.type === "file");
+        const bytes = files.reduce((sum, entry) => sum + entry.size, 0);
+        if (!files.length || !(bytes > 0) || !receipt
+                || receipt.files !== files.length || receipt.bytes !== bytes) {
+            throw new Error(`${target.name} 报告为空或复制结果与回执不符`);
         }
+        // 先登记再发布，避免部分发布后中断，收尾又从第一个实例开始重发。
+        const report = {reportPath, targetNumber, published: false};
+        this.reports.set(target.name, report);
+        let fileNumber = 0;
+        for (const entry of files) {
+            const relative = entry.uri.substring(outputUri.length + 1);
+            task.publish("report", entry.uri,
+                `${target.name} ${relative}`, /\.html?$/i.test(entry.name)
+                    ? "text/html" : "application/octet-stream",
+                `VCarDAS/${target.name}/报告`,
+                `t${targetNumber}-f${++fileNumber}`);
+        }
+        report.published = true;
     }
 
     waitExited(identity) {
@@ -160,6 +143,7 @@ export class NativeTools {
 
     release() {
         const guard = this.guard;
+        this.guardReady = false;
         this.guard = null;
         this.finish(guard);
     }

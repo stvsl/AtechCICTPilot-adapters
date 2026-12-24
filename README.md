@@ -41,7 +41,7 @@ Python 使用 `from atech.utils.time import deadline` 导入对应工具。`@ate
 | [动态阶段测试](dynamic_stage_test_adapter/README.md) | `dynamic_stage_test_plugin` | 验证阶段在运行时逐个创建后继阶段及失败收尾 |
 | [Hello World](hello_world_adapter/README.md) | `hello_world_adapter` | 验证多阶段执行、日志、进度、产物与清理 |
 | [VCarEA 测试](vcarea_test_adapter/README.md) | `vcarea_test_adapter` | Connector 配置发现、MQTT Plan 执行与报告下载 |
-| [VCarDAS BOOT 刷写（开发中）](vcardas_bootloader_adapter/README.md) | `vcardas_bootloader_adapter` | 根据 App/Driver 文件匹配刷写目标并编排测试模块 |
+| [VCarDAS BOOT 刷写](vcardas_bootloader_adapter/README.md) | `vcardas_bootloader_adapter` | 按控制器适配 CAPL，登记工程用户文件，逐 ECU 独立测量并发布执行报告 |
 
 每个插件目录都遵循同一布局，并独立维护 README 和含实际内容的 `docs/`：
 

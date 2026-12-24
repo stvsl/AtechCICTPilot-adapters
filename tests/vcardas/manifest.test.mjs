@@ -24,3 +24,19 @@ test("软件包通过单一目录上传，平台保留层级，不再提供分�
     assert.equal(inputs.SOFTWARE_PACKAGE.required, true);
     assert.deepEqual(inputs.SOFTWARE_PACKAGE.platform, {type: "Original", transfer: "zip"});
 });
+
+test("固定阶段只启动动态调度，发布整批结果和每 ECU 证据", async () => {
+    const dsl = await readFile(new URL("StepConfig.groovy", url), "utf8");
+    const exports = [...dsl.matchAll(/runjs[(]"scripts[/]entry[.]js", "([a-zA-Z]+)"[)]/g)].map(m => m[1]);
+    assert.deepEqual(exports, ["prepare", "openTool", "beginExecution", "collectResults", "cleanup"]);
+    assert.equal(manifest.DefaultFailAction, "stop");
+    const slots = new Map(manifest.Outputs.Publications.map(p => [p.id, p]));
+    for (const name of ["vcardas-summary", "vcardas-execution-plan", "vcardas-results"]) {
+        assert.equal(slots.get(name).cardinality, "one");
+        assert.equal(slots.get(name).required, true);
+    }
+    for (const name of ["vcardas-files", "vcardas-compile", "report"]) {
+        assert.equal(slots.get(name).cardinality, "many");
+    }
+    assert.ok(!slots.has("packing") && !slots.has("vcardas-loaded"));
+});

@@ -42,9 +42,9 @@
     },
     {
       "package_id": "vcardas_bootloader_adapter",
-      "base_version": "1.3.3-platform",
-      "build_number": 5,
-      "content_sha256": "284d7b799dbb859ea597697cbd4c891d9d0a1854cec5c0351bfc85273aafc37d"
+      "base_version": "1.4.0",
+      "build_number": 2,
+      "content_sha256": "b55a95924be5a9b12e489e8d45bb6703c21988a8ed2cc829c4dea15e2dd72a28"
     },
     {
       "package_id": "canoe_test_adapter",

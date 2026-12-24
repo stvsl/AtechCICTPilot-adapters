@@ -1,219 +1,210 @@
 import * as task from "@atech/task";
 import * as taskCase from "@atech/task/case";
 import * as fs from "@atech/fs";
-
 import * as cli from "@atech/cli";
 
-import {createExecutionPlan, prepareTestSetupLayout, softwareRoot} from "./vcardas/project.js";
+import {createExecutionPlan, prepareTestSetupLayout, prepareUserFiles, softwareRoot} from "./vcardas/project.js";
 import {NativeTools} from "./vcardas/native.js";
 import {VcardasSession} from "./vcardas/session.js";
+import {executionReport} from "./vcardas/report.js";
 
 let plan = null;
 let native = null;
 let session = null;
-let activeTarget = null;
+let current = null;
+let phase = "initial";
+let failure = "";
+const published = new Set();
+let nextIndex = 0;
 const results = new Map();
-const packedOutputs = new Map();
+
+// 即使宿主在失败后仍调用后面的固定阶段，也不能接管软件或更改工程。
+function transition(expected, next, operation) {
+    if (phase !== expected) { throw new Error(failure || `不能从 ${phase} 进入 ${next}`); }
+    phase = "busy";
+    try {
+        operation();
+        phase = next;
+    } catch (error) {
+        failure = String(error.message || error).slice(0, 4096);
+        phase = "failed";
+        throw error;
+    }
+}
 
 function publishJson(slot, uri, value, name, group = "VCarDAS", instance = "") {
     fs.writeText(uri, JSON.stringify(value, null, 2));
     task.publish(slot, uri, name, "application/json", group, instance);
 }
 
-function reportResults() {
-    const cases = plan ? plan.targets.map((target) => {
-        const value = results.get(target.name);
-        return {caseId: target.name, name: target.name,
-            result: value ? value.result : "none",
-            durationMs: value ? value.durationMs : 0,
-            message: value ? value.message : "未执行（前序失败、取消或尚未开始）"};
-    }) : [];
-    if (cases.length) {
-        task.reportResult({total: cases.length,
-            passed: cases.filter((item) => item.result === "passed").length,
-            failed: cases.filter((item) => item.result === "failed").length,
-            cases});
-        for (const value of cases) {
-            const current = results.get(value.caseId);
-            if (current && current.finished) {
-                taskCase.finish(value.caseId, {configId: "vcardas",
-                    result: value.result, durationMs: value.durationMs, message: value.message});
-            }
-        }
-    }
-    publishJson("vcardas-results", "artifact://module-results.json",
-        {targets: cases, snapshots: [...results.values()]}, "各目标执行结果");
+function summary() {
+    const cases = plan.targets.map(({name}) => {
+        const row = results.get(name);
+        return {caseId: name, name, result: row ? row.result : "none",
+            durationMs: row ? row.durationMs : 0,
+            message: row ? row.message : failure ? `未执行：${failure}` : "未执行（前序失败、取消或尚未开始）"};
+    });
+    return {total: cases.length, passed: cases.filter((c) => c.result === "passed").length,
+        failed: cases.filter((c) => c.result === "failed").length, cases};
 }
 
-function saveSnapshot(name, snapshot, startedAt) {
-    const previous = results.get(name);
-    const completed = snapshot.IsFinal === true;
-    results.set(name, {name, snapshot,
-        result: completed && snapshot.Result === "Passed" && snapshot.EndReason === "Completed"
-            && snapshot.Executed === snapshot.Total && snapshot.Failed === 0
-            && snapshot.Passed === snapshot.Total
-            ? "passed" : completed ? "failed" : "none",
-        durationMs: previous && previous.finished ? previous.durationMs : task.monotonicMs() - startedAt,
-        finished: completed,
-        message: `${snapshot.Result || snapshot.State || "运行中"} / ${snapshot.EndReason || ""}`});
-    reportResults();
+function publishResults() {
+    if (!plan || published.size === 2) { return; }
+    const totals = summary();
+    task.reportResult(totals);
+    if (!published.has("results")) {
+        publishJson("vcardas-results", "artifact://module-results.json",
+            {targets: totals.cases, snapshots: [...results.values()]}, "各目标执行结果");
+        published.add("results");
+    }
+    if (!published.has("summary")) {
+        const uri = "artifact://execution-report.html";
+        fs.writeText(uri, executionReport(plan, totals, results));
+        task.publish("vcardas-summary", uri, "VCarDAS 刷写执行报告", "text/html", "VCarDAS", "");
+        published.add("summary");
+    }
 }
 
 export function prepare() {
-    results.clear();
-    packedOutputs.clear();
-    const rootUri = "workspace://project";
-    task.info("解压工程并按软件包目录校验 ECU、固件、签名、CAPL、DLL 和打包依赖");
-    fs.extractArchive(task.input("CONFIG_PACKAGE"), rootUri);
-    plan = createExecutionPlan(rootUri, softwareRoot(task.input("SOFTWARE_PACKAGE")));
-    prepareTestSetupLayout(plan.projectUri);
+    transition("initial", "prepared", prepareInputs);
+}
+
+function prepareInputs() {
+    const root = "workspace://project";
+    task.info("解压工程，根据软件包中的控制器目录核对脚本、组件及四个刷写文件");
+    fs.extractArchive(task.input("CONFIG_PACKAGE"), root);
+    plan = createExecutionPlan(root, softwareRoot(task.input("SOFTWARE_PACKAGE")));
     taskCase.publish({configId: "vcardas", name: "VCarDAS 刷写目标",
-        nodes: plan.targets.map((target) => ({nodeId: target.name, name: target.name, type: "case"}))});
-    publishJson("vcardas-execution-plan", "artifact://execution-plan.json",
-        plan, "VCarDAS 刷写目标清单");
-    reportResults();
-    task.info(`本次按名称排序串行执行：${plan.targets.map((target) => target.name).join(", ")}`);
-    task.info("任务工程副本已设置为仅显示测试配置页面");
-}
-
-export function preparePacking() {
-    if (!plan) { throw new Error("尚未生成完整执行计划"); }
-    native = new NativeTools();
-    native.preparePacking(plan);
-    for (let index = 0; index < plan.targets.length; ++index) {
-        task.addStage({stageId: `pack_${index + 1}`, name: `打包 ${plan.targets[index].name}`,
-            exportName: "packTarget", arguments: [index]});
-    }
-}
-
-export function packTarget(index) {
-    const target = plan.targets[index];
-    task.info(`执行工程随附的打包脚本：${target.commandUri}`);
-    const result = native.pack(target, index + 1);
-    packedOutputs.set(target.name, result.outputs);
-    task.info(`${target.name} 本轮 HEX、镜像、签名、profile 和分片检查通过`);
-}
-
-export function loadFixedDirectory() {
-    if (plan.targets.some((target) => !packedOutputs.has(target.name))) {
-        throw new Error("尚未完成全部目标的工程打包");
-    }
-    native.acquire();
-    const loaded = native.load(plan, packedOutputs);
-    publishJson("vcardas-loaded", "artifact://fixed-directory.json", loaded, "固定目录加载记录");
+        nodes: plan.targets.map(({name}) => ({nodeId: name, name, type: "case"}))});
+    task.info(`按名称排序执行：${plan.targets.map((target) => target.name).join(", ")}`);
+    task.checkCancelled();
+    prepareUserFiles(plan);
+    prepareTestSetupLayout(plan.projectUri);
+    publishJson("vcardas-execution-plan", "artifact://execution-plan.json", plan, "VCarDAS 刷写目标清单");
+    task.reportResult(summary());
 }
 
 export function openTool() {
-    native.checkGuard();
+    transition("prepared", "opened", openProject);
+}
+
+function openProject() {
+    task.checkCancelled();
+    native = new NativeTools();
+    native.acquire();
     session = new VcardasSession(native);
-    const executable = cli.resolveExecutable("VCARDAS_EXECUTABLE");
-    session.connect(executable);
+    session.connect(cli.resolveExecutable("VCARDAS_EXECUTABLE"));
     publishJson("vcardas-session", "artifact://session.json", session.identity, "工具进程身份");
+    task.checkCancelled();
     session.openProject(fs.nativePath(plan.projectUri));
 }
 
-export function configureModules() {
-    session.prepareModules(plan.targets.map((target, index) => ({...target,
-        // CAPL 和 DLL 使用工作副本；CAPL 内容不变，数据仍从固定目录读取。
-        scriptPath: fs.nativePath(target.scriptUri), dllPath: fs.nativePath(target.dllUri),
-        // 编译诊断共用 vcardas-compile 槽位，实例使用稳定的目标序号。
-        onCompile: (compiled) => publishJson("vcardas-compile",
-            `artifact://compile-${target.name}.json`, compiled,
-            `${target.name} 编译诊断`, `VCarDAS/${target.name}/编译`,
-            `t${index + 1}`)
-    })));
-    for (let index = 0; index < plan.targets.length; ++index) {
-        task.addStage({stageId: `configure_${index + 1}`, name: `配置与编译 ${plan.targets[index].name}`,
-            exportName: "configureTarget", arguments: [index]});
-    }
-    task.addStage({stageId: "select_modules", name: "确定单轮执行范围",
-        exportName: "selectModules"});
+function addTarget(index) {
+    task.checkCancelled();
+    const target = plan.targets[index];
+    task.addStage({stageId: `flash_${index + 1}`, name: `刷写 ${target.name}（${target.moduleName}）`,
+        exportName: "runTarget", arguments: [index]});
 }
 
-export function configureTarget(index) {
-    session.configureTarget(index);
+export function beginExecution() {
+    transition("opened", "scheduled", () => {
+        session.prepareModules(plan.targets);
+        addTarget(0);
+    });
 }
 
-export function selectModules() {
-    session.selectModules();
-    for (let index = 0; index < plan.targets.length; ++index) {
-        task.addStage({stageId: `run_${index + 1}`, name: `执行 ${plan.targets[index].name}（一轮）`,
-            exportName: "runTarget", arguments: [index]});
-    }
+function finishTarget(row, result, message) {
+    row.result = result;
+    row.message = message;
+    row.durationMs = task.monotonicMs() - row.startedAt;
+    current = null;
+    taskCase.finish(row.name, {configId: "vcardas", result, durationMs: row.durationMs, message});
+    task.reportResult(summary());
 }
 
 export function runTarget(index) {
-    const target = plan.targets[index];
-    const startedAt = task.monotonicMs();
+    if (phase !== "scheduled" || !Number.isInteger(index) || index !== nextIndex || !plan.targets[index]
+            || results.has(plan.targets[index].name)) {
+        throw new Error("刷写阶段顺序错误或目标已经执行");
+    }
+    transition("scheduled", index + 1 === plan.targets.length ? "complete" : "scheduled",
+        () => executeTarget(index));
+}
+
+function executeTarget(index) {
     task.checkpoint();
+    const target = plan.targets[index];
+    const {name, moduleName} = target;
+    const number = index + 1;
+    const row = {name, moduleName, result: "none", durationMs: 0, startedAt: task.monotonicMs(),
+        message: "执行中", reportCollected: false, measurementStopped: false};
+    results.set(name, row);
+    current = row;
     try {
-        taskCase.start(target.name, {configId: "vcardas"});
-        activeTarget = {name: target.name, startedAt};
-        results.set(target.name, {name: target.name, result: "none", finished: false,
-            durationMs: 0, message: "运行中"});
-        if (index === 0) { session.startMeasurement(); }
-        session.run(target, (snapshot) => {
-            saveSnapshot(target.name, snapshot, startedAt);
-            task.progress(100 * snapshot.Executed / Math.max(1, snapshot.Total));
-        }, index + 1);
-        activeTarget = null;
+        taskCase.start(name, {configId: "vcardas"});
+        task.info(`创建模块 ${moduleName} 并绑定本轮脚本和 DLL`);
+        const module = session.configureTarget({moduleName, scriptPath: fs.nativePath(target.scriptUri),
+            dllPath: fs.nativePath(target.dllUri),
+            files: target.files.map((file) => ({...file, path: fs.nativePath(file.uri)})),
+            onFiles: (files) => publishJson("vcardas-files", `artifact://users-${number}.json`,
+                {moduleName, files}, `${name} 用户文件登记`, `VCarDAS/${name}`, `t${number}`),
+            onCompile: (result) => publishJson("vcardas-compile", `artifact://compile-${number}.json`,
+                result, `${name} 编译诊断`, `VCarDAS/${name}`, `t${number}`)});
+        task.info(`${moduleName}：启动独立测量，执行 ${module.count} 项用例`);
+        session.startMeasurement();
+        session.run(target, module, (snapshot) => {
+            row.snapshot = snapshot;
+            task.progress(90 * snapshot.Executed / module.count);
+        }, number, () => { row.reportCollected = true; });
+        task.info(`${moduleName}：已取得本轮报告，停止测量并确认实验销毁`);
+        session.stopMeasurement();
+        row.measurementStopped = true;
     } catch (error) {
-        const current = results.get(target.name);
-        results.set(target.name, {...current, name: target.name, result: "failed",
-            durationMs: task.monotonicMs() - startedAt, finished: true,
-            message: String(error.message || error).substring(0, 4096)});
-        reportResults();
-        activeTarget = null;
+        failure = String(error.message || error).slice(0, 4096);
+        try { finishTarget(row, "failed", failure); }
+        catch (reportError) { task.warning(`阶段结果上报失败：${reportError.message || reportError}`); }
         throw error;
     }
+    finishTarget(row, "passed", `${moduleName} 通过，已收取报告并确认实验销毁`);
+    task.progress(100);
+    nextIndex = number;
     task.checkpoint();
+    if (nextIndex < plan.targets.length) { addTarget(nextIndex); }
 }
 
 export function collectResults() {
-    reportResults();
-    if (plan.targets.some((target) => !results.get(target.name)
-            || results.get(target.name).result !== "passed")) {
-        throw new Error("部分目标没有通过本轮刷写测试");
+    if (phase !== "complete" || nextIndex !== plan.targets.length || summary().passed !== plan.targets.length) {
+        // 失败由 cleanup 先确认外部状态，再带上最后进度统一发布。
+        throw new Error(failure || "部分控制器未通过本轮刷写");
     }
+    publishResults();
     task.progress(100);
 }
 
 export function cleanup() {
+    phase = "cleanup";
     const errors = [];
-    // VM 硬中断可能跳过 JS catch；在独立收尾上下文补齐目标终态，避免界面永久运行中。
-    if (activeTarget) {
-        const current = results.get(activeTarget.name);
-        if (!current || !current.finished) {
-            results.set(activeTarget.name, {...current, name: activeTarget.name,
-                result: "failed", finished: true, durationMs: task.monotonicMs() - activeTarget.startedAt,
-                message: "执行中断，详见任务错误及本轮收尾快照"});
-        }
-        activeTarget = null;
+    function attempt(operation) {
+        try { operation(); } catch (error) { errors.push(String(error.message || error)); }
     }
-    try {
-        if (session) {
-            session.cleanup((name, snapshot) => {
-                const current = results.get(name);
-                // 保持原失败原因，另外保存收尾查询得到的本轮快照和可用报告。
-                if (current) { current.cleanupSnapshot = snapshot; }
-                if (snapshot.ReportState === "Ready" && snapshot.ReportPath) {
-                    const target = plan.targets.find((target) => target.name === name);
-                    native.collect(target, snapshot.ReportPath,
-                        plan.targets.indexOf(target) + 1);
-                }
-            });
-        }
-    } catch (error) { errors.push(String(error.message || error)); }
-    finally {
+    // 清理首先处理外部状态，发布失败不能妨碍停止实验和释放互斥锁。
+    if (session) {
+        attempt(() => session.cleanup((name, snapshot, number) => {
+            const row = results.get(name);
+            if (!row) { return; }
+            row.cleanupSnapshot = snapshot;
+            if (!row.reportCollected && snapshot.IsFinal === true
+                    && snapshot.ReportState === "Ready" && snapshot.ReportPath) {
+                native.collect(plan.targets[number - 1], snapshot.ReportPath, number);
+                row.reportCollected = true;
+            }
+        }));
         session = null;
-        if (native) {
-            try { native.release(); }
-            catch (error) { errors.push(String(error.message || error)); }
-        }
-        native = null;
-        reportResults();
-        publishJson("vcardas-cleanup", "artifact://cleanup.json",
-            {success: errors.length === 0, errors, fixedDirectoryRetained: true}, "停止测量与软件退出记录");
     }
+    if (native) { attempt(() => native.release()); native = null; }
+    if (current) { attempt(() => finishTarget(current, "failed", "执行中断，详见收尾快照")); }
+    attempt(publishResults);
+    publishJson("vcardas-cleanup", "artifact://cleanup.json",
+        {success: errors.length === 0, errors}, "停止测量与软件退出记录");
     if (errors.length) { throw new Error(errors.join("；")); }
 }

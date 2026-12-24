@@ -1,38 +1,26 @@
-# VCarDAS Boot刷写适配器
+# VCarDAS Boot 刷写适配器
 
-使用一份 VCarDAS 工程和一个刷写软件文件夹。每个 ECU 单独提供 `01_DriverOrSBL` 和 `03_TestVersion_APP`，
-按 ECU 目录名绑定工程目标，不按固件名推断。单目标工程可省略 ECU 目录。
+选择一份工程 ZIP 和一个软件包文件夹。插件按控制器目录同名匹配，把每个目标的 Driver、App 及各自的签名登记为工程用户文件。每个控制器对应一个动态阶段，使用独立测量。只有本轮通过、收到报告并确认实验已销毁，才追加下一个控制器。
 
-已实现工程随附 CMD 打包与产物校验、刷写数据加载、SDK 进程核验、模块重建编译、逐目标
-单轮串行执行、结果与报告发布，以及取消和异常收尾。CAPL 保持原样，固定使用
-`D:\KUNYI_flash\`。任务工程副本保存为仅含「测试配置」的单页布局，并在打开工程后通过
-SDK 显示测试配置页，仅删除全树中与本次目标同名的 CAPL/XML 模块，保留其他测试项、环境结构和勾选状态，并在原有环境中创建本次模块；VCarDAS 仍会按自身流程加载工程数据。旧工程由用户先手动关闭，再复用空窗口打开本次工程；软件未
-运行时启动指定 EXE，不修改 VCarDAS 用户共享配置。
+**升级注意：** 工程和软件包都必须有控制器层，单目标也不例外。工程每个控制器只需提供 `CAPL` 与 `DLL`。插件不再调用随包打包工具，也不依赖固定刷写目录。配置树清理范围是任务工程副本中的全部旧测试模块，不限同名模块。
 
-已加入隔离目录中的本机脚本、模拟 SDK 与完整工作流回归。真实 VCarDAS 的可见空白
-启动页已用于窗口空工程识别；CAPL 编译和台架刷写仍需现场验收。无法证明窗口为空时
-会在打开工程前拒绝执行。
+要求运行在 Windows 台架上，且同一个 DAS 实例同时提供原版测试配置、测量及报告接口和补丁版用户文件接口。开始前请手动关闭旧工程。
 
-插件 ID：`vcardas_bootloader_adapter`；脚本语言：`javascript`。平台工程包类型为「VCarDAS 刷写工程」（`VCAR_DAS_FLASH_PACKAGE`）。
+- [输入目录、脚本要求与执行说明](docs/usage.md)
+- [工作流、SDK 接口和验收边界](docs/implementation.md)
+- [早期实例与端口调研](docs/sdk-research.md)
+- [清单](PackageInfo.json) · [工作流](StepConfig.groovy) · [入口](scripts/entry.js) · [版本记录](CHANGELOG.md)
 
-## 构建与使用
+## 仓库验证
 
-在插件仓库根目录执行：
+从插件仓库根目录运行。联调测试还需要主仓库的运行时工具和模拟器依赖。
 
 ```sh
-python3 -B tools/plugin_pack.py build --source vcardas_bootloader_adapter
 node --test tests/vcardas/*.test.mjs
+python3 -B tests/vcardas/simulator/test_simulator.py -v
+python3 -B tests/vcardas/test_bridge.py -v
+python3 -B tools/plugin_pack.py build --source vcardas_bootloader_adapter
+python3 -B tools/plugin_pack.py verify
 ```
 
-插件包位于 `build/plugins/vcardas_bootloader_adapter-<完整版本>.cictplugin`。
-平台任务选择该类型的工程包和版本，离线任务直接选择工程 ZIP。两者均需先在台架配置软件路径，再选择一个[刷写软件包文件夹](docs/usage.md#刷写软件包目录)。
-
-## 文档与源码
-
-- [输入、设备配置与执行说明](docs/usage.md)。
-- [实现方案、SDK 对照与验证边界](docs/implementation.md)。
-- [SDK 与实例调研](docs/sdk-research.md)。
-- [插件清单](PackageInfo.json)与[工作流](StepConfig.groovy)。
-- [脚本入口](scripts/entry.js)。
-
-本 README 与 `docs/` 由本插件维护，修改行为时同步更新文档。
+测试工具不随发布包分发。模拟联调不代替 Windows 实例、真实编译和台架验收。

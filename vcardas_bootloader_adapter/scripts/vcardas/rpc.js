@@ -52,9 +52,10 @@ export class RpcConnection {
                 throw new Error(`${method} 收到非文本响应`);
             }
             response = JSON.parse(message.text);
+            // 新版用户文件写接口没有业务返回值；仍须检查 Success 并回读来源。
             if (!response || typeof response !== "object" || Array.isArray(response)
                     || typeof response.Success !== "boolean"
-                    || (response.Success && !("Result" in response))) {
+                    || (response.Success && method !== "UserFileAdd" && !("Result" in response))) {
                 throw new Error(`${method} 响应结构损坏`);
             }
             if (ignoreWarnings || response.Warnings !== undefined) {
