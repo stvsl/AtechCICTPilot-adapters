@@ -6,6 +6,15 @@ const url = new URL("../../vcardas_bootloader_adapter/PackageInfo.json", import.
 const manifest = JSON.parse(await readFile(url, "utf8"));
 const inputs = Object.fromEntries(manifest.RequirementProperty.map(field => [field.id, field]));
 
+test("启动声明授权仅属于本机可选布尔属性，不由工作流传入或默认开启", () => {
+    const key = "VCARDAS_ACCEPT_DISCLAIMER";
+    const option = manifest.OnDeviceProperty.find(item => item.id === key);
+    assert.equal(option.type, "boolean");
+    assert.equal(option.required, false);
+    assert.equal(option.defaultValue, undefined);
+    assert.equal(inputs[key], undefined);
+});
+
 test("平台按 VCarDAS 刷写工程类型筛选 CONFIG_PACKAGE，离线仍只接受 ZIP", () => {
     const id = "VCAR_DAS_FLASH_PACKAGE";
     assert.equal(manifest.NodeType, "Flash");

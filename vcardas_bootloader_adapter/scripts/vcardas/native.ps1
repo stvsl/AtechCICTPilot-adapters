@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('guard', 'find', 'process', 'collect', 'waitExit')]
+    [ValidateSet('guard', 'find', 'process', 'startup', 'compareFiles', 'collect', 'waitExit')]
     [string] $Action,
     [string] $RequestFile
 )
@@ -124,6 +124,81 @@ function Get-ProcessIdentity([int] $ProcessId, [bool] $RequireEmpty = $false) {
     return $result
 }
 
+function Test-SdkListening {
+    # 不发送探测请求。连接后仍以 ApplicationStatus 和系统进程信息核对实例。
+    $network = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+    foreach ($endpoint in $network.GetActiveTcpListeners()) {
+        if ($endpoint.Port -eq 8777 -and
+                ([Net.IPAddress]::IsLoopback($endpoint.Address) -or
+                 $endpoint.Address.Equals([Net.IPAddress]::Any) -or
+                 $endpoint.Address.Equals([Net.IPAddress]::IPv6Any))) { return $true }
+    }
+    return $false
+}
+
+function Get-StartupState($Request) {
+    $process = Get-Process -Id $Request.processId -ErrorAction Stop
+    if (-not $process.Path -or $process.Path -ne $Request.executable -or
+            $process.StartTime.ToUniversalTime().Ticks.ToString() -cne $Request.startedAt) {
+        throw 'VCarDAS 启动进程路径或启动时间变化，拒绝操作窗口'
+    }
+    $handle = $process.MainWindowHandle
+    $title = $process.MainWindowTitle
+    if ($handle -eq 0 -or $title -cnotin @('免责声明', 'Disclaimer')) {
+        if (Test-SdkListening) { return 'listening' }
+        return 'waiting'
+    }
+    # 只认厂商启动窗口及两枚按钮的自动化标识，不向活动窗口发送按键或坐标点击。
+    if ($Request.invoked) { return 'waiting' }
+    if ($Request.allowAccept -isnot [bool] -or -not $Request.allowAccept) {
+        throw 'VCarDAS 等待免责声明确认。请关闭已有启动窗口，核实风险后在本机能力配置中允许自动接受，再由任务启动软件'
+    }
+    Add-Type -AssemblyName UIAutomationClient
+    Add-Type -AssemblyName UIAutomationTypes
+    $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+    $state = $window.Current
+    if ($state.ProcessId -ne $process.Id -or $state.Name -cne $title -or
+            $state.FrameworkId -cne 'WPF' -or
+            $state.ControlType -ne [Windows.Automation.ControlType]::Window) {
+        throw '无法核验 VCarDAS 免责声明窗口身份，拒绝自动确认'
+    }
+    $filter = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [Windows.Automation.ControlType]::Button)
+    $buttons = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $filter)
+    $accept = @($buttons | Where-Object { $_.Current.AutomationId -ceq 'Disclaimer_IAcceptButton' })
+    $decline = @($buttons | Where-Object { $_.Current.AutomationId -ceq 'Disclaimer_ExitButton' })
+    if ($accept.Count -ne 1 -or $decline.Count -ne 1 -or
+            $accept[0].Current.ProcessId -ne $process.Id -or $decline[0].Current.ProcessId -ne $process.Id) {
+        throw 'VCarDAS 免责声明按钮标识不唯一或不匹配，拒绝自动确认'
+    }
+    $button = $accept[0].Current
+    $negative = $decline[0].Current
+    if (($title -ceq '免责声明' -and ($button.Name -cne '我接受' -or $negative.Name -cne '不同意')) -or
+            ($title -ceq 'Disclaimer' -and ($button.Name -cne 'I Accept' -or $negative.Name -cne 'Exit'))) {
+        throw 'VCarDAS 免责声明按钮文字不匹配，拒绝自动确认'
+    }
+    if (-not $button.IsEnabled -or $button.IsOffscreen -or $negative.IsOffscreen) { return 'waiting' }
+    $invoke = $accept[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+    $process.Refresh()
+    if ($process.HasExited -or $process.MainWindowHandle -ne $handle -or $process.MainWindowTitle -cne $title) {
+        throw 'VCarDAS 免责声明窗口已变化，拒绝自动确认'
+    }
+    $invoke.Invoke()
+    return 'accepted'
+}
+
+function Get-FileDigest([string] $Path) {
+    # 使用 Windows PowerShell 内置的 .NET 流，不依赖外部模块搜索路径。
+    $stream = [IO.File]::OpenRead((Assert-PlainPath $Path))
+    try {
+        if ($stream.Length -eq 0) { throw "工程用户文件为空：$Path" }
+        $algorithm = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') }
+        finally { $algorithm.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
 function Copy-Report($Request) {
     if ([string]::IsNullOrWhiteSpace($Request.source) -or -not [IO.Path]::IsPathRooted($Request.source)) {
         throw '报告路径必须为绝对路径'
@@ -175,11 +250,28 @@ function Invoke-NativeAction([string] $Name, $Request) {
             }
         }
         'process' { return Get-ProcessIdentity $Request.processId $Request.requireEmpty }
+        'startup' { return Get-StartupState $Request }
+        'compareFiles' {
+            # 大文件流式计算摘要，不把整个 HEX 读到脚本解释器中。
+            $hashes = foreach ($pair in $Request.pairs) {
+                $source = Get-FileDigest $pair.source
+                $copy = Get-FileDigest $pair.copy
+                if ($source -ne $copy) {
+                    throw "任务暂存文件与工程用户文件内容不一致：$($pair.copy)"
+                }
+                $source
+            }
+            return ,@($hashes)
+        }
         'find' {
             $name = [IO.Path]::GetFileNameWithoutExtension($Request.executable)
-            return ,@(Get-Process -Name $name -ErrorAction SilentlyContinue | ForEach-Object {
+            $instances = @(Get-Process -Name $name -ErrorAction SilentlyContinue | ForEach-Object {
                 Get-ProcessIdentity $_.Id
             })
+            if ($instances.Count -eq 0 -and (Test-SdkListening)) {
+                throw 'localhost:8777 已被其他进程占用，拒绝启动 VCarDAS'
+            }
+            return ,$instances
         }
         'collect' { return Copy-Report $Request }
         'waitExit' {

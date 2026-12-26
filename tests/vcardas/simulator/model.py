@@ -188,7 +188,7 @@ class Das:
             self.destroy_pending = 3
 
     def destroy(self):
-        if self.running or (self.destroy_pending and self.inject("destroy", self.current.name)):
+        if self.running or (self.destroy_pending and self.current and self.inject("destroy", self.current.name)):
             return dict(State="Present", Detail="模拟实验未销毁")
         if self.destroy_pending:
             self.destroy_pending -= 1

@@ -84,6 +84,25 @@ export class NativeTools {
             workingDirectoryUri: "executable://", timeoutMs: 0});
     }
 
+    disclaimerAuthorized() {
+        try {
+            const value = task.device("VCARDAS_ACCEPT_DISCLAIMER");
+            return value === true || value === "true";
+        } catch (error) {
+            if (error?.code === "NOT_FOUND") { return false; }
+            throw error;
+        }
+    }
+
+    startup(identity, allowAccept, invoked) {
+        return this.request("startup", {processId: identity.pid, executable: identity.path,
+            startedAt: identity.startedAt, allowAccept, invoked});
+    }
+
+    compareFiles(pairs) {
+        return this.request("compareFiles", {pairs}, 0);
+    }
+
     running(process) {
         return cli.isRunning(process.handle);
     }
@@ -114,7 +133,7 @@ export class NativeTools {
         }
         const outputUri = `artifact://reports/${target.name}`;
         fs.mkdir(outputUri);
-        const receipt = this.request("collect", {source: reportPath, output: fs.nativePath(outputUri)}, 60000);
+        const receipt = this.request("collect", {source: reportPath, output: fs.nativePath(outputUri)}, 0);
         const files = fs.list(outputUri, true).filter((entry) => entry.type === "file");
         const bytes = files.reduce((sum, entry) => sum + entry.size, 0);
         if (!files.length || !(bytes > 0) || !receipt

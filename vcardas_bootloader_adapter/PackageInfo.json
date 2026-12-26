@@ -5,7 +5,7 @@
     "PackageId": "vcardas_bootloader_adapter",
     "PackageNameCN": "VCarDAS Boot刷写适配器",
     "PackageNameEN": "VCarDAS BootLoader Flash Tool Adapter",
-    "PackageVersion": "1.4.0",
+    "PackageVersion": "1.4.3",
     "DescriptionCN": "按控制器匹配 CAPL、DLL 和刷写文件，使用工程用户文件逐个执行并发布报告",
     "DescriptionEN": "Flash selected ECUs individually using DAS project user files and publish execution reports",
     "Author": "DOTRUST",
@@ -166,6 +166,13 @@
             "type": "file",
             "required": true,
             "fileExtension": ".exe"
+        },
+        {
+            "id": "VCARDAS_ACCEPT_DISCLAIMER",
+            "nameCN": "允许任务新启动 VCarDAS 时自动接受免责声明",
+            "nameEN": "Accept the disclaimer for task-launched VCarDAS only",
+            "type": "boolean",
+            "required": false
         }
     ]
 }

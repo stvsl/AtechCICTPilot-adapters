@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import {registerHooks} from "node:module";
 import path from "node:path";
+import {createHash} from "node:crypto";
 
 const root = process.cwd();
 assert.match(path.basename(root), /^vcardas-bridge-[\w-]+-\d{8}$/);
@@ -40,6 +41,7 @@ const files = {
     list, stat, exists: uri => fs.existsSync(local(uri)),
     nativePath: uri => local(uri, true),
     mkdir(uri) { fs.mkdirSync(local(uri, true), {recursive: true}); },
+    remove(uri) { fs.unlinkSync(local(uri, true)); },
     readBytes(uri, length) { return fs.readFileSync(local(uri)).subarray(0, length); },
     readText(uri) { return new TextDecoder("utf-8", {fatal: true}).decode(fs.readFileSync(local(uri))); },
     writeText(uri, text, overwrite = true) {
@@ -55,7 +57,8 @@ const files = {
         assert.equal(destination, "workspace://project");
         const project = local(destination, true);
         fs.mkdirSync(project, {recursive: true});
-        for (const name of ["Demo.das", "Flash"]) {
+        for (const name of ["Demo.das", "Flash", "System"]) {
+            if (name === "System" && !fs.existsSync(path.join(root, "input", name))) continue;
             fs.cpSync(path.join(root, "input", name), path.join(project, name), {recursive: true});
         }
     }
@@ -81,7 +84,10 @@ function exchange(operation, value) {
 const websocket = {
     connect() { return {handle: exchange("connect")}; },
     sendText(handle, text) { exchange("send", {handle, text}); },
-    receive(handle, timeoutMs) { return {type: "text", text: exchange("receive", {handle, timeoutMs})}; },
+    receive(handle, timeoutMs) {
+        const text = exchange("receive", {handle, timeoutMs});
+        return text === null ? null : {type: "text", text};
+    },
     close(handle) { exchange("close", {handle}); }
 };
 
@@ -90,6 +96,20 @@ class NativeTools {
     acquire() { this.held = true; }
     checkGuard() { assert.equal(this.held, true); }
     release() { this.checkGuard(); this.held = false; state.released = true; }
+    find(path) { assert.equal(path, executable); return [this.inspect(process.ppid)]; }
+    startup(identity, allowAccept) {
+        assert.equal(identity.pid, process.ppid);
+        assert.equal(allowAccept, false);
+        return "listening";
+    }
+    compareFiles(pairs) {
+        return pairs.map(({source, copy}) => {
+            for (const file of [source, copy]) assert.ok(file.startsWith(path.join(root, "workspace") + path.sep));
+            const bytes = fs.readFileSync(source);
+            if (!bytes.equals(fs.readFileSync(copy))) throw new Error("用户文件内容不一致");
+            return createHash("sha256").update(bytes).digest("hex");
+        });
+    }
     inspect(pid) {
         assert.equal(pid, process.ppid);
         return {pid, path: executable, startedAt: "simulation", emptyProject: true};
@@ -105,9 +125,17 @@ class NativeTools {
 }
 
 let clock = 0;
+let cancelled = false;
 const task = {
+    sha256(text) { return createHash("sha256").update(text).digest("hex"); },
     input(key) { assert.ok(Object.hasOwn(inputs, key)); return inputs[key]; },
-    info() {}, warning() {}, progress() {}, checkpoint() {}, checkCancelled() {},
+    info(message) {
+        if (process.argv.includes("cancel-destroy") && message.includes("实验连续两次销毁确认")
+                && clock > 150000) cancelled = true;
+        if (message.includes("正在等待 VCarDAS 返回 BackgroundWaitIdle")) state.waitMessage = message;
+    },
+    warning() {}, progress() {}, checkpoint() {},
+    checkCancelled() { if (cancelled) throw new Error("等待销毁时取消"); },
     monotonicMs: () => clock, activeTimeMs: () => clock,
     sleep(ms) { assert.ok(ms > 0); clock += ms; },
     addStage(stage) { state.stages.push(structuredClone(stage)); },

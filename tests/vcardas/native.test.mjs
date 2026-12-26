@@ -5,6 +5,11 @@ import test from "node:test";
 // 只替代宿主和 PowerShell 进程；请求、锁状态与产物发布均走真实 NativeTools。
 const stub = "data:text/javascript," + encodeURIComponent(`
     export const host = {};
+    export function device(key) {
+        if (key !== "VCARDAS_ACCEPT_DISCLAIMER") throw new Error("设备项错误");
+        if (host.setting instanceof Error) throw host.setting;
+        return host.setting;
+    }
     export const monotonicMs = () => host.now;
     export function sleep(ms) { host.now += ms; }
     export function deadline(ms, now) {
@@ -77,6 +82,18 @@ test("本机控制端口只加锁一次，释放时只结束本次守护进程",
     assert.deepEqual(host.stopped, [12]);
     assert.deepEqual(host.released, [12]);
     assert.throws(() => native.checkGuard(), /8777/);
+});
+
+test("仅明确启用设备开关时允许确认，拒绝字符串 false 及未配置的开关", () => {
+    const native = new NativeTools();
+    for (const value of [true, "true", false, "false", "yes", 1, "", null, undefined]) {
+        host.setting = value;
+        assert.equal(native.disclaimerAuthorized(), value === true || value === "true");
+    }
+    host.setting = Object.assign(new Error("设备项未绑定"), {code: "NOT_FOUND"});
+    assert.equal(native.disclaimerAuthorized(), false);
+    host.setting = new Error("读取设备项失败");
+    assert.throws(() => native.disclaimerAuthorized(), /读取设备项失败/);
 });
 
 test("过期信号或守护进程退出都不能绕过独占检查", () => {

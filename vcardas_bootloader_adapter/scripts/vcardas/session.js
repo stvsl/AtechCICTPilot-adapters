@@ -1,7 +1,10 @@
 import * as task from "@atech/task";
-import {deadline} from "@atech/utils/time.js";
-
 import {RpcConnection} from "./rpc.js";
+
+// 取消后宿主以独立令牌执行收尾，不能无限等无响应的工具。
+const CLEANUP_WAIT_MS = 120000;
+const SDK_CONTROL_SECONDS = 300;
+const CONTROL_PENDING = "Test module control timed out; an executed command was not retried or cancelled.";
 
 function nativePath(value) {
     return String(value).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -80,17 +83,19 @@ function selectedCaseCount(nodes, moduleName) {
 
 export class VcardasSession {
     constructor(native, {
-        taskApi = task, rpcFactory = () => new RpcConnection(),
-        now = taskApi.monotonicMs, readyTimeoutMs = 120000, runTimeoutMs = 1800000,
-        reportTimeoutMs = 60000, destroyTimeoutMs = 120000, pollMs = 500
+        taskApi = task, rpcFactory, now = taskApi.monotonicMs, pollMs = 500
     } = {}) {
         this.native = native;
         this.task = taskApi;
-        this.rpcFactory = rpcFactory;
+        this.rpcFactory = rpcFactory ?? (() => new RpcConnection({
+            taskApi, checkWaiting: (method, elapsed) => this.checkWaiting(method, elapsed)
+        }));
         this.now = now;
-        this.limits = {readyTimeoutMs, runTimeoutMs, reportTimeoutMs, destroyTimeoutMs, pollMs};
+        this.pollMs = pollMs;
         this.rpc = null;
         this.identity = null;
+        this.candidate = null;
+        this.projectFiles = null;
         this.process = null;
         this.claimed = false;
         this.measurementRequested = false;
@@ -98,30 +103,63 @@ export class VcardasSession {
         this.modules = new Map();
         this.stopRequested = false;
         this.cleaning = false;
-        this.destroyBudget = null;
         this.executable = "";
     }
 
-    wait(read, accept, timeoutMs, description, cleanup = false) {
-        const budget = deadline(timeoutMs, this.now);
+    checkWaiting(description, elapsed) {
+        if (this.cleaning) {
+            if (elapsed >= CLEANUP_WAIT_MS) { throw new Error(`收尾等待${description}超时`); }
+            return;
+        }
+        this.task.checkCancelled();
+        this.native.checkGuard();
+        if (this.process && !this.native.running(this.process)) {
+            throw new Error(`等待${description}时本次启动的 VCarDAS 已退出`);
+        }
+    }
+
+    wait(read, accept, description) {
+        const started = this.now();
+        let nextLog = 15000;
         while (true) {
-            if (!cleanup) { this.task.checkCancelled(); this.native.checkGuard(); }
+            this.checkWaiting(description, this.now() - started);
             const result = read();
             if (accept(result)) { return result; }
-            const remaining = budget.remainingMs();
-            if (remaining === 0) { throw new Error(`等待${description}超时`); }
-            this.task.sleep(Math.min(this.limits.pollMs, remaining));
+            const elapsed = this.now() - started;
+            if (elapsed >= nextLog) {
+                this.task.info(`等待${description}，已等待 ${Math.floor(elapsed / 1000)} 秒`);
+                nextLog = elapsed + 15000;
+            }
+            this.task.sleep(this.pollMs);
         }
     }
 
     checkControl(method) {
         if (!this.identity) { throw new Error(`尚未核验进程身份，不能调用 ${method}`); }
-        if (!this.cleaning) { this.task.checkCancelled(); this.native.checkGuard(); }
+        this.checkWaiting(method, 0);
     }
 
-    call(method, parameters = [], timeoutMs = 30000, warnings = false) {
+    call(method, parameters = [], warnings = false) {
         this.checkControl(method);
-        return this.rpc.call(method, parameters, timeoutMs, warnings);
+        return this.rpc.call(method, parameters, warnings);
+    }
+
+    waitForBackground(description) {
+        // SDK 单次等待必须在 (0, 900] 秒。只有该只读接口明确报告仍忙才继续查询。
+        this.task.info(`${description}：等待 VCarDAS 后台任务和数据库预解析完成`);
+        this.wait(() => {
+            try {
+                const idle = requireObject(this.call("BackgroundWaitIdle", [10]), "BackgroundWaitIdle");
+                if (typeof idle.Idle !== "boolean" || [idle.RunningCount, idle.PreparseCount]
+                    .some(count => count !== undefined && (!Number.isInteger(count) || count < 0))) {
+                    throw new Error("BackgroundWaitIdle 返回的后台状态无效");
+                }
+                return idle.Idle && !idle.RunningCount && !idle.PreparseCount;
+            } catch (error) {
+                if (error?.sdkMessage?.startsWith("Background tasks are still running: ")) { return false; }
+                throw error;
+            }
+        }, idle => idle, `${description}的 VCarDAS 后台任务和数据库预解析完成`);
     }
 
     verify(status, requireEmpty = false) {
@@ -130,14 +168,12 @@ export class VcardasSession {
                 || typeof status.Ready !== "boolean") {
             throw new Error("ApplicationStatus 缺少有效 PID 或 Ready");
         }
-        if (this.process && status.ProcessId !== this.process.pid) {
-            throw new Error("SDK 服务端 PID 与本次启动的进程不一致");
+        if (status.ProcessId !== this.candidate.pid) {
+            throw new Error("SDK 服务端 PID 与目标进程不一致");
         }
         const actual = this.native.inspect(status.ProcessId, requireEmpty);
-        if (actual.pid !== status.ProcessId || !actual.startedAt
-                || nativePath(actual.path) !== nativePath(this.executable)
-                || (this.identity && (this.identity.pid !== actual.pid
-                    || this.identity.startedAt !== actual.startedAt))) {
+        if (actual.pid !== status.ProcessId || actual.startedAt !== this.candidate.startedAt
+                || nativePath(actual.path) !== nativePath(this.executable)) {
             throw new Error("SDK 进程身份、启动时间或程序路径不匹配");
         }
         if (requireEmpty && actual.emptyProject !== true) {
@@ -149,25 +185,45 @@ export class VcardasSession {
     connect(executable) {
         this.executable = executable;
         this.rpc = this.rpcFactory();
+        this.task.checkCancelled();
+        this.native.checkGuard();
+        const processes = this.native.find(executable);
+        if (!Array.isArray(processes) || processes.length > 1) {
+            throw new Error("不能确认唯一的 VCarDAS 目标实例");
+        }
+        if (processes.length === 0) {
+            this.task.checkCancelled();
+            this.native.checkGuard();
+            this.process = this.native.start(executable);
+            this.candidate = this.native.inspect(this.process.pid);
+        } else {
+            this.candidate = processes[0];
+        }
+        const target = requireObject(this.candidate, "VCarDAS 进程检查");
+        if (!Number.isInteger(target.pid) || target.pid <= 0 || !target.startedAt
+                || (this.process && target.pid !== this.process.pid)
+                || nativePath(target.path) !== nativePath(executable)) {
+            throw new Error("VCarDAS 目标进程身份、启动时间或程序路径不匹配");
+        }
+        const authorized = !!this.process && nativePath(target.path).endsWith("/vcardas2.exe")
+            && this.native.disclaimerAuthorized();
+        this.task.info(`${this.process ? "已启动" : "已找到"} VCarDAS（PID ${target.pid}），等待 SDK 就绪`);
+        let invoked = false;
         let connected = false;
-        try { this.rpc.open(1000); connected = true; }
-        catch (error) {
-            if (!error || !["IO_ERROR", "TIMEOUT"].includes(error.code)) { throw error; }
-        }
-        if (!connected) {
-            const processes = this.native.find(executable);
-            if (!Array.isArray(processes) || processes.length > 1
-                    || processes.some((item) => nativePath(item.path) !== nativePath(executable))) {
-                throw new Error("存在多个工具实例或同名程序路径不符，不能确认目标实例");
-            }
-            if (processes.length === 0) { this.process = this.native.start(executable); }
-        }
-        const ready = this.wait(() => {
-            if (this.process && !this.native.running(this.process)) {
-                throw new Error("本次启动的 VCarDAS 在就绪前退出");
-            }
+        this.identity = this.wait(() => {
             if (!connected) {
-                try { this.rpc.open(1000); connected = true; }
+                // 端口未监听时不发起握手，避免普通冷启动被宿主记录为外部调用超时。
+                const state = this.native.startup(target, authorized && !invoked, invoked);
+                if (state === "accepted" && authorized && !invoked) {
+                    invoked = true;
+                    this.task.info("已按本机授权确认新启动的 VCarDAS 免责声明，等待 SDK 监听");
+                    return null;
+                }
+                if (state === "waiting") { return null; }
+                if (state !== "listening") { throw new Error("VCarDAS 启动检查返回未知状态"); }
+                this.task.checkCancelled();
+                this.native.checkGuard();
+                try { this.rpc.open(3000); connected = true; }
                 catch (error) {
                     if (!error || !["IO_ERROR", "TIMEOUT"].includes(error.code)) { throw error; }
                     return null;
@@ -175,28 +231,26 @@ export class VcardasSession {
             }
             // 只重试连接建立；错误身份和损坏响应不能降级为启动重试。
             const status = this.rpc.call("ApplicationStatus");
-            const identity = this.verify(status);
-            return status.Ready ? {status, identity} : null;
-        }, (value) => value !== null, this.limits.readyTimeoutMs, "VCarDAS 就绪");
-        this.identity = ready.identity;
-        if (this.call("Running") !== false) {
-            throw new Error("已有测量尚未停止，请先手动处理旧工程");
-        }
-        this.identity = this.verify(ready.status, true);
-        // 空窗口检查通过才取得所有权；检查失败不能在收尾时退出用户软件。
+            const identity = this.verify(status, status?.Ready === true);
+            return status.Ready ? identity : null;
+        }, (value) => value !== null, "VCarDAS 就绪（请检查启动窗口及 localhost:8777）");
+        // 通过空窗口检查后才允许停止初始测量，不能操作用户尚未关闭的旧工程。
         this.claimed = true;
+        this.ensureStoppedForSetup("打开工程前", false);
     }
 
     openProject(projectPath) {
         if (!this.claimed) { throw new Error("未取得空窗口，不能打开工程"); }
-        if (this.call("OpenProject", [projectPath], 120000, true) !== true) {
+        if (this.call("OpenProject", [projectPath], true) !== true) {
             throw new Error("OpenProject 未确认工程打开成功");
         }
+        this.waitForBackground("打开工程后");
+        this.ensureStoppedForSetup("打开工程后");
         this.call("TestSetupOpen");
     }
 
-    prepareModules(targets) {
-        this.assertStopped();
+    prepareModules(targets, prepareProjectFiles) {
+        this.ensureStoppedForSetup("清理模块前");
         const before = flattenTree(this.call("TestSetupTree"));
         const environments = before.filter((node) => node.Name === "Test Environment"
             && node.Type === "Folder" && node.parentId === null);
@@ -206,13 +260,21 @@ export class VcardasSession {
         this.environmentId = environments[0].Id;
         this.existingNodeIds = new Set(before.map((node) => node.Id));
         // 先检查整批别名，防止第二个控制器与工程原有登记重名却已刷完第一个。
-        const occupied = this.userFileIndex();
-        for (const target of targets) {
-            for (const file of target.files) {
-                const key = file.name.toLowerCase();
-                if (occupied.has(key)) { throw new Error(`用户文件名已占用：${file.name}`); }
-                occupied.set(key, file);
+        try {
+            const occupied = this.userFileIndex();
+            for (const target of targets) {
+                for (const file of target.files) {
+                    const key = file.name.toLowerCase();
+                    if (occupied.has(key)) { throw new Error(`用户文件名已占用：${file.name}`); }
+                    occupied.set(key, file);
+                }
             }
+        } catch (error) {
+            // 只有只读查询明确返回缺少方法才能使用旧 SDK 的工程登记表。写请求失败不得切换途径。
+            if (error?.missingMethod !== "UserFileList" || !prepareProjectFiles) { throw error; }
+            this.task.info("当前 SDK 未提供 UserFileList，使用任务工程副本的 Flushfiles 登记表");
+            this.ensureStoppedForSetup("登记工程用户文件前");
+            this.projectFiles = prepareProjectFiles();
         }
 
         // 只操作本次解压的工程副本。删除模块根节点即可，不重复删除其随附子项。
@@ -249,10 +311,30 @@ export class VcardasSession {
         }
     }
 
+    measurementRunning() {
+        const running = this.call("Running");
+        if (typeof running !== "boolean") { throw new Error("Running 返回的测量状态无效"); }
+        return running;
+    }
+
+    ensureStoppedForSetup(description, projectOpen = true) {
+        if (this.measurementRequested || this.inFlight) {
+            throw new Error("上一轮测量或测试尚未收尾，拒绝修改工程");
+        }
+        if (!this.measurementRunning()) { return; }
+        if (!this.claimed) { throw new Error("未接管 VCarDAS，拒绝停止测量"); }
+        this.task.info(`${description}检测到测量开启，正在停止测量并等待实验销毁`);
+        // 纳入同一收尾流程。即使 Stop 回包丢失，也只补查状态，不重发命令。
+        this.measurementRequested = true;
+        this.stopRequested = false;
+        this.stopMeasurement();
+        if (projectOpen) { this.waitForBackground(`${description}停止测量后`); }
+        this.assertStopped();
+        this.task.info(`${description}已确认测量关闭、实验已销毁`);
+    }
+
     assertStopped() {
-        this.task.checkCancelled();
-        this.native.checkGuard();
-        if (this.measurementRequested || this.call("Running") !== false) {
+        if (this.measurementRequested || this.measurementRunning()) {
             throw new Error("测量尚未停止或实验未销毁，拒绝修改工程或启动下一轮");
         }
     }
@@ -274,6 +356,7 @@ export class VcardasSession {
     }
 
     registerFiles(files) {
+        if (this.projectFiles) { return this.verifyFiles(files); }
         const before = this.userFileIndex();
         for (const file of files) {
             if (before.has(file.name.toLowerCase())) {
@@ -282,13 +365,14 @@ export class VcardasSession {
         }
         for (const file of files) {
             // 只传 DAS 本机绝对路径，省略目录即根目录。失败或超时均不重发。
-            const result = this.call("UserFileAdd", [file.path], 120000);
+            const result = this.call("UserFileAdd", [file.path]);
             if (result === false) { throw new Error(`导入用户文件失败：${file.name}`); }
         }
         return this.verifyFiles(files);
     }
 
     verifyFiles(files) {
+        if (this.projectFiles) { return this.projectFiles.verify(files); }
         const after = this.userFileIndex();
         return files.map((file) => {
             const item = after.get(file.name.toLowerCase());
@@ -301,8 +385,9 @@ export class VcardasSession {
     }
 
     configureTarget(target) {
-        this.assertStopped();
         const name = target.moduleName;
+        this.waitForBackground(`${name} 配置前`);
+        this.ensureStoppedForSetup(`${name} 配置前`);
         const id = this.call("TestSetupInsertModule", [this.environmentId, name, false]);
         if (typeof id !== "string" || !id || this.existingNodeIds.has(id)) {
             throw new Error(`${name} 未返回新的模块节点 ID`);
@@ -311,21 +396,25 @@ export class VcardasSession {
         if (this.call("TestModuleConfigure", [id, target.scriptPath, [target.dllPath], false]) === false) {
             throw new Error(`${name} 配置 CAPL 与 DLL 失败`);
         }
+        this.waitForBackground(`${name} 配置后`);
         this.task.info(`${name}：逐项导入并核对四个工程用户文件`);
         target.onFiles(this.registerFiles(target.files));
-        const idle = this.call("BackgroundWaitIdle", [120], 125000);
-        if (!idle || idle.Idle !== true) { throw new Error("编译前后台任务未空闲"); }
-        this.task.info(`${name}：编译并全选可执行用例`);
-        const compiled = this.call("TestModuleCompile", [id], 600000);
+        this.waitForBackground(`${name} 编译前`);
+        // 配置和文件登记期间可能自动开启测量，必须在最后一次后台等待后重新查询。
+        this.ensureStoppedForSetup(`${name} 编译前`);
+        this.task.info(`${name}：测量已关闭，编译并全选可执行用例`);
+        const compiled = this.call("TestModuleCompile", [id]);
         target.onCompile(compiled);
         if (!compiled || compiled.Success !== true || compiled.NodeId !== id || !compiled.Artifact) {
             throw new Error(`${name} 编译失败，请查看编译诊断`);
         }
+        this.waitForBackground(`${name} 编译后`);
         this.call("TestModuleSetCaseActive", [id, "", true]);
         const count = selectedCaseCount(this.call("TestModuleCases", [id]), name);
         this.modules.set(id, name);
         this.selectModule(id);
-        // 编译可能耗时较长，在测量前再校验一次来源。
+        // 编译和后台预解析可能耗时较长，最后一次等待结束后再核对来源。
+        this.waitForBackground("启动测量前");
         this.verifyFiles(target.files);
         return {id, name, count};
     }
@@ -355,31 +444,35 @@ export class VcardasSession {
         }
     }
 
+    waitForMeasurement(running) {
+        this.wait(() => this.measurementRunning(), state => state === running, running ? "测量启动" : "测量停止");
+    }
+
     startMeasurement() {
         this.assertStopped();
         this.measurementRequested = true;
         this.stopRequested = false;
-        this.destroyBudget = null;
-        this.call("Start", [], 120000);
-        this.wait(() => this.call("Running"), (value) => value === true, 30000, "测量启动");
+        this.call("Start");
+        this.waitForMeasurement(true);
     }
 
-    stopMeasurement(cleanup = false) {
+    stopMeasurement() {
         if (!this.measurementRequested) { return; }
         // Stop 的回包可能丢失。收尾时只补查状态，不重复发出已经提交的停止命令。
         if (!this.stopRequested) {
             this.checkControl("Stop");
             this.stopRequested = true;
-            this.rpc.call("Stop", [], 30000);
+            if (this.rpc.call("Stop") === false) { throw new Error("VCarDAS 拒绝停止测量"); }
         }
-        this.wait(() => this.call("Running"), (value) => value === false, 30000, "测量停止", cleanup);
-        // 收尾只继承未用完的销毁等待时间，不因再次进入而重置两分钟。
-        if (!this.destroyBudget) { this.destroyBudget = deadline(this.limits.destroyTimeoutMs, this.now); }
+        this.waitForMeasurement(false);
         let consecutive = 0;
         this.wait(() => this.call("DeviceExperimentDestroyStatus"), (value) => {
-            consecutive = value && value.State === "Destroyed" ? consecutive + 1 : 0;
+            if (!value || !["Destroyed", "Present", "Unavailable", "Unknown"].includes(value.State)) {
+                throw new Error("实验销毁状态无效");
+            }
+            consecutive = value.State === "Destroyed" ? consecutive + 1 : 0;
             return consecutive >= 2;
-        }, this.destroyBudget.remainingMs(), "实验连续两次销毁确认", cleanup);
+        }, "实验连续两次销毁确认");
         this.measurementRequested = false;
     }
 
@@ -411,10 +504,22 @@ export class VcardasSession {
         const oldRunId = previous && previous.RunId;
         // 先记录启动意图，超时仍由收尾查询并停止，绝不重发 start。
         this.inFlight = {module, target, targetNumber, oldRunId, runId: null};
-        this.call("TestModuleControl", [module.name, "start", 20], 25000);
-        const first = this.wait(() => this.call("TestModuleProgress", [module.name]),
-            (value) => value && typeof value.RunId === "string" && value.RunId
-                && value.RunId !== oldRunId, 25000, `${module.name} 本轮 RunId`);
+        try {
+            this.call("TestModuleControl", [module.name, "start", SDK_CONTROL_SECONDS]);
+        } catch (error) {
+            // SDK 的控制确认有硬上限，已执行的命令只读进度确认，绝不再次启动。
+            if (error?.sdkMessage !== CONTROL_PENDING) { throw error; }
+            this.task.warning(`${module.name} 启动确认尚未返回，继续查询本轮 RunId，不重发启动`);
+        }
+        const first = this.wait(() => this.call("TestModuleProgress", [module.name]), value => {
+            if (value === null) { return false; }
+            requireObject(value, "TestModuleProgress");
+            if (value.RunId === null && value.State === "Stopped") { return false; }
+            if (typeof value.RunId !== "string" || !value.RunId) {
+                throw new Error(`${module.name} 运行标识无效`);
+            }
+            return value.RunId !== oldRunId;
+        }, `${module.name} 本轮 RunId`);
         this.inFlight.runId = first.RunId;
         const read = () => {
             const snapshot = this.validateProgress(this.call("TestModuleProgress", [module.name]), module);
@@ -427,22 +532,20 @@ export class VcardasSession {
         let snapshot = this.validateProgress(first, module);
         onSnapshot(snapshot);
         if (!snapshot.IsFinal) {
-            snapshot = this.wait(read, (value) => value.IsFinal,
-                this.limits.runTimeoutMs, `${module.name} 测试结束`);
+            snapshot = this.wait(read, (value) => value.IsFinal, `${module.name} 测试结束`);
         }
         const finalResult = snapshot.Result;
-        const budget = deadline(this.limits.reportTimeoutMs, this.now);
-        while (!["Ready", "Failed", "Unavailable"].includes(snapshot.ReportState)) {
-            const remaining = budget.remainingMs();
-            if (remaining === 0) {
-                throw new Error(`${module.name} 本轮测试已结束，等待报告超时`);
-            }
-            this.task.sleep(Math.min(this.limits.pollMs, remaining));
-            snapshot = read();
-            if (!snapshot.IsFinal || snapshot.Result !== finalResult) {
+        const reportDone = value => {
+            if (!value.IsFinal || value.Result !== finalResult) {
                 throw new Error(`${module.name} 本轮终态发生不一致变化`);
             }
-        }
+            if (["Ready", "Failed", "Unavailable"].includes(value.ReportState)) { return true; }
+            if (!["None", "Pending", "Generating"].includes(value.ReportState)) {
+                throw new Error(`${module.name} 报告状态无效：${value.ReportState}`);
+            }
+            return false;
+        };
+        if (!reportDone(snapshot)) { snapshot = this.wait(read, reportDone, `${module.name} 本轮报告生成`); }
         if (snapshot.ReportState === "Ready") {
             if (typeof snapshot.ReportPath !== "string" || !snapshot.ReportPath) {
                 throw new Error(`${module.name} 本轮报告路径无效`);
@@ -498,7 +601,7 @@ export class VcardasSession {
                                 const runId = snapshot.RunId;
                                 onSnapshot(active.target.name, snapshot, active.targetNumber);
                                 if (!snapshot.IsFinal) {
-                                    this.call("TestModuleControl", [active.module.name, "stop", 20], 25000);
+                                    this.call("TestModuleControl", [active.module.name, "stop", 20]);
                                     snapshot = this.call("TestModuleProgress", [active.module.name]);
                                     if (snapshot.RunId !== runId) { throw new Error("停止后的 RunId 已变化"); }
                                     this.validateProgress(snapshot, active.module);
@@ -510,7 +613,7 @@ export class VcardasSession {
                     if (this.measurementRequested) {
                         attempt("停止测量并销毁实验", () => {
                             ensureConnection();
-                            this.stopMeasurement(true);
+                            this.stopMeasurement();
                         });
                     }
                     attempt("关闭本次软件", () => {

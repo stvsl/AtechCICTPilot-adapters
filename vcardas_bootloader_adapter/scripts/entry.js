@@ -5,6 +5,7 @@ import * as cli from "@atech/cli";
 
 import {createExecutionPlan, prepareTestSetupLayout, prepareUserFiles, softwareRoot} from "./vcardas/project.js";
 import {NativeTools} from "./vcardas/native.js";
+import {registerProjectFiles} from "./vcardas/project_files.js";
 import {VcardasSession} from "./vcardas/session.js";
 import {executionReport} from "./vcardas/report.js";
 
@@ -108,7 +109,7 @@ function addTarget(index) {
 
 export function beginExecution() {
     transition("opened", "scheduled", () => {
-        session.prepareModules(plan.targets);
+        session.prepareModules(plan.targets, () => registerProjectFiles(plan, native));
         addTarget(0);
     });
 }
